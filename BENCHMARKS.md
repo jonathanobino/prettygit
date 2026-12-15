@@ -37,24 +37,40 @@ files in its root.
 - Key latency: pty write to first output byte. `j` is redraw-only;
   `r` additionally re-runs the Git query, so it is not a redraw measure.
 
-## Log view results (v0.1 baseline, re-measured for v0.2)
+## Log view results (v0.1 baseline, re-measured for v0.3)
 
 | Metric | Target (SPEC §10) | Measured | Verdict |
 | --- | --- | --- | --- |
-| Stripped binary | < 1 MiB | 87,336 bytes (0.083 MiB) | PASS |
-| First usable frame | < 100 ms | median 60.0 ms (min 31.9, max 61.4; 7 runs) | PASS |
-| Viewer RSS, 500 commits | < 10 MiB | median 2.30 MiB | PASS |
-| Git subprocess RSS (first page) | measured separately | 5.31 MiB (`time -l` max resident) | reported |
-| Redraw (`j` key-to-output via pty) | < 16 ms | median 1.1 ms (7 samples, incl. harness) | PASS |
-| Refresh (`r` key-to-output via pty) | — (includes Git) | median 60.0 ms (7 samples) | reported |
+| Stripped binary | < 1 MiB | 122,328 bytes (0.117 MiB) | PASS |
+| First usable frame | < 100 ms | median 47.5 ms (min 35.6, max 115.4; 7 runs) | PASS |
+| Viewer RSS, 500 commits | < 10 MiB | median 2.42 MiB | PASS |
+| Git subprocess RSS (first page) | measured separately | 6.84 MiB (`time -l` max resident) | reported |
+| Redraw (`j` key-to-output via pty) | < 16 ms | median 0.6 ms (7 samples, incl. harness) | PASS |
+| Refresh (`r` key-to-output via pty) | — (includes Git) | median 37.0 ms (7 samples) | reported |
 | Idle CPU | near 0% | 0.00% over 2 s | PASS |
 
 ## Status view results (v0.2)
 
 | Metric | Measured |
 | --- | --- |
-| Viewer RSS, 5,000 untracked entries (`ps`, median of 3) | 2.36 MiB |
-| Status first frame (spawn to first entry, median of 3) | 15.1 ms |
+| Viewer RSS, 5,000 untracked entries (`ps`, median of 3) | 2.45 MiB |
+| Status first frame (spawn to first entry, median of 3) | 24.2 ms |
+
+## Diff view results (v0.3)
+
+Fixture addition: a tracked 600-line TypeScript file with every third line
+changed (200 changed lines), measured spawn-to-first-changed-line in a pty
+(metadata query + asynchronous patch load), medians of 3 runs each:
+
+| Mode | First frame (median) |
+| --- | --- |
+| Highlighted (default) | 36.4 ms |
+| `--no-highlight` | 47.6 ms |
+
+The difference is within run-to-run noise on this machine; highlighting
+costs no measurable first-frame time at this fixture size. Only the
+selected file's patch is loaded (16 MiB cap, cancellable worker); the
+file-list metadata model shares the 16 MiB / 250,000-entry bounds.
 
 Status model limits (enforced, fail visibly when exceeded): 16 MiB maximum
 `git status` output capture and 250,000 retained grouped entries

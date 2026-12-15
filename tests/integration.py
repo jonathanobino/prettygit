@@ -287,7 +287,7 @@ def test_plain_cli(repo):
     check(result.returncode == 0, "log --help exits 0")
 
     result = plain_run(["--version"], repo)
-    check(result.returncode == 0 and b"prettygit 0.2.0" in result.stdout,
+    check(result.returncode == 0 and b"prettygit 0.3.0" in result.stdout,
           "--version prints the version")
 
     result = plain_run(["log", "--pretty=raw"], repo)
@@ -310,7 +310,20 @@ def test_plain_cli(repo):
           "status needs a terminal like the log view")
 
     result = plain_run(["diff"], repo)
-    check(result.returncode != 0, "diff is not implemented yet (v0.3)")
+    check(result.returncode != 0 and b"terminal" in result.stderr,
+          "diff needs a terminal like the other views")
+
+    result = plain_run(["diff", "--color=always"], repo)
+    check(result.returncode != 0 and b"unsupported option" in result.stderr,
+          "diff rejects unsupported options explicitly")
+
+    result = plain_run(["diff", "--help"], repo)
+    check(result.returncode == 0 and b"--staged" in result.stdout,
+          "diff --help documents diff options")
+
+    result = plain_run(["diff", "--untracked", "--staged"], repo)
+    check(result.returncode != 0 and b"--untracked only applies" in result.stderr,
+          "--untracked is rejected outside the unstaged diff")
 
     result = plain_run([], repo)
     check(result.returncode != 0 and b"terminal" in result.stderr,
@@ -588,10 +601,10 @@ def make_status_repo(path):
         handle.write("staged\n")
     git(path, "add", "staged_mod.txt")
     with open(os.path.join(path, "both.txt"), "a") as handle:
-        handle.write("staged\n")
+        handle.write("both-staged-marker\n")
     git(path, "add", "both.txt")
     with open(os.path.join(path, "both.txt"), "a") as handle:
-        handle.write("unstaged\n")
+        handle.write("both-unstaged-marker\n")
     # Unstaged modification, staged addition, staged deletion,
     # unstaged deletion, staged rename.
     with open(os.path.join(path, "unstaged_mod.txt"), "a") as handle:
@@ -603,7 +616,7 @@ def make_status_repo(path):
     os.remove(os.path.join(path, "deleted_unstaged.txt"))
     git(path, "mv", "oldname.txt", "newname.txt")
     with open(os.path.join(path, "untracked-ü.txt"), "w") as handle:
-        handle.write("u\n")
+        handle.write("untracked preview line\n")
     with open(os.path.join(path, "ignored.log"), "w") as handle:
         handle.write("i\n")
     return path
@@ -640,12 +653,17 @@ def test_status(root):
         session.send("\x1b[<0;5;5M")
         session.drain(0.4)
         check(session.proc.poll() is None, "status mouse input is handled")
-        # Enter on a file: diff navigation is deferred, not broken.
+        # Enter on a staged file opens the staged diff for it (here the
+        # rename entry reached after the mouse click + j).
         session.send("j")
         session.drain()
         session.send("\r")
-        check(session.read_until("Diff view arrives in v0.3"),
-              "Enter on a file explains diff arrives in v0.3")
+        check(session.read_until("rename from oldname.txt"),
+              "Enter on a staged entry opens its diff")
+        session.output = b""
+        session.send("2")
+        check(session.read_until("Branch main"),
+              "2 returns from diff to status")
         # Collapse/expand the first (conflicted) group with Home + Enter.
         session.send("\x1b[H")
         session.drain()
@@ -764,6 +782,348 @@ def test_status_upstream_and_states(root):
               "unborn repo lists untracked files")
         rc = session.quit()
         check(rc == 0, "unborn status exits cleanly")
+    finally:
+        session.close()
+
+
+def make_diff_repo(path):
+    os.makedirs(path)
+    git(path, "init", "-q", "-b", "main", ".")
+    code_lines = ["const v%d = %d;" % (i, i) for i in range(30)]
+    with open(os.path.join(path, "code.ts"), "w") as h:
+        h.write("\n".join(code_lines) + "\n")
+    with open(os.path.join(path, "mod.txt"), "w") as h:
+        h.write("a\nb\nc\nd\ne\nf\ng\n")
+    with open(os.path.join(path, "bin.dat"), "wb") as h:
+        h.write(b"\x00\x01\x02")
+    with open(os.path.join(path, "oldname.txt"), "w") as h:
+        h.write("r1\nr2\nr3\n")
+    with open(os.path.join(path, "del.txt"), "w") as h:
+        h.write("to delete\n")
+    with open(os.path.join(path, "nonl.txt"), "w") as h:
+        h.write("one\ntwo")  # no trailing newline
+    with open(os.path.join(path, "longline.txt"), "w") as h:
+        h.write("short\n")
+    with open(os.path.join(path, "range.txt"), "w") as h:
+        h.write("range base\n")
+    with open(os.path.join(path, "stage_mod.txt"), "w") as h:
+        h.write("base\n")
+    with open(os.path.join(path, ".gitignore"), "w") as h:
+        h.write("ignored.log\n")
+    os.makedirs(os.path.join(path, "sub"))
+    with open(os.path.join(path, "sub", "nested.txt"), "w") as h:
+        h.write("nested base\n")
+    git(path, "add", ".")
+    git(path, "commit", "-q", "-m", "base")
+    git(path, "checkout", "-q", "-b", "feature")
+    with open(os.path.join(path, "range.txt"), "a") as h:
+        h.write("feature\n")
+    git(path, "commit", "-q", "-am", "feature change")
+    git(path, "checkout", "-q", "main")
+    # Unstaged changes.
+    code_lines[2] = "const changed = true; // note"
+    code_lines[25] = '"a string literal";'
+    with open(os.path.join(path, "code.ts"), "w") as h:
+        h.write("\n".join(code_lines) + "\n")
+    with open(os.path.join(path, "mod.txt"), "a") as h:
+        h.write("extra mod line\n")
+    with open(os.path.join(path, "bin.dat"), "ab") as h:
+        h.write(b"\x03")
+    os.remove(os.path.join(path, "del.txt"))
+    with open(os.path.join(path, "nonl.txt"), "w") as h:
+        h.write("one\ntwo changed")  # still no trailing newline
+    with open(os.path.join(path, "longline.txt"), "w") as h:
+        h.write("x" * 200 + " ENDMARKER\n")
+    with open(os.path.join(path, "sub", "nested.txt"), "w") as h:
+        h.write("nested changed\n")
+    # Staged changes.
+    with open(os.path.join(path, "stage_mod.txt"), "a") as h:
+        h.write("staged change\n")
+    git(path, "add", "stage_mod.txt")
+    git(path, "mv", "oldname.txt", "newname.txt")
+    with open(os.path.join(path, "untracked.txt"), "w") as h:
+        h.write("brand new file\n")
+    with open(os.path.join(path, "ignored.log"), "w") as h:
+        h.write("ignored\n")
+    return path
+
+
+def test_diff(root):
+    repo = make_diff_repo(os.path.join(root, "diff-repo"))
+
+    # Default unstaged diff at 100 cols: sidebar + unified, highlighting on.
+    session = PtySession(["diff"], repo, cols=100, lines=24)
+    try:
+        check(session.read_until("Files (7)"),
+              "diff file list loads (unstaged scope)")
+        check(session.read_until("Binary files"),
+              "binary file shows binary patch metadata")
+        session.drain(0.5)
+        check(b"+2" in session.output, "numstat counts shown in file list")
+        check(b"+6" in session.output and b"-6" in session.output,
+              "file-list title shows total added/deleted lines")
+        check(b"[Files]" in session.output,
+              "footer initially shows the file-list focus")
+        check(b"\x1b[0;2msub/" in session.output,
+              "file-list directory parts are dimmed")
+        check(any(m in session.output
+                  for m in (b"100m", b"101m", b"42m", b"41m", b"48;")),
+              "file-list counts use the diff line tints")
+        session.send("j")  # bin.dat -> code.ts
+        check(session.read_until("changed"),
+              "selecting a file loads only its patch")
+        session.drain(0.4)
+        check(b"diff --git" not in session.output,
+              "standard diff header lines are not rendered")
+        check(b"\x1b[35m" in session.output,
+              "syntax highlighting colors keywords by default")
+        check(any(m in session.output
+                  for m in (b"100m", b"101m", b"42m", b"41m", b"48;")),
+              "added/deleted lines have tinted backgrounds")
+        session.output = b""
+        session.send("\t")  # focus the diff pane
+        session.drain(0.4)
+        check(b"ff]" in session.output,
+              "footer shows the diff focus after Tab")
+        session.send("\x1b[6~")  # PageDown: next hunk
+        session.drain(0.5)
+        check(session.proc.poll() is None, "hunk navigation is handled")
+        session.output = b""
+        session.send("H")
+        check(session.read_until("Syntax highlighting off"),
+              "H toggles highlighting off")
+        session.output = b""
+        session.send("h")  # lowercase alias for the highlight toggle
+        session.drain(0.6)
+        check(b"\x1b[35m" in session.output,
+              "h/H toggles highlighting back on")
+        session.output = b""
+        session.send("s")
+        # (ncurses may not rewrite the leading "S" of the footer status.)
+        check(session.read_until("ide-by-side diff"),
+              "s toggles side-by-side layout")
+        check(session.read_until("v2 ="),
+              "side-by-side shows the old line beside the new one")
+        check(any(m in session.output
+                  for m in (b"100m", b"101m", b"42m", b"41m", b"48;")),
+              "side-by-side cells keep the tinted backgrounds")
+        session.output = b""
+        session.send("2")
+        check(session.read_until("Branch main"), "2 switches to status")
+        session.output = b""
+        session.send("3")
+        check(session.read_until("changed"),
+              "3 switches back to the retained diff view")
+        session.output = b""
+        session.send("t")
+        session.drain(0.6)
+        check(b"Files (" not in session.output,
+              "t hides the file list pane")
+        session.resize(160, 40)
+        session.drain(0.5)
+        check(session.proc.poll() is None, "diff survives growing wider")
+        session.resize(40, 10)
+        session.drain(0.5)
+        check(session.proc.poll() is None, "diff survives a narrow terminal")
+        session.resize(100, 24)
+        session.drain(0.4)
+        rc = session.quit()
+        check(rc == 0, "diff session exits cleanly")
+    finally:
+        session.close()
+
+    # Staged scope at 160 cols: side-by-side by default, rename patch.
+    session = PtySession(["diff", "--staged"], repo, cols=160, lines=24)
+    try:
+        check(session.read_until("rename from oldname.txt"),
+              "staged rename patch shows rename headers")
+        check(session.read_until("rename to newname.txt"),
+              "staged rename patch shows the target")
+        session.output = b""
+        session.send("j")  # newname.txt -> stage_mod.txt
+        check(session.read_until("staged change"),
+              "staged file patch loads on selection")
+        session.drain(0.4)
+        check(b"base" in session.output,
+              "side-by-side shows old and new lines together")
+        rc = session.quit()
+        check(rc == 0, "staged diff session exits cleanly")
+    finally:
+        session.close()
+
+    # Revision scopes and pathspec.
+    for args, needle, label in [
+        (["diff", "HEAD"], "stage_mod.txt", "diff HEAD includes staged file"),
+        (["diff", "--cached", "HEAD"], "newname.txt",
+         "diff --cached HEAD shows staged rename"),
+        (["diff", "main...feature"], "range.txt", "three-dot range works"),
+        (["diff", "main", "feature"], "range.txt", "two-endpoint diff works"),
+    ]:
+        session = PtySession(args, repo)
+        try:
+            check(session.read_until(needle), label)
+            session.quit()
+        finally:
+            session.close()
+
+    session = PtySession(["diff", "--", "code.ts"], repo)
+    try:
+        check(session.read_until("Files (1)"),
+              "pathspec restricts the diff file list")
+        check(session.read_until("changed"),
+              "pathspec diff loads the matching patch")
+        session.quit()
+    finally:
+        session.close()
+
+    session = PtySession(["diff", "--", "no-such-path"], repo)
+    try:
+        check(session.read_until("No changes"),
+              "empty diff scope shows a no-changes state")
+        session.quit()
+    finally:
+        session.close()
+
+    session = PtySession(["diff", "--", "nonl.txt"], repo)
+    try:
+        check(session.read_until("No newline at end of file"),
+              "no-newline marker is shown")
+        session.quit()
+    finally:
+        session.close()
+
+    # Opt-in untracked inclusion (unstaged only).
+    session = PtySession(["diff", "--untracked"], repo)
+    try:
+        check(session.read_until("Files (8)"),
+              "--untracked adds untracked files to the unstaged list")
+        session.drain(0.5)
+        check(b"ignored.log" not in session.output,
+              "--untracked excludes ignored files")
+        session.output = b""
+        session.send("G")  # last entry after merge-sort: untracked.txt
+        check(session.read_until("brand new file"),
+              "untracked entry loads as an added-file patch")
+        check(any(m in session.output
+                  for m in (b"100m", b"101m", b"42m", b"41m", b"48;")),
+              "untracked addition uses the add tint")
+        session.quit()
+    finally:
+        session.close()
+
+    # Highlighting disabled from the CLI.
+    session = PtySession(["diff", "--no-highlight"], repo)
+    try:
+        check(session.read_until("Files (7)"), "no-highlight session loads")
+        session.output = b""
+        session.send("j")
+        session.drain(0.8)
+        check(session.read_until("changed"),
+              "patch loads with highlighting disabled")
+        check(b"\x1b[35m" not in session.output,
+              "no keyword colors with --no-highlight")
+        session.quit()
+    finally:
+        session.close()
+
+    # Horizontal scrolling reveals the clipped tail of a long line.
+    session = PtySession(["diff", "--", "longline.txt"], repo, cols=80)
+    try:
+        check(session.read_until("Files (1)"), "long-line session loads")
+        session.drain(0.6)
+        check(b"ENDMARKER" not in session.output,
+              "long line tail is clipped initially")
+        session.send("\x1b[C" * 60)  # Right arrow x60 = 240 cells
+        check(session.read_until("ENDMARKER"),
+              "Right arrow scrolls the line horizontally")
+        session.output = b""
+        session.send("\x1b[D" * 60)  # Left arrow x60, back to the start
+        session.drain(0.8)
+        session.output = b""
+        session.send("\t")  # focus the diff pane
+        session.send("j")  # scroll one line: forces a redraw of the long line
+        session.drain(0.6)
+        check(b"ENDMARKER" not in session.output,
+              "Left arrow scrolls back to the line start")
+        session.quit()
+    finally:
+        session.close()
+
+
+def test_resize_layout(root):
+    repo = make_diff_repo(os.path.join(root, "resize-repo"))
+    session = PtySession(["diff", "--", "code.ts"], repo, cols=100, lines=24)
+    try:
+        check(session.read_until("changed"), "resize session loads at 100 cols")
+        session.output = b""
+        widened = False
+        for _ in range(6):
+            session.send("+")
+            session.drain(0.6)
+            if b";38H" in session.output:
+                widened = True
+                break
+        check(widened,
+              "+ widens the file list (diff pane starts at column 38)")
+        session.output = b""
+        session.resize(160, 24)
+        session.drain(1.0)
+        session.send("s")  # SBS (auto at 160) -> toggle to unified
+        check(session.read_until("Unified diff"),
+              "growing to 160 cols switches the layout to side-by-side")
+        session.output = b""
+        session.resize(60, 24)
+        session.drain(0.8)
+        session.output = b""
+        session.send("\t")  # show the tree (auto-hidden below 80 cols)
+        check(session.read_until("Files ("),
+              "shrinking below 80 cols hides the tree in one-pane mode")
+        rc = session.quit()
+        check(rc == 0, "resize session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_status_to_diff(root):
+    repo = make_status_repo(os.path.join(root, "status-to-diff-repo"))
+    session = PtySession(["status"], repo)
+    try:
+        check(session.read_until("Branch main"), "status-to-diff loads")
+        session.send("jjj")  # conflict entry, staged header, staged both.txt
+        session.drain(0.4)
+        session.send("\r")
+        check(session.read_until("both-staged-marker"),
+              "staged entry opens the staged diff")
+        session.output = b""
+        session.send("2")
+        check(session.read_until("Branch main"), "back to status (staged)")
+        session.send("jjjjjj")  # -> unstaged both.txt entry
+        session.drain(0.4)
+        session.send("\r")
+        check(session.read_until("both-unstaged-marker"),
+              "unstaged entry opens the unstaged diff")
+        session.output = b""
+        session.send("2")
+        check(session.read_until("Branch main"), "back to status (unstaged)")
+        session.send("jjjj")  # -> untracked entry
+        session.drain(0.4)
+        session.send("\r")
+        check(session.read_until("untracked preview line"),
+              "untracked entry opens as an added file in the diff")
+        session.drain(0.4)
+        check(b"Untracked file (preview)" not in session.output,
+              "untracked diff uses added-file headers, not the preview")
+        session.output = b""
+        session.send("2")
+        check(session.read_until("Branch main"), "back to status (preview)")
+        session.send("\x1b[H")  # Home: first group header
+        session.send("j")  # conflicted entry
+        session.drain(0.4)
+        session.send("\r")
+        check(session.read_until("Conflicts stay read-only"),
+              "conflicted entry stays read-only with an explanation")
+        rc = session.quit()
+        check(rc == 0, "status-to-diff session exits cleanly")
     finally:
         session.close()
 
@@ -988,6 +1348,9 @@ def main():
             test_day_grouping(repo)
             test_status(root)
             test_status_upstream_and_states(root)
+            test_diff(root)
+            test_resize_layout(root)
+            test_status_to_diff(root)
             test_search(repo)
             test_refresh_and_readonly(repo)
             test_resize_and_small(repo)

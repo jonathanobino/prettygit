@@ -17,6 +17,12 @@ size_t pg_text_width(const char *input);
  * Appends an ellipsis when truncated. max_width == 0 yields "". */
 char *pg_text_clip(const char *input, size_t max_width);
 
+/* As pg_text_clip, but first skips offset_width display cells (for
+ * horizontal scrolling). A wide character straddling the offset boundary
+ * is replaced by a single space. */
+char *pg_text_clip_offset(const char *input, size_t offset_width,
+                          size_t max_width);
+
 /* Convert a (valid UTF-8) string to a wide string, locale independently.
  * Invalid bytes become L'?'. Returns newly allocated buffer or NULL. */
 wchar_t *pg_text_to_wide(const char *input);

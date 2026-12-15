@@ -2,6 +2,7 @@
 #define PRETTYGIT_GIT_PROCESS_H
 
 #include <stddef.h>
+#include <signal.h>
 
 typedef struct {
     char *output;       /* NUL-terminated stdout capture */
@@ -18,7 +19,8 @@ enum PgGitStatus {
     PG_GIT_OK = 0,            /* process ran (inspect exit_code) */
     PG_GIT_SPAWN_FAILED = 1,  /* posix_spawnp failed (e.g. git missing) */
     PG_GIT_OUTPUT_TOO_LARGE = 2,
-    PG_GIT_OUT_OF_MEMORY = 3
+    PG_GIT_OUT_OF_MEMORY = 3,
+    PG_GIT_CANCELLED = 4      /* *cancel was set; child killed and reaped */
 };
 
 /* Run argv (argv[0] is searched in PATH) without a shell, capturing stdout
@@ -29,6 +31,13 @@ enum PgGitStatus {
  * On entry *result is zeroed by this function; free with pg_git_result_free. */
 int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
                PgGitResult *result);
+
+/* As pg_git_run, but polls with a short timeout and kills/reaps the child
+ * promptly when *cancel becomes nonzero. Used by the diff worker so the UI
+ * stays responsive and superseded requests can be discarded. */
+int pg_git_run_cancelable(char *const argv[], size_t max_output,
+                          size_t max_error, PgGitResult *result,
+                          volatile sig_atomic_t *cancel);
 
 void pg_git_result_init(PgGitResult *result);
 void pg_git_result_free(PgGitResult *result);

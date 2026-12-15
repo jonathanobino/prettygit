@@ -11,7 +11,7 @@
 #include "log_query.h"
 #include "status_query.h"
 
-#define PRETTYGIT_VERSION "0.2.0"
+#define PRETTYGIT_VERSION "0.3.0"
 
 static void print_usage(FILE *stream)
 {
@@ -21,6 +21,7 @@ static void print_usage(FILE *stream)
             "Usage:\n"
             "  prettygit [log] [options] [revision...] [-- pathspec...]\n"
             "  prettygit status\n"
+            "  prettygit diff [options] [revision...] [-- pathspec...]\n"
             "\n"
             "With no revision, history across all refs is shown newest-first\n"
             "(graph off, at most 500 commits initially; more load on demand).\n"
@@ -34,6 +35,12 @@ static void print_usage(FILE *stream)
             "  --first-parent     Follow only first parents\n"
             "  --group-by-day     Group commits under local-date headers\n"
             "                     (display only; also toggled with 'd')\n"
+            "Diff options:\n"
+            "  --staged, --cached Staged changes (with at most one revision)\n"
+            "  --no-highlight     Disable syntax highlighting in diffs\n"
+            "  --untracked        Also list untracked files as additions\n"
+            "                     (unstaged diff only; off by default)\n"
+            "\n"
             "  -h, --help         Show this help\n"
             "\n"
             "Revisions and ranges keep native Git semantics, for example:\n"
@@ -43,6 +50,7 @@ static void print_usage(FILE *stream)
             "\n"
             "Other commands:\n"
             "  status             Show branch and working tree status\n"
+            "  diff               Show unstaged tracked changes by default\n"
             "  --version          Print the version\n"
             "\n"
             "Interactively: 1/2 switch log/status, j/k or arrows navigate,\n"
@@ -90,6 +98,7 @@ int main(int argc, char **argv)
     int parse_result;
     int start_index = 1;
     int want_status = 0;
+    int want_diff = 0;
     int app_result;
 
     setlocale(LC_ALL, "");
@@ -129,11 +138,13 @@ int main(int argc, char **argv)
                     "Try 'prettygit --help' for the supported commands.\n");
             return 2;
         }
+    } else if (argc > 1 && strcmp(argv[1], "diff") == 0) {
+        want_diff = 1;
     } else if (argc > 1 && argv[1][0] != '-') {
-        if (strcmp(argv[1], "diff") == 0 || strcmp(argv[1], "show") == 0) {
+        if (strcmp(argv[1], "show") == 0) {
             fprintf(stderr,
                     "prettygit %s: not available in version %s "
-                    "(the log and status views are implemented)\n",
+                    "(the log, status and diff views are implemented)\n",
                     argv[1], PRETTYGIT_VERSION);
             return 2;
         }
@@ -165,6 +176,53 @@ int main(int argc, char **argv)
         config.initial_status = &initial_status;
         app_result = pg_app_run(&config);
         pg_status_free(&initial_status); /* zeroed on transfer */
+        return app_result;
+    }
+
+    if (want_diff) {
+        PgDiffOptions diff_options;
+        PgLogOptions log_options;
+        PgDiffMeta initial_meta;
+        PgAppConfig config;
+
+        parse_result = pg_diff_parse_options(argc, argv, 2,
+                                             &diff_options, &error);
+        if (parse_result == 1) {
+            pg_diff_options_free(&diff_options);
+            print_usage(stdout);
+            return 0;
+        }
+        if (parse_result != 0) {
+            fprintf(stderr, "prettygit: %s\n",
+                    error ? error : "invalid options");
+            fprintf(stderr,
+                    "Try 'prettygit --help' for the supported options.\n");
+            free(error);
+            return 2;
+        }
+        pg_log_options_init(&log_options);
+        if (!require_terminal()) {
+            pg_diff_options_free(&diff_options);
+            pg_log_options_free(&log_options);
+            return 1;
+        }
+        if (pg_diff_fetch_metadata(&diff_options, &initial_meta, &error) != 0) {
+            fprintf(stderr, "prettygit: %s\n",
+                    error ? error : "git diff failed");
+            free(error);
+            pg_diff_options_free(&diff_options);
+            pg_log_options_free(&log_options);
+            return 1;
+        }
+        memset(&config, 0, sizeof(config));
+        config.log_options = &log_options;
+        config.diff_options = &diff_options;
+        config.initial_view = PG_VIEW_DIFF;
+        config.initial_diff_meta = &initial_meta;
+        app_result = pg_app_run(&config);
+        pg_diff_meta_free(&initial_meta); /* zeroed on transfer */
+        pg_diff_options_free(&diff_options);
+        pg_log_options_free(&log_options);
         return app_result;
     }
 

@@ -42,10 +42,12 @@ CFLAGS += -fsanitize=address,undefined -fno-sanitize-recover=all -O1 -g
 LDFLAGS += -fsanitize=address,undefined
 endif
 
-SRCS := src/main.c src/app.c src/event_input.c src/git_process.c \
+SRCS := src/main.c src/app.c src/diff_model.c src/diff_query.c \
+        src/event_input.c src/git_process.c src/highlight.c \
         src/log_model.c src/log_query.c src/status_model.c \
         src/status_query.c src/text_util.c
-CORE_SRCS := src/app.c src/event_input.c src/git_process.c \
+CORE_SRCS := src/app.c src/diff_model.c src/diff_query.c \
+             src/event_input.c src/git_process.c src/highlight.c \
              src/log_model.c src/log_query.c src/status_model.c \
              src/status_query.c src/text_util.c
 HEADERS := $(wildcard src/*.h)
@@ -59,7 +61,7 @@ TEST_OBJS := $(CORE_OBJS) $(BUILD_DIR)/test_prettygit.o
 all: prettygit
 
 $(BUILD_DIR)/prettygit: $(OBJS)
-	$(CC) $(LDFLAGS) $(OBJS) -o $@ $(NCURSES_LIBS)
+	$(CC) $(LDFLAGS) -pthread $(OBJS) -o $@ $(NCURSES_LIBS)
 	@if [ "$(RELEASE)" = "1" ]; then strip $@; fi
 
 prettygit: $(BUILD_DIR)/prettygit
@@ -67,14 +69,14 @@ prettygit: $(BUILD_DIR)/prettygit
 
 $(BUILD_DIR)/%.o: src/%.c $(HEADERS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(NCURSES_CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread $(NCURSES_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/test_prettygit.o: tests/test_prettygit.c $(HEADERS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/test_prettygit: $(TEST_OBJS) $(BUILD_DIR)/prettygit
-	$(CC) $(LDFLAGS) $(TEST_OBJS) -o $@ $(NCURSES_LIBS)
+	$(CC) $(LDFLAGS) -pthread $(TEST_OBJS) -o $@ $(NCURSES_LIBS)
 
 run: all
 	./prettygit $(ARGS)

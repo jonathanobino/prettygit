@@ -126,8 +126,9 @@ void pg_git_result_free(PgGitResult *result)
     pg_git_result_init(result);
 }
 
-int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
-               PgGitResult *result)
+static int run_process(char *const argv[], size_t max_output,
+                       size_t max_error, PgGitResult *result,
+                       volatile sig_atomic_t *cancel)
 {
     int output_pipe[2] = {-1, -1};
     int error_pipe[2] = {-1, -1};
@@ -143,6 +144,7 @@ int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
     int too_large = 0;
     int out_of_memory = 0;
     int io_error = 0;
+    int cancelled = 0;
     char chunk[8192];
 
     pg_git_result_init(result);
@@ -208,6 +210,12 @@ int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
 
     while (out_open || err_open) {
         struct pollfd fds[2];
+
+        if (cancel && *cancel) {
+            kill(pid, SIGKILL);
+            cancelled = 1;
+            break;
+        }
         nfds_t nfds = 0;
         size_t out_index = 0;
         size_t err_index = 0;
@@ -227,7 +235,7 @@ int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
             fds[nfds].revents = 0;
             nfds++;
         }
-        poll_status = poll(fds, nfds, -1);
+        poll_status = poll(fds, nfds, cancel ? 100 : -1);
         if (poll_status < 0) {
             if (errno == EINTR) {
                 continue;
@@ -334,6 +342,9 @@ int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
     result->error_output = err_capture.data;
     result->error_len = err_capture.len;
 
+    if (cancelled) {
+        return PG_GIT_CANCELLED;
+    }
     if (out_of_memory) {
         return PG_GIT_OUT_OF_MEMORY;
     }
@@ -344,4 +355,17 @@ int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
         return PG_GIT_SPAWN_FAILED;
     }
     return PG_GIT_OK;
+}
+
+int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
+               PgGitResult *result)
+{
+    return run_process(argv, max_output, max_error, result, NULL);
+}
+
+int pg_git_run_cancelable(char *const argv[], size_t max_output,
+                          size_t max_error, PgGitResult *result,
+                          volatile sig_atomic_t *cancel)
+{
+    return run_process(argv, max_output, max_error, result, cancel);
 }

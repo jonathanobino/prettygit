@@ -37,17 +37,17 @@ Acceptance criteria:
 Deliver the main alternative to Hunk.
 
 Acceptance criteria:
-- [ ] `prettygit diff`, `diff --staged`, `diff --cached`, revision comparisons and pathspecs produce the corresponding native Git diff scope.
-- [ ] File tree loads independently of patches; selection loads the requested file only. File/hunk navigation works with keyboard and mouse.
-- [ ] Unified and side-by-side views show correct line numbers, hunks and semantic addition/deletion styles; layout responds to resize.
-- [ ] Language syntax highlighting is enabled by default in both diff layouts, with automatic detection and required initial language coverage defined in SPEC.md §7.1. Syntax colors remain distinguishable from addition/deletion styles.
-- [ ] Highlighting is incremental, active-file-only and bounded; multiline context is handled where available. Light/dark palettes, a disable toggle and unsupported-language fallback work.
-- [ ] Focused highlighting tests and release benchmarks with highlighting on/off verify correctness, responsiveness and existing memory budgets. Missing required coverage is a milestone blocker, not an optional omission.
-- [ ] Handle binary, rename, delete, mode-change, no-newline and long-line cases without terminal corruption.
-- [ ] Slow requests are cancellable, stale results are discarded, children are reaped and the UI remains responsive. No busy loop in idle.
-- [ ] Patch caches, model and input buffers have enforced limits with explicit truncated/partial states. Large patch stress tests and repeated navigation do not cause unbounded memory growth.
-- [ ] Status entries open the correct staged/unstaged file diff or bounded read-only untracked preview; conflicts remain read-only.
-- [ ] Tests cover parsing, line alignment, path safety, cancellation and budget enforcement; benchmark large changesets and record results.
+- [x] `prettygit diff`, `diff --staged`, `diff --cached`, revision comparisons and pathspecs produce the corresponding native Git diff scope.
+- [x] File tree loads independently of patches; selection loads the requested file only. File/hunk navigation works with keyboard and mouse.
+- [x] Unified and side-by-side views show correct line numbers, hunks and semantic addition/deletion styles; layout responds to resize.
+- [x] Language syntax highlighting is enabled by default in both diff layouts, with automatic detection and required initial language coverage defined in SPEC.md §7.1. Syntax colors remain distinguishable from addition/deletion styles.
+- [x] Highlighting is incremental, active-file-only and bounded; multiline context is handled where available. Light/dark palettes, a disable toggle and unsupported-language fallback work.
+- [x] Focused highlighting tests and release benchmarks with highlighting on/off verify correctness, responsiveness and existing memory budgets. Missing required coverage is a milestone blocker, not an optional omission.
+- [x] Handle binary, rename, delete, mode-change, no-newline and long-line cases without terminal corruption.
+- [x] Slow requests are cancellable, stale results are discarded, children are reaped and the UI remains responsive. No busy loop in idle.
+- [x] Patch caches, model and input buffers have enforced limits with explicit truncated/partial states. Large patch stress tests and repeated navigation do not cause unbounded memory growth.
+- [x] Status entries open the correct staged/unstaged file diff or bounded read-only untracked preview; conflicts remain read-only.
+- [x] Tests cover parsing, line alignment, path safety, cancellation and budget enforcement; benchmark large changesets and record results.
 
 ## v0.4 — Commit inspector and unified navigation
 

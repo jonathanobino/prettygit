@@ -249,13 +249,15 @@ static size_t remaining_display_width(const unsigned char *s, size_t remaining)
     return width;
 }
 
-char *pg_text_clip(const char *input, size_t max_width)
+static char *clip_impl(const char *input, size_t offset_width,
+                       size_t max_width)
 {
     static const char ellipsis[] = "\xE2\x80\xA6"; /* U+2026 */
     struct buffer buf;
     const unsigned char *s;
     size_t remaining;
     size_t width = 0;
+    size_t skipped = 0;
     size_t budget;
     int truncated = 0;
 
@@ -283,6 +285,35 @@ char *pg_text_clip(const char *input, size_t max_width)
             cp_width = 1;
         } else {
             cp_width = (size_t)code_point_width(cp);
+        }
+        if (skipped < offset_width) {
+            if (skipped + cp_width <= offset_width) {
+                skipped += cp_width;
+                if (consumed < 0) {
+                    s++;
+                    remaining--;
+                } else {
+                    s += consumed;
+                    remaining -= (size_t)consumed;
+                }
+                continue;
+            }
+            /* Wide char straddling the offset boundary: one space. */
+            if (width < budget) {
+                if (buffer_append(&buf, " ", 1) != 0) {
+                    goto oom;
+                }
+                width++;
+            }
+            skipped = offset_width;
+            if (consumed < 0) {
+                s++;
+                remaining--;
+            } else {
+                s += consumed;
+                remaining -= (size_t)consumed;
+            }
+            continue;
         }
         if (width + cp_width > budget && cp_width > 0) {
             if (budget < max_width &&
@@ -326,6 +357,17 @@ char *pg_text_clip(const char *input, size_t max_width)
 oom:
     free(buf.data);
     return NULL;
+}
+
+char *pg_text_clip(const char *input, size_t max_width)
+{
+    return clip_impl(input, 0, max_width);
+}
+
+char *pg_text_clip_offset(const char *input, size_t offset_width,
+                          size_t max_width)
+{
+    return clip_impl(input, offset_width, max_width);
 }
 
 wchar_t *pg_text_to_wide(const char *input)

@@ -11,6 +11,9 @@
 #include "event_input.h"
 #include "git_process.h"
 #include "log_model.h"
+#include "diff_model.h"
+#include "diff_query.h"
+#include "highlight.h"
 #include "log_query.h"
 #include "status_model.h"
 #include "status_query.h"
@@ -316,6 +319,20 @@ static void test_text(void)
     result = pg_text_clip("\x1b[31mred", 4);
     CHECK(pg_text_width(result) <= 4);
     CHECK(strchr(result, '\x1b') == NULL);
+    free(result);
+
+    /* Horizontal-scroll clipping: skip cells, wide-char straddle. */
+    result = pg_text_clip_offset("abcdefghij", 3, 4);
+    CHECK_STREQ(result, "def\xE2\x80\xA6");
+    free(result);
+    result = pg_text_clip_offset("a\xF0\x9F\xA6\x80" "bcd", 2, 3);
+    CHECK_STREQ(result, " b\xE2\x80\xA6");
+    free(result);
+    result = pg_text_clip_offset("abc", 10, 5);
+    CHECK_STREQ(result, "");
+    free(result);
+    result = pg_text_clip_offset("abcdefghij", 0, 4);
+    CHECK_STREQ(result, "abc\xE2\x80\xA6");
     free(result);
 
     /* Local ISO dates (TZ pinned to UTC in main). */
@@ -789,6 +806,513 @@ static void test_status_large_and_argv(void)
     }
 }
 
+static void test_diff_name_status(void)
+{
+    static const char data[] =
+        "M\0mod.txt\0"
+        "A\0added.txt\0"
+        "R100\0old name.txt\0new name.txt\0"
+        "D\0gone.txt\0"
+        "A\0bin.dat\0";
+    static const char numstat[] =
+        "3\t1\tmod.txt\0"
+        "-\t-\tbin.dat\0"
+        "3\t0\t\0old name.txt\0new name.txt\0";
+    PgDiffMeta meta;
+    const PgDiffFileEntry *entry;
+    size_t i;
+    int found;
+
+    pg_diff_meta_init(&meta);
+    CHECK(pg_diff_parse_name_status(data, sizeof(data) - 1, &meta) == 0);
+    CHECK(meta.count == 5);
+    found = 0;
+    for (i = 0; i < meta.count; i++) {
+        if (strcmp(meta.files[i].path, "new name.txt") == 0) {
+            found = 1;
+            CHECK(meta.files[i].code == 'R');
+            CHECK(meta.files[i].score == 100);
+            CHECK_STREQ(meta.files[i].orig_path, "old name.txt");
+        }
+    }
+    CHECK(found);
+
+    pg_diff_apply_numstat(&meta, numstat, sizeof(numstat) - 1);
+    entry = NULL;
+    for (i = 0; i < meta.count; i++) {
+        if (strcmp(meta.files[i].path, "mod.txt") == 0) {
+            entry = &meta.files[i];
+        }
+    }
+    CHECK(entry && entry->has_counts && entry->adds == 3 && entry->dels == 1);
+    entry = NULL;
+    for (i = 0; i < meta.count; i++) {
+        if (strcmp(meta.files[i].path, "bin.dat") == 0) {
+            entry = &meta.files[i];
+        }
+    }
+    CHECK(entry && entry->has_counts && entry->binary_counts);
+    entry = NULL;
+    for (i = 0; i < meta.count; i++) {
+        if (strcmp(meta.files[i].path, "new name.txt") == 0) {
+            entry = &meta.files[i];
+        }
+    }
+    CHECK(entry && entry->has_counts && entry->adds == 3 && entry->dels == 0);
+    pg_diff_meta_free(&meta);
+
+    /* Malformed: unterminated stream and rename missing destination. */
+    {
+        static const char bad_rename[] = "R100\0old.txt\0";
+        pg_diff_meta_init(&meta);
+        CHECK(pg_diff_parse_name_status("M\0mod.txt", strlen("M\0mod.txt"),
+                                        &meta) != 0);
+        pg_diff_meta_free(&meta);
+        pg_diff_meta_init(&meta);
+        CHECK(pg_diff_parse_name_status(bad_rename, sizeof(bad_rename) - 1,
+                                        &meta) != 0);
+        pg_diff_meta_free(&meta);
+    }
+
+    /* Untracked list parsing + sort merge. */
+    {
+        static const char untracked[] = "b.txt\0a.txt\0";
+        pg_diff_meta_init(&meta);
+        CHECK(pg_diff_parse_untracked_list(untracked, sizeof(untracked) - 1,
+                                           &meta) == 0);
+        CHECK(meta.count == 2);
+        if (meta.count == 2) {
+            CHECK(meta.files[0].code == '?' && meta.files[1].code == '?');
+        }
+        pg_diff_sort_meta(&meta);
+        if (meta.count == 2) {
+            CHECK_STREQ(meta.files[0].path, "a.txt");
+            CHECK_STREQ(meta.files[1].path, "b.txt");
+        }
+        pg_diff_meta_free(&meta);
+    }
+}
+
+static void test_diff_patch_parse(void)
+{
+    static const char patch[] =
+        "diff --git a/code.ts b/code.ts\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/code.ts\n"
+        "+++ b/code.ts\n"
+        "@@ -1,3 +1,4 @@ const x\n"
+        " one\n"
+        "-old line\n"
+        "+new line\n"
+        "+extra\n"
+        "\\ No newline at end of file\n"
+        "@@ -10,2 +11,3 @@\n"
+        " ctx\n"
+        "-gone\n"
+        "+fresh\n";
+    PgDiffPatch parsed;
+
+    pg_diff_patch_init(&parsed);
+    CHECK(pg_diff_parse_patch(patch, strlen(patch), &parsed) == 0);
+    CHECK(parsed.header_count == 4);
+    CHECK(parsed.hunk_count == 2);
+    CHECK(parsed.line_count == 8);
+    if (parsed.hunk_count == 2) {
+        CHECK(parsed.hunks[0].old_start == 1 && parsed.hunks[0].old_count == 3);
+        CHECK(parsed.hunks[0].new_start == 1 && parsed.hunks[0].new_count == 4);
+        CHECK(parsed.hunks[0].first_line == 0);
+        CHECK(parsed.hunks[0].line_count == 5);
+        CHECK(parsed.hunks[1].old_start == 10);
+        CHECK(parsed.hunks[1].new_start == 11);
+        CHECK(parsed.hunks[1].first_line == 5);
+        CHECK(parsed.hunks[1].line_count == 3);
+    }
+    if (parsed.line_count == 8) {
+        CHECK(parsed.lines[0].kind == ' ' && parsed.lines[0].old_no == 1 &&
+              parsed.lines[0].new_no == 1);
+        CHECK_STREQ(parsed.lines[0].text, "one");
+        CHECK(parsed.lines[1].kind == '-' && parsed.lines[1].old_no == 2 &&
+              parsed.lines[1].new_no == 0);
+        CHECK(parsed.lines[2].kind == '+' && parsed.lines[2].new_no == 2 &&
+              parsed.lines[2].old_no == 0);
+        CHECK(parsed.lines[3].kind == '+' && parsed.lines[3].new_no == 3);
+        CHECK(parsed.lines[4].kind == '\\');
+        CHECK_STREQ(parsed.lines[4].text, " No newline at end of file");
+        CHECK(parsed.lines[5].kind == ' ' && parsed.lines[5].old_no == 10 &&
+              parsed.lines[5].new_no == 11);
+        CHECK_STREQ(parsed.lines[7].text, "fresh");
+    }
+    pg_diff_patch_free(&parsed);
+
+    /* Binary patch: headers only. */
+    {
+        static const char binary_patch[] =
+            "diff --git a/bin.dat b/bin.dat\n"
+            "index 1111111..2222222 100644\n"
+            "Binary files a/bin.dat and b/bin.dat differ\n";
+        pg_diff_patch_init(&parsed);
+        CHECK(pg_diff_parse_patch(binary_patch, strlen(binary_patch),
+                                  &parsed) == 0);
+        CHECK(parsed.binary == 1 && parsed.hunk_count == 0);
+        CHECK(parsed.header_count == 3);
+        pg_diff_patch_free(&parsed);
+    }
+
+    /* Combined (merge) diff is flagged, not misparsed. */
+    {
+        static const char combined[] =
+            "diff --cc f.txt\n"
+            "index 1111111,2222222..3333333\n"
+            "@@@ -1,1 -1,1 +1,1 @@@\n"
+            " ++merged\n";
+        pg_diff_patch_init(&parsed);
+        CHECK(pg_diff_parse_patch(combined, strlen(combined), &parsed) == 0);
+        CHECK(parsed.unsupported_combined == 1);
+        pg_diff_patch_free(&parsed);
+    }
+
+    /* Empty patch and malformed hunk header. */
+    pg_diff_patch_init(&parsed);
+    CHECK(pg_diff_parse_patch("", 0, &parsed) == 0);
+    CHECK(parsed.line_count == 0);
+    pg_diff_patch_free(&parsed);
+    pg_diff_patch_init(&parsed);
+    CHECK(pg_diff_parse_patch("diff --git a/x b/x\n@@ nonsense\n", 28,
+                              &parsed) != 0);
+    pg_diff_patch_free(&parsed);
+
+    /* A line longer than the storage cap is truncated, not fatal. */
+    {
+        size_t big_len = 70000;
+        char *big = malloc(big_len + 64);
+        int n;
+        CHECK(big != NULL);
+        if (big) {
+            n = snprintf(big, big_len + 64,
+                         "diff --git a/x b/x\n@@ -0,0 +1 @@\n+");
+            memset(big + n, 'x', big_len);
+            big[n + big_len] = '\n';
+            big[n + big_len + 1] = '\0';
+            pg_diff_patch_init(&parsed);
+            CHECK(pg_diff_parse_patch(big, (size_t)n + big_len + 1,
+                                      &parsed) == 0);
+            CHECK(parsed.truncated_line == 1);
+            if (parsed.line_count == 1) {
+                CHECK(strlen(parsed.lines[0].text) ==
+                      PG_DIFF_MAX_LINE_STORAGE_BYTES);
+            }
+            pg_diff_patch_free(&parsed);
+            free(big);
+        }
+    }
+}
+
+static PgDiffOptions parse_diff_or_fail(const char *argv_text[], int count)
+{
+    static char *storage[32];
+    PgDiffOptions options;
+    char *error = NULL;
+    int i;
+    int result;
+
+    for (i = 0; i < count; i++) {
+        storage[i] = (char *)argv_text[i];
+    }
+    result = pg_diff_parse_options(count, storage, 1, &options, &error);
+    CHECK(result == 0);
+    free(error);
+    return options;
+}
+
+static void test_diff_options_and_argv(void)
+{
+    PgDiffOptions options;
+    char **argv;
+    size_t argc = 0;
+
+    {
+        const char *args[] = {"diff"};
+        options = parse_diff_or_fail(args, 1);
+        CHECK(options.mode == PG_DIFF_UNSTAGED);
+        CHECK(options.revision_count == 0 && options.no_highlight == 0);
+        CHECK(options.include_untracked == 0);
+        pg_diff_options_free(&options);
+    }
+    {
+        const char *args[] = {"diff", "--untracked"};
+        const char *expected[] = {"git", "--no-pager", "ls-files", "--others",
+                                  "--exclude-standard", "-z"};
+        options = parse_diff_or_fail(args, 2);
+        CHECK(options.mode == PG_DIFF_UNSTAGED);
+        CHECK(options.include_untracked == 1);
+        argv = pg_diff_build_untracked_argv(&argc);
+        CHECK(argv != NULL);
+        if (argv) {
+            check_argv(argv, argc, expected,
+                       sizeof(expected) / sizeof(expected[0]));
+            pg_diff_free_argv(argv, argc);
+        }
+        pg_diff_options_free(&options);
+    }
+    {
+        const char *args[] = {"diff", "--staged"};
+        options = parse_diff_or_fail(args, 2);
+        CHECK(options.mode == PG_DIFF_STAGED);
+        pg_diff_options_free(&options);
+    }
+    {
+        const char *args[] = {"diff", "--cached", "HEAD", "--no-highlight"};
+        options = parse_diff_or_fail(args, 4);
+        CHECK(options.mode == PG_DIFF_STAGED_REVISION);
+        CHECK(options.no_highlight == 1);
+        argv = pg_diff_build_patch_argv(&options, "src/x.c", NULL, &argc);
+        CHECK(argv != NULL);
+        if (argv) {
+            const char *patch_expected[] = {
+                "git", "--no-pager", "diff", "--no-ext-diff",
+                "--no-textconv", "--color=never", "--find-renames", "-U3",
+                "--cached", "HEAD", "--", ":(literal)src/x.c"};
+            check_argv(argv, argc, patch_expected,
+                       sizeof(patch_expected) / sizeof(patch_expected[0]));
+            pg_diff_free_argv(argv, argc);
+        }
+        pg_diff_options_free(&options);
+    }
+    {
+        const char *args[] = {"diff", "main...HEAD", "--", "src/"};
+        const char *expected[] = {
+            "git", "--no-pager", "diff", "--no-ext-diff", "--no-textconv",
+            "--color=never", "--find-renames", "--name-status", "-z",
+            "main...HEAD", "--", "src/"};
+        options = parse_diff_or_fail(args, 4);
+        CHECK(options.mode == PG_DIFF_REVISIONS);
+        CHECK(options.pathspec_count == 1);
+        argv = pg_diff_build_name_status_argv(&options, &argc);
+        CHECK(argv != NULL);
+        if (argv) {
+            check_argv(argv, argc, expected,
+                       sizeof(expected) / sizeof(expected[0]));
+            pg_diff_free_argv(argv, argc);
+        }
+        pg_diff_options_free(&options);
+    }
+    {
+        /* Rename patch: both literal paths so Git detects the rename. */
+        const char *args[] = {"diff", "--staged"};
+        const char *expected[] = {
+            "git", "--no-pager", "diff", "--no-ext-diff", "--no-textconv",
+            "--color=never", "--find-renames", "-U3", "--cached", "--",
+            ":(literal)old name.txt", ":(literal)new name.txt"};
+        options = parse_diff_or_fail(args, 2);
+        argv = pg_diff_build_patch_argv(&options, "new name.txt",
+                                        "old name.txt", &argc);
+        CHECK(argv != NULL);
+        if (argv) {
+            check_argv(argv, argc, expected,
+                       sizeof(expected) / sizeof(expected[0]));
+            pg_diff_free_argv(argv, argc);
+        }
+        pg_diff_options_free(&options);
+    }
+    {
+        const char *bad_staged[] = {"diff", "--staged", "A", "B"};
+        const char *bad_color[] = {"diff", "--color=always"};
+        const char *bad_rev[] = {"diff", "-n", "5"};
+        PgDiffOptions bad;
+        char *error = NULL;
+        static char *storage[8];
+        int i;
+
+        for (i = 0; i < 4; i++) {
+            storage[i] = (char *)bad_staged[i];
+        }
+        CHECK(pg_diff_parse_options(4, storage, 1, &bad, &error) == -1);
+        free(error);
+        error = NULL;
+        storage[0] = (char *)bad_color[0];
+        storage[1] = (char *)bad_color[1];
+        CHECK(pg_diff_parse_options(2, storage, 1, &bad, &error) == -1);
+        free(error);
+        error = NULL;
+        storage[0] = (char *)bad_rev[0];
+        storage[1] = (char *)bad_rev[1];
+        storage[2] = (char *)bad_rev[2];
+        CHECK(pg_diff_parse_options(3, storage, 1, &bad, &error) == -1);
+        free(error);
+        error = NULL;
+        storage[0] = (char *)"diff";
+        storage[1] = (char *)"--untracked";
+        storage[2] = (char *)"--staged";
+        CHECK(pg_diff_parse_options(3, storage, 1, &bad, &error) == -1);
+        free(error);
+    }
+}
+
+static int token_has(PgToken *tokens, size_t count, const char *line,
+                     const char *word, PgTokenKind kind)
+{
+    size_t i;
+    size_t word_len = strlen(word);
+
+    for (i = 0; i < count; i++) {
+        if (tokens[i].kind == kind &&
+            tokens[i].end - tokens[i].start == word_len &&
+            memcmp(line + tokens[i].start, word, word_len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void test_highlight(void)
+{
+    PgToken tokens[PG_HIGHLIGHT_MAX_TOKENS_PER_LINE];
+    PgLexState state;
+    size_t count;
+
+    CHECK(pg_highlight_detect("src/x.TSX", NULL) == PG_LANG_JS);
+    CHECK(pg_highlight_detect("a/b.py", NULL) == PG_LANG_PYTHON);
+    CHECK(pg_highlight_detect("x.css", NULL) == PG_LANG_CSS);
+    CHECK(pg_highlight_detect("x.yaml", NULL) == PG_LANG_YAML);
+    CHECK(pg_highlight_detect("README.md", NULL) == PG_LANG_MARKDOWN);
+    CHECK(pg_highlight_detect("Makefile", "#!/bin/sh") == PG_LANG_SHELL);
+    CHECK(pg_highlight_detect("tool", "#!/usr/bin/env python3") ==
+          PG_LANG_PYTHON);
+    CHECK(pg_highlight_detect("x.unknown", "plain") == PG_LANG_PLAIN);
+
+    /* C: preprocessor, keywords, callable, number, block comment state. */
+    pg_highlight_init_state(&state);
+    count = pg_highlight_line("#include <stdio.h>", PG_LANG_C, &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(count >= 1 && tokens[0].kind == PG_TOK_TYPE &&
+          tokens[0].start == 0);
+    count = pg_highlight_line("int main(void) { return 0; }", PG_LANG_C,
+                              &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, "int main(void) { return 0; }", "int",
+                    PG_TOK_KEYWORD));
+    CHECK(token_has(tokens, count, "int main(void) { return 0; }", "main",
+                    PG_TOK_TYPE));
+    CHECK(token_has(tokens, count, "int main(void) { return 0; }", "return",
+                    PG_TOK_KEYWORD));
+    CHECK(token_has(tokens, count, "int main(void) { return 0; }", "0",
+                    PG_TOK_NUMBER));
+    count = pg_highlight_line("int x; /* start", PG_LANG_C, &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, "int x; /* start", "/* start",
+                    PG_TOK_COMMENT));
+    count = pg_highlight_line("middle */ int y;", PG_LANG_C, &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, "middle */ int y;", "middle */",
+                    PG_TOK_COMMENT));
+    CHECK(token_has(tokens, count, "middle */ int y;", "int",
+                    PG_TOK_KEYWORD));
+
+    /* JavaScript/TS: template literal remains one string token. */
+    pg_highlight_init_state(&state);
+    count = pg_highlight_line("const s = `hi ${name}`;", PG_LANG_JS, &state,
+                              tokens, PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, "const s = `hi ${name}`;", "const",
+                    PG_TOK_KEYWORD));
+    CHECK(token_has(tokens, count, "const s = `hi ${name}`;",
+                    "`hi ${name}`", PG_TOK_STRING));
+    count = pg_highlight_line("const t = `open", PG_LANG_JS, &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(state.state == PG_LEX_TEMPLATE_STRING);
+    count = pg_highlight_line("close`; call();", PG_LANG_JS, &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, "close`; call();", "close`",
+                    PG_TOK_STRING));
+    CHECK(token_has(tokens, count, "close`; call();", "call", PG_TOK_TYPE));
+
+    /* Python: def keyword, comment, triple-string state. */
+    pg_highlight_init_state(&state);
+    count = pg_highlight_line("def f(): # comment", PG_LANG_PYTHON, &state,
+                              tokens, PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, "def f(): # comment", "def",
+                    PG_TOK_KEYWORD));
+    CHECK(token_has(tokens, count, "def f(): # comment", "f", PG_TOK_TYPE));
+    CHECK(token_has(tokens, count, "def f(): # comment", "# comment",
+                    PG_TOK_COMMENT));
+    count = pg_highlight_line("s = '''start", PG_LANG_PYTHON, &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(state.state == PG_LEX_TRIPLE_STRING);
+    count = pg_highlight_line("end''' + x", PG_LANG_PYTHON, &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, "end''' + x", "end'''", PG_TOK_STRING));
+    CHECK(state.state == PG_LEX_NONE);
+
+    /* Shell variables and keywords. */
+    pg_highlight_init_state(&state);
+    count = pg_highlight_line("if [ -n \"$HOME\" ]; then # go", PG_LANG_SHELL,
+                              &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, "if [ -n \"$HOME\" ]; then # go", "if",
+                    PG_TOK_KEYWORD));
+    CHECK(token_has(tokens, count, "if [ -n \"$HOME\" ]; then # go", "$HOME",
+                    PG_TOK_TYPE));
+    CHECK(token_has(tokens, count, "if [ -n \"$HOME\" ]; then # go", "# go",
+                    PG_TOK_COMMENT));
+
+    /* JSON keys are keyword-colored, numbers and literals distinct. */
+    pg_highlight_init_state(&state);
+    count = pg_highlight_line("{\"key\": 42, \"ok\": true}", PG_LANG_JSON,
+                              &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, "{\"key\": 42, \"ok\": true}", "\"key\"",
+                    PG_TOK_KEYWORD));
+    CHECK(token_has(tokens, count, "{\"key\": 42, \"ok\": true}", "42",
+                    PG_TOK_NUMBER));
+    CHECK(token_has(tokens, count, "{\"key\": 42, \"ok\": true}", "true",
+                    PG_TOK_KEYWORD));
+
+    /* HTML tags, attributes, strings. */
+    pg_highlight_init_state(&state);
+    count = pg_highlight_line("<div class=\"x\">hi</div>", PG_LANG_HTML,
+                              &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, "<div class=\"x\">hi</div>", "<div",
+                    PG_TOK_KEYWORD));
+    CHECK(token_has(tokens, count, "<div class=\"x\">hi</div>", "class",
+                    PG_TOK_TYPE));
+    CHECK(token_has(tokens, count, "<div class=\"x\">hi</div>", "\"x\"",
+                    PG_TOK_STRING));
+
+    /* CSS properties and dimensions. */
+    pg_highlight_init_state(&state);
+    count = pg_highlight_line(".a { color: red; width: 12px; }", PG_LANG_CSS,
+                              &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, ".a { color: red; width: 12px; }", "color",
+                    PG_TOK_TYPE));
+    CHECK(token_has(tokens, count, ".a { color: red; width: 12px; }", "12px",
+                    PG_TOK_NUMBER));
+
+    /* YAML keys, booleans, comments; Markdown headings and code. */
+    pg_highlight_init_state(&state);
+    count = pg_highlight_line("enabled: true # on", PG_LANG_YAML, &state,
+                              tokens, PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, "enabled: true # on", "enabled",
+                    PG_TOK_TYPE));
+    CHECK(token_has(tokens, count, "enabled: true # on", "true",
+                    PG_TOK_KEYWORD));
+    CHECK(token_has(tokens, count, "enabled: true # on", "# on",
+                    PG_TOK_COMMENT));
+    count = pg_highlight_line("# Heading", PG_LANG_MARKDOWN, &state, tokens,
+                              PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(count >= 1 && tokens[0].kind == PG_TOK_KEYWORD);
+    count = pg_highlight_line("text `code` end", PG_LANG_MARKDOWN, &state,
+                              tokens, PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    CHECK(token_has(tokens, count, "text `code` end", "`code`",
+                    PG_TOK_STRING));
+
+    /* Plain language and the per-line token cap. */
+    pg_highlight_init_state(&state);
+    CHECK(pg_highlight_line("int x;", PG_LANG_PLAIN, &state, tokens, 8) == 0);
+    count = pg_highlight_line("1 2 3 4 5", PG_LANG_JSON, &state, tokens, 2);
+    CHECK(count == 2);
+}
+
 static PgInputEvent feed_one(const char *text)
 {
     PgInputParser parser;
@@ -911,6 +1435,10 @@ int main(void)
     test_status_parse();
     test_status_malformed();
     test_status_large_and_argv();
+    test_diff_name_status();
+    test_diff_patch_parse();
+    test_diff_options_and_argv();
+    test_highlight();
     test_git_process();
     test_input_parser();
 

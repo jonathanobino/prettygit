@@ -380,6 +380,47 @@ def main():
                   % (statistics.median(status_rss),
                      statistics.median(status_first)))
 
+        # Diff highlighting on/off (v0.3): one tracked TypeScript file with
+        # every third line changed; measure spawn to first changed line.
+        bench_env = dict(os.environ)
+        bench_env.update({
+            "GIT_AUTHOR_NAME": "Bench Author",
+            "GIT_AUTHOR_EMAIL": "bench@example.com",
+            "GIT_COMMITTER_NAME": "Bench Author",
+            "GIT_COMMITTER_EMAIL": "bench@example.com",
+        })
+
+        def gitrun(*args):
+            subprocess.run(["git"] + list(args), cwd=repo, env=bench_env,
+                           capture_output=True, check=True, timeout=30)
+
+        src_path = os.path.join(repo, "src.ts")
+        with open(src_path, "w") as fh:
+            for i in range(600):
+                fh.write("const v%d = %d;\n" % (i, i))
+        gitrun("add", "src.ts")
+        gitrun("commit", "-q", "-m", "bench src")
+        with open(src_path, "w") as fh:
+            for i in range(600):
+                if i % 3 == 0:
+                    fh.write("const changed-%04d = true; // highlight\n" % i)
+                else:
+                    fh.write("const v%d = %d;\n" % (i, i))
+        for label, args in (("highlighted", ["diff"]),
+                            ("no-highlight", ["diff", "--no-highlight"])):
+            times = []
+            for _ in range(3):
+                session = PtyRun(repo, args)
+                started = time.monotonic()
+                found, _ = session.read_until(b"changed-")
+                if found:
+                    times.append((time.monotonic() - started) * 1000.0)
+                session.quit()
+                session.close()
+            if times:
+                print("diff first frame (%s, median of %d): %.1f ms"
+                      % (label, len(times), statistics.median(times)))
+
         print("note: viewer and git RSS are measured separately; a sampled")
         print("process-tree peak was not captured (git child exits before")
         print("the first frame is rendered).")
