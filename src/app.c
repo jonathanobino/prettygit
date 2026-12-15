@@ -1249,20 +1249,26 @@ static void ensure_status_selected_visible(App *app)
     clamp_status_scroll(app);
 }
 
-static int append_status_row(App *app, PgStatusRow *row)
+/* Reserve all entries and headers before swapping models. Expanding a
+ * group then requires no allocation for rows. */
+static int reserve_status_rows(App *app, const PgStatus *fresh)
 {
-    if (app->status_row_count == app->status_row_cap) {
-        size_t new_cap = app->status_row_cap ? app->status_row_cap * 2 : 64;
-        PgStatusRow *new_data =
-            realloc(app->status_rows, new_cap * sizeof(PgStatusRow));
-        if (!new_data) {
-            return -1;
-        }
-        app->status_rows = new_data;
-        app->status_row_cap = new_cap;
+    PgStatusRow *rows;
+    size_t needed;
+
+    if (fresh->entry_count > SIZE_MAX / sizeof(*rows) - PG_STATUS_GROUP_COUNT) {
+        return 0;
     }
-    app->status_rows[app->status_row_count++] = *row;
-    return 0;
+    needed = fresh->entry_count + PG_STATUS_GROUP_COUNT;
+    if (needed > app->status_row_cap) {
+        rows = realloc(app->status_rows, needed * sizeof(*rows));
+        if (!rows) {
+            return 0;
+        }
+        app->status_rows = rows;
+        app->status_row_cap = needed;
+    }
+    return 1;
 }
 
 static void rebuild_status_rows(App *app)
@@ -1282,9 +1288,7 @@ static void rebuild_status_rows(App *app)
         header.is_header = 1;
         header.group = (PgStatusGroup)g;
         header.group_count = count;
-        if (append_status_row(app, &header) != 0) {
-            return;
-        }
+        app->status_rows[app->status_row_count++] = header;
         if (app->group_collapsed[g]) {
             continue;
         }
@@ -1296,9 +1300,7 @@ static void rebuild_status_rows(App *app)
             memset(&row, 0, sizeof(row));
             row.group = (PgStatusGroup)g;
             row.entry_index = i;
-            if (append_status_row(app, &row) != 0) {
-                return;
-            }
+            app->status_rows[app->status_row_count++] = row;
         }
     }
 }
@@ -1497,6 +1499,12 @@ static int load_status(App *app)
     if (pg_status_fetch(&fresh, &error) != 0) {
         free_status_identity(&identity);
         set_status_error_owned(app, error);
+        return 0;
+    }
+    if (!reserve_status_rows(app, &fresh)) {
+        pg_status_free(&fresh);
+        free_status_identity(&identity);
+        set_status_error_owned(app, strdup("Cannot allocate status rows"));
         return 0;
     }
     pg_status_free(&app->status);
@@ -2300,44 +2308,23 @@ static void diff_dir_set_collapsed(App *app, const char *dir, size_t len,
     }
 }
 
-static int diff_append_row(App *app, PgDiffListRow row)
+/* Reserve all entries and headers before swapping models. Expanding a
+ * group then requires no allocation for rows. */
+static int reserve_diff_rows(App *app, const PgDiffMeta *fresh)
 {
-    if (app->diff_row_count == app->diff_row_cap) {
-        size_t new_cap = app->diff_row_cap ? app->diff_row_cap * 2 : 64;
-        PgDiffListRow *new_data =
-            realloc(app->diff_rows, new_cap * sizeof(PgDiffListRow));
-
-        if (!new_data) {
-            return 0;
-        }
-        app->diff_rows = new_data;
-        app->diff_row_cap = new_cap;
-    }
-    app->diff_rows[app->diff_row_count++] = row;
-    return 1;
-}
-
-static void diff_rebuild_rows(App *app)
-{
+    PgDiffListRow *rows;
+    size_t needed;
     size_t runs = 0;
-    size_t i = 0;
+    size_t i;
 
-    free(app->diff_rows);
-    app->diff_rows = NULL;
-    app->diff_row_count = 0;
-    app->diff_row_cap = 0;
-    app->diff_show_headers = 0;
-    if (!app->diff_loaded || app->diff_meta.count == 0) {
-        return;
-    }
     {
         const char *prev_dir = NULL;
         size_t prev_len = 0;
 
-        for (i = 0; i < app->diff_meta.count; i++) {
+        for (i = 0; i < fresh->count; i++) {
             size_t len;
             const char *dir =
-                diff_entry_parent(&app->diff_meta.files[i], &len);
+                diff_entry_parent(&fresh->files[i], &len);
 
             if (i == 0 || len != prev_len || memcmp(dir, prev_dir, len) != 0) {
                 runs++;
@@ -2346,8 +2333,28 @@ static void diff_rebuild_rows(App *app)
             }
         }
     }
+
+    if (fresh->count > SIZE_MAX / sizeof(*rows) - runs) {
+        return 0;
+    }
+    needed = fresh->count + runs;
+    if (needed > app->diff_row_cap) {
+        rows = realloc(app->diff_rows, needed * sizeof(*rows));
+        if (!rows) {
+            return 0;
+        }
+        app->diff_rows = rows;
+        app->diff_row_cap = needed;
+    }
     app->diff_show_headers = runs > 1;
-    i = 0;
+    return 1;
+}
+
+static void diff_rebuild_rows(App *app)
+{
+    size_t i = 0;
+
+    app->diff_row_count = 0;
     while (i < app->diff_meta.count) {
         size_t len;
         const char *dir = diff_entry_parent(&app->diff_meta.files[i], &len);
@@ -2375,9 +2382,7 @@ static void diff_rebuild_rows(App *app)
             row.dir = dir;
             row.dir_len = len;
             row.group_count = j - i;
-            if (!diff_append_row(app, row)) {
-                return;
-            }
+            app->diff_rows[app->diff_row_count++] = row;
         }
         if (!collapsed) {
             for (k = i; k < j; k++) {
@@ -2388,9 +2393,7 @@ static void diff_rebuild_rows(App *app)
                 row.dir = dir;
                 row.dir_len = len;
                 row.group_count = j - i;
-                if (!diff_append_row(app, row)) {
-                    return;
-                }
+                app->diff_rows[app->diff_row_count++] = row;
             }
         }
         i = j;
@@ -2972,10 +2975,11 @@ static int load_diff_metadata(App *app, const char *select_path)
         set_status_error_owned(app, error);
         return 0;
     }
-    free(app->diff_rows);
-    app->diff_rows = NULL;
-    app->diff_row_count = 0;
-    app->diff_row_cap = 0;
+    if (!reserve_diff_rows(app, &fresh)) {
+        pg_diff_meta_free(&fresh);
+        set_status_error_owned(app, strdup("Cannot allocate diff rows"));
+        return 0;
+    }
     pg_diff_meta_free(&app->diff_meta);
     app->diff_meta = fresh;
     app->diff_loaded = 1;
@@ -4964,9 +4968,6 @@ static void draw_diff_file_list(App *app, int area_w)
     if (area_w <= 0 || visible <= 0) {
         return;
     }
-    if (app->diff_row_count == 0 && app->diff_meta.count > 0) {
-        diff_rebuild_rows(app);
-    }
     rows_visible = visible - app->diff_top_offset - 1;
     if (rows_visible < 0) {
         rows_visible = 0;
@@ -6830,6 +6831,11 @@ int pg_app_run(const PgAppConfig *config)
         app.status = *initial_status;
         memset(initial_status, 0, sizeof(*initial_status));
         app.status_loaded = 1;
+        if (!reserve_status_rows(&app, &app.status)) {
+            fprintf(stderr, "Cannot allocate status rows\n");
+            app_free(&app);
+            return 1;
+        }
         rebuild_status_rows(&app);
         if (app.status_row_count > 0) {
             app.status_has_selection = 1;
@@ -6844,6 +6850,11 @@ int pg_app_run(const PgAppConfig *config)
         app.diff_loaded = 1;
         app.diff_has_selection = app.diff_meta.count > 0;
         app.diff_selected = 0;
+        if (!reserve_diff_rows(&app, &app.diff_meta)) {
+            fprintf(stderr, "Cannot allocate diff rows\n");
+            app_free(&app);
+            return 1;
+        }
         diff_rebuild_rows(&app);
         app.diff_cursor_row = diff_row_for_entry(&app, 0);
     }
