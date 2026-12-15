@@ -1683,7 +1683,7 @@ static void handle_status_mouse(App *app, const PgInputEvent *event)
 /* Diff view: async patch loading, navigation, search                  */
 /* ------------------------------------------------------------------ */
 
-static void recompute_diff_matches(App *app);
+static int recompute_diff_matches(App *app);
 
 static void reset_diff_patch_state(App *app)
 {
@@ -2234,7 +2234,24 @@ static void diff_toggle_directory(App *app, const char *dir, size_t len)
     }
 }
 
-static void recompute_diff_matches(App *app)
+static int append_diff_match(App *app, int is_patch_line, size_t index)
+{
+    if (app->diff_match_count == app->diff_match_cap) {
+        size_t cap = app->diff_match_cap ? app->diff_match_cap * 2 : 16;
+        DiffMatch *matches = realloc(app->diff_matches, cap * sizeof(*matches));
+        if (!matches) {
+            app->diff_match_count = 0;
+            set_status_error_owned(app, strdup("Cannot allocate diff matches"));
+            return 0;
+        }
+        app->diff_matches = matches;
+        app->diff_match_cap = cap;
+    }
+    app->diff_matches[app->diff_match_count++] = (DiffMatch){is_patch_line, index};
+    return 1;
+}
+
+static int recompute_diff_matches(App *app)
 {
     size_t i;
 
@@ -2242,7 +2259,7 @@ static void recompute_diff_matches(App *app)
     app->diff_search_cursor = -1;
     if (!app->diff_loaded || !app->confirmed_query ||
         app->confirmed_query[0] == '\0') {
-        return;
+        return 1;
     }
     for (i = 0; i < app->diff_meta.count; i++) {
         const PgDiffFileEntry *entry = &app->diff_meta.files[i];
@@ -2251,21 +2268,9 @@ static void recompute_diff_matches(App *app)
             (entry->orig_path &&
              pg_ascii_case_insensitive_contains(entry->orig_path,
                                                 app->confirmed_query))) {
-            if (app->diff_match_count == app->diff_match_cap) {
-                size_t new_cap = app->diff_match_cap
-                                     ? app->diff_match_cap * 2
-                                     : 16;
-                DiffMatch *new_data =
-                    realloc(app->diff_matches, new_cap * sizeof(DiffMatch));
-                if (!new_data) {
-                    return;
-                }
-                app->diff_matches = new_data;
-                app->diff_match_cap = new_cap;
+            if (!append_diff_match(app, 0, i)) {
+                return 0;
             }
-            app->diff_matches[app->diff_match_count].is_patch_line = 0;
-            app->diff_matches[app->diff_match_count].index = i;
-            app->diff_match_count++;
         }
     }
     if (app->diff_patch_loaded && app->diff_patch_path &&
@@ -2276,22 +2281,13 @@ static void recompute_diff_matches(App *app)
         for (i = 0; i < app->diff_patch.line_count; i++) {
             if (pg_ascii_case_insensitive_contains(
                     app->diff_patch.lines[i].text, app->confirmed_query)) {
-                if (app->diff_match_count == app->diff_match_cap) {
-                    size_t new_cap = app->diff_match_cap * 2;
-                    DiffMatch *new_data = realloc(
-                        app->diff_matches, new_cap * sizeof(DiffMatch));
-                    if (!new_data) {
-                        return;
-                    }
-                    app->diff_matches = new_data;
-                    app->diff_match_cap = new_cap;
+                if (!append_diff_match(app, 1, i)) {
+                    return 0;
                 }
-                app->diff_matches[app->diff_match_count].is_patch_line = 1;
-                app->diff_matches[app->diff_match_count].index = i;
-                app->diff_match_count++;
             }
         }
     }
+    return 1;
 }
 
 static void show_diff_search_status(App *app)
@@ -2504,7 +2500,9 @@ static void search_confirm_diff(App *app)
     app->search_editing = 0;
     free(app->confirmed_query);
     app->confirmed_query = strdup(app->edit_buffer);
-    recompute_diff_matches(app);
+    if (!recompute_diff_matches(app)) {
+        return;
+    }
     if (app->diff_match_count == 0) {
         char *message = dup_printf(
             "No matches for \"%s\" in loaded diff",

@@ -1035,6 +1035,10 @@ def test_diff(root):
               "side-by-side keeps additions after a no-newline marker")
         check(b"No newline at end of file" in session.output,
               "side-by-side annotates the old line")
+        session.output = b""
+        session.send("/changed\r")
+        check(session.read_until("1 match(es)"),
+              "first diff search can match only patch text")
         session.quit()
     finally:
         session.close()
