@@ -4,6 +4,9 @@
 #define _DARWIN_C_SOURCE 1
 
 #include "app.h"
+#include "scrollbar.h"
+#include "draw.h"
+#include "theme.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -32,46 +35,6 @@
 #include "text_util.h"
 
 #include <pthread.h>
-
-#define PG_PAIR_HASH 1
-#define PG_PAIR_GRAPH 2
-#define PG_PAIR_ERROR 3
-#define PG_PAIR_ADD 4
-#define PG_PAIR_WARN 5
-#define PG_PAIR_SYNTAX_TYPE 6
-/* Diff line backgrounds: custom-mode pairs 10..19 (plain, keyword, string,
- * number, type for add then delete); basic-mode pairs 10 (add) and 11
- * (delete) with black foregrounds. Custom colors 8/9 are the dark tints. */
-#define PG_PAIR_ADD_BG_PLAIN 10
-#define PG_PAIR_ADD_BG_KEYWORD 11
-#define PG_PAIR_ADD_BG_STRING 12
-#define PG_PAIR_ADD_BG_NUMBER 13
-#define PG_PAIR_ADD_BG_TYPE 14
-#define PG_PAIR_DEL_BG_PLAIN 15
-#define PG_PAIR_DEL_BG_KEYWORD 16
-#define PG_PAIR_DEL_BG_STRING 17
-#define PG_PAIR_DEL_BG_NUMBER 18
-#define PG_PAIR_DEL_BG_TYPE 19
-#define PG_PAIR_DEL_BG_BASIC 11
-#define PG_COLOR_ADD_BG 16
-#define PG_COLOR_DEL_BG 17
-#define PG_COLOR_FG_PLAIN 18
-#define PG_COLOR_FG_KEYWORD 19
-#define PG_COLOR_FG_STRING 20
-#define PG_COLOR_FG_TYPE 21
-#define PG_COLOR_FG_NUMBER 22
-#define PG_PAIR_SELECTED 20
-#define PG_PAIR_SELECTED_META 21
-#define PG_PAIR_SELECTED_HASH 22
-#define PG_PAIR_GRAPH_LOG 23
-#define PG_COLOR_HASH_FG 23
-#define PG_COLOR_SELECT_BG 24
-#define PG_COLOR_SELECT_FG 25
-#define PG_COLOR_SELECT_META 26
-#define PG_COLOR_GRAPH_LOG 27
-#define PG_DIFF_BG_NORMAL 0
-#define PG_DIFF_BG_ADD 1
-#define PG_DIFF_BG_DELETE 2
 
 #define PG_EDIT_MAX 255
 
@@ -120,16 +83,6 @@ typedef struct DiffJob {
     int result;
     struct App_s *owner;
 } DiffJob;
-
-typedef enum {
-    PG_SB_NONE = 0,
-    PG_SB_LOG,
-    PG_SB_STATUS,
-    PG_SB_FILE_LIST,
-    PG_SB_PATCH,
-    PG_SB_MESSAGE,
-    PG_SB_HELP
-} PgScrollbarTarget;
 
 typedef struct App_s {
     PgLogOptions options; /* shallow copy; arrays borrowed from caller */
@@ -208,9 +161,7 @@ typedef struct App_s {
     int diff_layout_sbs_pref;
     int diff_layout_manual;
     int diff_highlight;
-    int diff_bg_custom;
-    int selection_custom;
-    int diff_light_theme;
+    PgTheme theme;
     PgDiffPatch diff_patch;
     int diff_patch_loaded;
     char *diff_patch_path;
@@ -238,14 +189,12 @@ typedef struct App_s {
 
     int help_mode;
     long long help_scroll;
-    PgScrollbarTarget scrollbar_drag;
-    int scrollbar_grab_offset;
+    PgScrollbarDrag drag;
     long long log_total_rows;
     long long diff_total_rows;
     long long diff_cached_total[2]; /* unified and side-by-side, per patch */
     long long message_total_rows;
 
-    int colors_ready;
     int quit;
 } App;
 
@@ -3233,146 +3182,6 @@ static void handle_inspector_mouse(App *app, const PgInputEvent *event)
 /* Drawing                                                             */
 /* ------------------------------------------------------------------ */
 
-static attr_t pair_attr(const App *app, int pair)
-{
-    if (!app->colors_ready) {
-        return 0;
-    }
-    return (attr_t)COLOR_PAIR(pair);
-}
-
-/* Draw a clipped UTF-8 segment; returns the next x cursor position. */
-static int draw_segment_offset(int y, int x, int max_width, const char *text,
-                               attr_t attr, size_t offset_width)
-{
-    char *clipped;
-    wchar_t *wide;
-    size_t width;
-
-    if (!text || max_width <= 0 || y < 0 || x < 0 || COLS <= 0) {
-        return x;
-    }
-    clipped = pg_text_clip_offset(text, offset_width, (size_t)max_width);
-    if (!clipped) {
-        return x;
-    }
-    width = pg_text_width(clipped);
-    wide = pg_text_to_wide(clipped);
-    wattron(stdscr, attr);
-    move(y, x);
-    if (wide) {
-        waddwstr(stdscr, wide);
-    } else {
-        waddnstr(stdscr, clipped, -1);
-    }
-    wattroff(stdscr, attr);
-    free(wide);
-    free(clipped);
-    if (width > (size_t)(COLS - x) && COLS - x > 0) {
-        return COLS;
-    }
-    return x + (int)width;
-}
-
-static int draw_segment(int y, int x, int max_width, const char *text,
-                        attr_t attr)
-{
-    return draw_segment_offset(y, x, max_width, text, attr, 0);
-}
-
-static void fill_span(int y, int x, int width, attr_t attr)
-{
-    wchar_t *spaces;
-    int i;
-
-    if (y < 0 || x < 0 || width <= 0) {
-        return;
-    }
-    spaces = malloc(((size_t)width + 1) * sizeof(wchar_t));
-    if (!spaces) {
-        return;
-    }
-    for (i = 0; i < width; i++) {
-        spaces[i] = L' ';
-    }
-    spaces[width] = L'\0';
-    wattron(stdscr, attr);
-    move(y, x);
-    waddwstr(stdscr, spaces);
-    wattroff(stdscr, attr);
-    free(spaces);
-}
-
-static void fill_line(int y, int width, attr_t attr)
-{
-    fill_span(y, 0, width, attr);
-}
-
-/* One-column scrollbar metrics. Returns 1 only when the content exceeds
- * the viewport; totals are the values already computed for scrolling. */
-static int scrollbar_metrics(long long total, long long visible,
-                             long long scroll, int *thumb_start,
-                             int *thumb_len)
-{
-    long long track;
-    long long len;
-    long long max_scroll;
-    long long start;
-
-    if (total <= visible || visible <= 0) {
-        return 0;
-    }
-    track = visible;
-    len = (visible * visible) / total;
-    if (len < 1) {
-        len = 1;
-    }
-    if (len > track) {
-        len = track;
-    }
-    max_scroll = total - visible;
-    start = 0;
-    if (scroll > 0 && max_scroll > 0 && track > len) {
-        start = (scroll * (track - len)) / max_scroll;
-    }
-    if (start < 0) {
-        start = 0;
-    }
-    if (start > track - len) {
-        start = track - len;
-    }
-    if (thumb_start != NULL) {
-        *thumb_start = (int)start;
-    }
-    if (thumb_len != NULL) {
-        *thumb_len = (int)len;
-    }
-    return 1;
-}
-
-static void draw_scrollbar_at(int x, int y0, int rows, long long total,
-                              long long visible, long long scroll)
-{
-    int start;
-    int len;
-    int i;
-
-    if (COLS <= 1 || x < 0 || x >= COLS || y0 < 0 || rows <= 0) {
-        return;
-    }
-    if (!scrollbar_metrics(total, visible, scroll, &start, &len)) {
-        return;
-    }
-    if (rows != (int)visible) {
-        rows = (int)visible;
-    }
-    for (i = 0; i < rows; i++) {
-        int in_thumb = i >= start && i < start + len;
-        draw_segment(y0 + i, x, 1, "\xE2\x94\x82",
-                     in_thumb ? (attr_t)A_BOLD : (attr_t)A_DIM);
-    }
-}
-
 /* Graph prefix for a commit's second line: '*' becomes '|', transient
  * edge characters become spaces, verticals are preserved. */
 static char *graph_continuation(const char *graph)
@@ -3402,8 +3211,8 @@ static void draw_commit_line1(App *app, int y, const PgCommit *commit,
                              const char *graph, int selected, int right)
 {
     int x = 0;
-    attr_t base = selected ? (app->selection_custom
-                                ? pair_attr(app, PG_PAIR_SELECTED)
+    attr_t base = selected ? (app->theme.selection_custom
+                                ? pair_attr(&app->theme, PG_PAIR_SELECTED)
                                 : (attr_t)A_REVERSE)
                            : 0;
     size_t hash_width = pg_text_width(commit->short_hash);
@@ -3414,9 +3223,9 @@ static void draw_commit_line1(App *app, int y, const PgCommit *commit,
         int graph_w =
             (graph && graph[0] != '\0') ? (int)pg_text_width(graph) + 1 : 0;
         attr_t graph_attr =
-            app->selection_custom
-                ? pair_attr(app, PG_PAIR_GRAPH_LOG)
-                : (pair_attr(app, PG_PAIR_GRAPH) | (attr_t)A_DIM);
+            app->theme.selection_custom
+                ? pair_attr(&app->theme, PG_PAIR_GRAPH_LOG)
+                : (pair_attr(&app->theme, PG_PAIR_GRAPH) | (attr_t)A_DIM);
 
         if (selected && graph_w < right) {
             /* Keep the graph gutter outside the selected band. */
@@ -3438,12 +3247,12 @@ static void draw_commit_line1(App *app, int y, const PgCommit *commit,
         draw_segment(y, x, subject_budget, commit->subject, base);
         draw_segment(y, right - (int)hash_width, (int)hash_width,
                      commit->short_hash,
-                     selected ? (app->selection_custom
-                                     ? (pair_attr(app, PG_PAIR_SELECTED_HASH) |
+                     selected ? (app->theme.selection_custom
+                                     ? (pair_attr(&app->theme, PG_PAIR_SELECTED_HASH) |
                                         (attr_t)A_BOLD)
-                                     : (base | pair_attr(app, PG_PAIR_HASH) |
+                                     : (base | pair_attr(&app->theme, PG_PAIR_HASH) |
                                         (attr_t)A_BOLD))
-                              : pair_attr(app, PG_PAIR_HASH));
+                              : pair_attr(&app->theme, PG_PAIR_HASH));
     } else {
         draw_segment(y, x, remaining, commit->subject, base);
     }
@@ -3453,18 +3262,18 @@ static void draw_commit_line2(App *app, int y, const PgCommit *commit,
                              const char *graph, int selected, int right)
 {
     int x = 0;
-    attr_t base = selected ? (app->selection_custom
-                                ? pair_attr(app, PG_PAIR_SELECTED)
+    attr_t base = selected ? (app->theme.selection_custom
+                                ? pair_attr(&app->theme, PG_PAIR_SELECTED)
                                 : (attr_t)A_REVERSE)
                            : 0;
-    attr_t meta = selected ? (app->selection_custom
-                                  ? pair_attr(app, PG_PAIR_SELECTED_META)
+    attr_t meta = selected ? (app->theme.selection_custom
+                                  ? pair_attr(&app->theme, PG_PAIR_SELECTED_META)
                                   : base)
                            : (attr_t)A_DIM;
     attr_t graph_attr =
-        app->selection_custom
-            ? pair_attr(app, PG_PAIR_GRAPH_LOG)
-            : (pair_attr(app, PG_PAIR_GRAPH) | (attr_t)A_DIM);
+        app->theme.selection_custom
+            ? pair_attr(&app->theme, PG_PAIR_GRAPH_LOG)
+            : (pair_attr(&app->theme, PG_PAIR_GRAPH) | (attr_t)A_DIM);
     char relative[64];
 
     {
@@ -3508,14 +3317,14 @@ static void draw_commit_line2(App *app, int y, const PgCommit *commit,
             return;
         }
         x = draw_segment(y, x, right - x, commit->decorations,
-                         selected ? (app->selection_custom
-                                         ? (pair_attr(app,
+                         selected ? (app->theme.selection_custom
+                                         ? (pair_attr(&app->theme,
                                                     PG_PAIR_SELECTED_HASH) |
                                             (attr_t)A_BOLD)
                                          : (base |
-                                            pair_attr(app, PG_PAIR_HASH) |
+                                            pair_attr(&app->theme, PG_PAIR_HASH) |
                                             (attr_t)A_BOLD))
-                                  : (pair_attr(app, PG_PAIR_HASH) |
+                                  : (pair_attr(&app->theme, PG_PAIR_HASH) |
                                      (attr_t)A_BOLD));
         if (x >= right) {
             return;
@@ -3690,7 +3499,7 @@ static void draw_footer(App *app)
     }
     y = LINES - 1;
     if (app->status_message && app->status_is_error) {
-        attr = app->colors_ready ? pair_attr(app, PG_PAIR_ERROR)
+        attr = app->theme.colors_ready ? pair_attr(&app->theme, PG_PAIR_ERROR)
                                  : (attr_t)A_REVERSE;
     } else {
         attr = (attr_t)A_DIM;
@@ -3966,9 +3775,9 @@ static void draw_log(App *app)
             if (!row->is_commit) {
                 if (line >= app->scroll_line && y < visible) {
                     draw_segment(y, 0, right, row->graph,
-                                 app->selection_custom
-                                     ? pair_attr(app, PG_PAIR_GRAPH_LOG)
-                                     : (pair_attr(app, PG_PAIR_GRAPH) |
+                                 app->theme.selection_custom
+                                     ? pair_attr(&app->theme, PG_PAIR_GRAPH_LOG)
+                                     : (pair_attr(&app->theme, PG_PAIR_GRAPH) |
                                         (attr_t)A_DIM));
                     y++;
                 }
@@ -4019,19 +3828,19 @@ static attr_t status_code_attr(const App *app, char code, int selected)
 
     switch (code) {
     case 'A':
-        semantic = pair_attr(app, PG_PAIR_ADD);
+        semantic = pair_attr(&app->theme, PG_PAIR_ADD);
         break;
     case 'D':
     case 'U':
-        semantic = pair_attr(app, PG_PAIR_ERROR);
+        semantic = pair_attr(&app->theme, PG_PAIR_ERROR);
         break;
     case 'R':
     case 'C':
-        semantic = pair_attr(app, PG_PAIR_GRAPH);
+        semantic = pair_attr(&app->theme, PG_PAIR_GRAPH);
         break;
     case 'M':
     case 'T':
-        semantic = pair_attr(app, PG_PAIR_WARN);
+        semantic = pair_attr(&app->theme, PG_PAIR_WARN);
         break;
     case '?':
         semantic = (attr_t)A_DIM;
@@ -4189,71 +3998,6 @@ static char *dup_range_app(const char *start, size_t len)
     return copy;
 }
 
-/* Plain-text attribute for a diff line background. Without colors this is
- * the caller's fallback (semantic foreground pair); with colors it is the
- * tinted-background pair. */
-static attr_t diff_bg_plain_attr(const App *app, int bg, attr_t fallback)
-{
-    if (bg == PG_DIFF_BG_NORMAL || !app->colors_ready) {
-        return fallback;
-    }
-    if (bg == PG_DIFF_BG_ADD) {
-        return pair_attr(app, PG_PAIR_ADD_BG_PLAIN);
-    }
-    return pair_attr(app, app->diff_bg_custom ? PG_PAIR_DEL_BG_PLAIN
-                                              : PG_PAIR_DEL_BG_BASIC);
-}
-
-/* Attribute for one syntax token on a given line background.
- * COLOR_PAIR values are bit fields: OR-ing two pairs would select a third,
- * unintended pair, so colored tokens always use exactly one pair. */
-static attr_t syntax_token_attr(const App *app, PgTokenKind kind,
-                                attr_t plain_attr, int bg)
-{
-    if (!app->colors_ready) {
-        return plain_attr;
-    }
-    if (bg != PG_DIFF_BG_NORMAL && !app->diff_bg_custom) {
-        /* Basic-color fallback: black on the bright green/red tint. */
-        attr_t base = pair_attr(app, bg == PG_DIFF_BG_ADD
-                                         ? PG_PAIR_ADD_BG_PLAIN
-                                         : PG_PAIR_DEL_BG_BASIC);
-        return kind == PG_TOK_COMMENT ? base | (attr_t)A_DIM : base;
-    }
-    if (bg != PG_DIFF_BG_NORMAL) {
-        int base_pair = bg == PG_DIFF_BG_ADD ? PG_PAIR_ADD_BG_PLAIN
-                                             : PG_PAIR_DEL_BG_PLAIN;
-        switch (kind) {
-        case PG_TOK_KEYWORD:
-            return pair_attr(app, base_pair + 1);
-        case PG_TOK_STRING:
-            return pair_attr(app, base_pair + 2);
-        case PG_TOK_NUMBER:
-            return pair_attr(app, base_pair + 3);
-        case PG_TOK_TYPE:
-            return pair_attr(app, base_pair + 4);
-        case PG_TOK_COMMENT:
-            return pair_attr(app, base_pair) | (attr_t)A_DIM;
-        default:
-            return pair_attr(app, base_pair);
-        }
-    }
-    switch (kind) {
-    case PG_TOK_KEYWORD:
-        return pair_attr(app, PG_PAIR_GRAPH);
-    case PG_TOK_STRING:
-        return pair_attr(app, PG_PAIR_WARN);
-    case PG_TOK_COMMENT:
-        return (attr_t)A_DIM;
-    case PG_TOK_NUMBER:
-        return pair_attr(app, PG_PAIR_HASH);
-    case PG_TOK_TYPE:
-        return pair_attr(app, PG_PAIR_SYNTAX_TYPE);
-    default:
-        return plain_attr;
-    }
-}
-
 static int diff_bg_for_kind(char kind)
 {
     if (kind == '+') {
@@ -4325,7 +4069,7 @@ static int draw_highlighted_text(App *app, int y, int x, int budget,
             if (segment) {
                 cur_x = draw_segment(
                     y, cur_x, budget - (cur_x - x), segment,
-                    syntax_token_attr(app, tokens[i].kind, plain_attr, bg));
+                    syntax_token_attr(&app->theme, tokens[i].kind, plain_attr, bg));
                 free(segment);
             }
         }
@@ -4490,14 +4234,14 @@ static void draw_diff_unified(App *app, int pane_x, int pane_w, int visible)
                 int text_budget;
 
                 if (line->kind == '+') {
-                    plain = pair_attr(app, PG_PAIR_ADD);
+                    plain = pair_attr(&app->theme, PG_PAIR_ADD);
                 } else if (line->kind == '-') {
-                    plain = pair_attr(app, PG_PAIR_ERROR);
+                    plain = pair_attr(&app->theme, PG_PAIR_ERROR);
                 } else if (line->kind == '\\') {
                     plain = (attr_t)A_DIM;
                 }
                 bg = diff_bg_for_kind(line->kind);
-                text_plain = diff_bg_plain_attr(app, bg, plain);
+                text_plain = diff_bg_plain_attr(&app->theme, bg, plain);
                 if (bg != PG_DIFF_BG_NORMAL) {
                     fill_span(y, pane_x, pane_w, text_plain);
                 }
@@ -4605,7 +4349,7 @@ static int draw_sbs_side(App *app, int y, int x, int width,
     cur_x = draw_segment(y, cur_x, width - (cur_x - x), " ", plain);
     cur_x = draw_segment(y, cur_x, width - (cur_x - x), sign_text, plain);
     {
-        attr_t text_plain = diff_bg_plain_attr(app, bg, plain);
+        attr_t text_plain = diff_bg_plain_attr(&app->theme, bg, plain);
         if (state_before && diff_highlight_active(app) &&
             line->kind != PG_DIFF_LINE_MARKER) {
             cur_x = draw_highlighted_text(app, y, cur_x, text_budget,
@@ -4714,10 +4458,10 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w, int visible)
                 PgLexState before = old_state;
                 lex_advance_discard(app, line->text, &old_state);
                 if (in_view) {
-                    attr_t plain = kind == '-' ? pair_attr(app, PG_PAIR_ERROR) : 0;
+                    attr_t plain = kind == '-' ? pair_attr(&app->theme, PG_PAIR_ERROR) : 0;
                     if (kind == '-') {
                         fill_span(screen_y, pane_x, left_w,
-                                  diff_bg_plain_attr(app, bg, plain));
+                                  diff_bg_plain_attr(&app->theme, bg, plain));
                     }
                     old_end = draw_sbs_side(app, screen_y, pane_x, left_w,
                                             line->old_no, old_width, kind,
@@ -4728,10 +4472,10 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w, int visible)
                 PgLexState before = new_state;
                 lex_advance_discard(app, line->text, &new_state);
                 if (in_view) {
-                    attr_t plain = kind == '+' ? pair_attr(app, PG_PAIR_ADD) : 0;
+                    attr_t plain = kind == '+' ? pair_attr(&app->theme, PG_PAIR_ADD) : 0;
                     if (kind == '+') {
                         fill_span(screen_y, right_x, right_w,
-                                  diff_bg_plain_attr(app, bg, plain));
+                                  diff_bg_plain_attr(&app->theme, bg, plain));
                     }
                     new_end = draw_sbs_side(app, screen_y, right_x, right_w,
                                             line->new_no, new_width, kind,
@@ -4857,12 +4601,12 @@ static void draw_diff_file_list(App *app, int area_w)
             }
             header_x = draw_segment(
                 y, start_x, eff_w - start_x, adds_text,
-                pair_attr(app, PG_PAIR_ADD) |
+                pair_attr(&app->theme, PG_PAIR_ADD) |
                     (app->diff_focus_file ? (attr_t)A_BOLD
                                           : (attr_t)A_DIM));
             if (header_x < eff_w) {
                 draw_segment(y, header_x, eff_w - header_x, dels_text,
-                             pair_attr(app, PG_PAIR_ERROR) |
+                             pair_attr(&app->theme, PG_PAIR_ERROR) |
                                  (app->diff_focus_file ? (attr_t)A_BOLD
                                                        : (attr_t)A_DIM));
             }
@@ -4956,10 +4700,10 @@ static void draw_diff_file_list(App *app, int area_w)
                             (attr_t)A_UNDERLINE;
             } else if (entry->code == 'A') {
                 code_attr = diff_bg_plain_attr(
-                    app, PG_DIFF_BG_ADD, pair_attr(app, PG_PAIR_ADD));
+                    &app->theme, PG_DIFF_BG_ADD, pair_attr(&app->theme, PG_PAIR_ADD));
             } else if (entry->code == 'D' || entry->code == 'U') {
                 code_attr = diff_bg_plain_attr(
-                    app, PG_DIFF_BG_DELETE, pair_attr(app, PG_PAIR_ERROR));
+                    &app->theme, PG_DIFF_BG_DELETE, pair_attr(&app->theme, PG_PAIR_ERROR));
             } else {
                 code_attr = status_code_attr(app, entry->code, 0);
             }
@@ -5043,15 +4787,15 @@ static void draw_diff_file_list(App *app, int area_w)
             }
             if (entry->binary_counts) {
                 draw_segment(y, counts_x, eff_w - counts_x, " binary",
-                             base | pair_attr(app, PG_PAIR_WARN));
+                             base | pair_attr(&app->theme, PG_PAIR_WARN));
             } else {
                 /* Counts are foreground-only semantic colours (no
                  * tinted backgrounds); the cursor row underlines them. */
                 attr_t adds_attr =
-                    pair_attr(app, PG_PAIR_ADD) |
+                    pair_attr(&app->theme, PG_PAIR_ADD) |
                     (cursor ? (attr_t)A_UNDERLINE : 0);
                 attr_t dels_attr =
-                    pair_attr(app, PG_PAIR_ERROR) |
+                    pair_attr(&app->theme, PG_PAIR_ERROR) |
                     (cursor ? (attr_t)A_UNDERLINE : 0);
                 x = draw_segment(y, counts_x, eff_w - counts_x, adds_text,
                                  adds_attr);
@@ -5157,7 +4901,7 @@ static void draw_diff(App *app)
         if (content_height() > app->diff_top_offset + 1) {
             draw_segment(app->diff_top_offset + 1, diff_x, eff_diff_w,
                          app->diff_patch_error,
-                         pair_attr(app, PG_PAIR_ERROR));
+                         pair_attr(&app->theme, PG_PAIR_ERROR));
         }
         return;
     }
@@ -5197,7 +4941,7 @@ static void draw_inspector_header(App *app)
                      (attr_t)A_BOLD);
         app->inspector_hash_x = COLS - (int)hash_w;
         draw_segment(0, app->inspector_hash_x, (int)hash_w, hash_text,
-                     (attr_t)A_BOLD | pair_attr(app, PG_PAIR_HASH));
+                     (attr_t)A_BOLD | pair_attr(&app->theme, PG_PAIR_HASH));
     } else {
         draw_segment(0, 0, COLS, app->inspector.subject, (attr_t)A_BOLD);
     }
@@ -5310,15 +5054,6 @@ static void draw_frame(App *app)
 /* ------------------------------------------------------------------ */
 /* Event handling                                                      */
 /* ------------------------------------------------------------------ */
-
-typedef struct {
-    int x;
-    int y0;
-    int rows;
-    long long total;
-    long long visible;
-    long long scroll;
-} PgScrollbarPane;
 
 static int scrollbar_pane(App *app, PgScrollbarTarget target,
                           PgScrollbarPane *pane)
@@ -5460,68 +5195,21 @@ static int handle_scrollbar_mouse(App *app, const PgInputEvent *event,
                                   PgScrollbarTarget target)
 {
     PgScrollbarPane pane;
-    int start;
-    int len;
 
     if (event->type != PG_INPUT_MOUSE || event->mouse_wheel != 0) {
         return 0;
     }
     if (!scrollbar_pane(app, target, &pane)) {
-        if (app->scrollbar_drag == target) {
-            app->scrollbar_drag = PG_SB_NONE;
+        if (app->drag.target == target) {
+            app->drag.target = PG_SB_NONE;
         }
         return 0;
     }
-    if (!event->mouse_pressed) {
-        if (event->mouse_button == 1 &&
-            app->scrollbar_drag == target) {
-            app->scrollbar_drag = PG_SB_NONE;
-            return 1;
-        }
+    if (!scrollbar_mouse(&app->drag, &pane, target, event)) {
         return 0;
     }
-    if (event->mouse_button != 1) {
-        return 0;
-    }
-    if (!scrollbar_metrics(pane.total, pane.visible, pane.scroll, &start,
-                           &len)) {
-        return 0;
-    }
-    if (app->scrollbar_drag == target) {
-        long long track = pane.rows;
-        long long max_scroll = pane.total - pane.visible;
-        long long pos = (long long)event->mouse_y - pane.y0 -
-                        app->scrollbar_grab_offset;
-        long long scroll = 0;
-
-        if (pos < 0) {
-            pos = 0;
-        }
-        if (pos > track - len) {
-            pos = track - len;
-        }
-        if (track > len && max_scroll > 0) {
-            scroll = (pos * max_scroll) / (track - len);
-        }
-        scrollbar_set_scroll(app, target, scroll);
-        clear_status(app);
-        return 1;
-    }
-    if (event->mouse_x != pane.x || event->mouse_y < pane.y0 ||
-        event->mouse_y >= pane.y0 + pane.rows) {
-        return 0;
-    }
+    scrollbar_set_scroll(app, target, pane.scroll);
     clear_status(app);
-    if (event->mouse_y >= pane.y0 + start &&
-        event->mouse_y < pane.y0 + start + len) {
-        app->scrollbar_drag = target;
-        app->scrollbar_grab_offset = event->mouse_y - (pane.y0 + start);
-        return 1;
-    }
-    scrollbar_set_scroll(app, target,
-                         pane.scroll + (event->mouse_y < pane.y0 + start
-                                            ? -pane.visible
-                                            : pane.visible));
     return 1;
 }
 
@@ -6397,110 +6085,6 @@ static int handle_event(App *app, const PgInputEvent *event)
 /* Terminal setup and main loop                                        */
 /* ------------------------------------------------------------------ */
 
-/* Parse an OSC 11 reply "rgb:RR/GG/BB" (1-4 hex digits per component).
- * Returns 1 and sets *light_out when a response was parsed. */
-static int parse_osc11_response(const char *buf, size_t len, int *light_out)
-{
-    size_t i;
-    double components[3];
-    int comp;
-
-    for (i = 0; i + 4 <= len; i++) {
-        if (memcmp(buf + i, "rgb:", 4) == 0) {
-            size_t pos = i + 4;
-            for (comp = 0; comp < 3; comp++) {
-                long value = 0;
-                int digits = 0;
-                while (pos < len) {
-                    char c = buf[pos];
-                    int digit;
-                    if (c >= '0' && c <= '9') {
-                        digit = c - '0';
-                    } else if (c >= 'a' && c <= 'f') {
-                        digit = c - 'a' + 10;
-                    } else if (c >= 'A' && c <= 'F') {
-                        digit = c - 'A' + 10;
-                    } else {
-                        break;
-                    }
-                    value = value * 16 + digit;
-                    digits++;
-                    pos++;
-                    if (digits > 4) {
-                        return 0;
-                    }
-                }
-                if (digits == 0) {
-                    return 0;
-                }
-                components[comp] =
-                    (double)value / (double)((1 << (4 * digits)) - 1);
-                if (comp < 2) {
-                    if (pos >= len || buf[pos] != '/') {
-                        return 0;
-                    }
-                    pos++;
-                }
-            }
-            {
-                double luminance = 0.2126 * components[0] +
-                                   0.7152 * components[1] +
-                                   0.0722 * components[2];
-                *light_out = luminance > 0.5;
-            }
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* Best-effort light/dark terminal detection for diff background tints:
- * COLORFGBG first, then an OSC 11 background query (30 ms). Defaults to
- * dark when the terminal does not answer. Runs before initscr with the
- * tty briefly in raw mode; the original termios is always restored. */
-static int terminal_is_light(void)
-{
-    const char *fgbg = getenv("COLORFGBG");
-    struct termios original;
-    struct termios raw;
-    struct pollfd pfd;
-    char buffer[128];
-    ssize_t count;
-    int light = 0;
-
-    if (fgbg) {
-        const char *separator = strrchr(fgbg, ';');
-        if (separator) {
-            long bg = strtol(separator + 1, NULL, 10);
-            return bg == 7 || bg == 15;
-        }
-    }
-    if (tcgetattr(STDIN_FILENO, &original) != 0) {
-        return 0;
-    }
-    raw = original;
-    cfmakeraw(&raw);
-    if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) {
-        return 0;
-    }
-    {
-        static const char query[] = "\033]11;?\007";
-        ssize_t written = write(STDOUT_FILENO, query, sizeof(query) - 1);
-        (void)written;
-    }
-    pfd.fd = STDIN_FILENO;
-    pfd.events = POLLIN;
-    pfd.revents = 0;
-    if (poll(&pfd, 1, 30) > 0 && (pfd.revents & POLLIN)) {
-        count = read(STDIN_FILENO, buffer, sizeof(buffer) - 1);
-        if (count > 0) {
-            (void)parse_osc11_response(buffer, (size_t)count, &light);
-        }
-    }
-    (void)tcsetattr(STDIN_FILENO, TCSANOW, &original);
-    return light;
-}
-
 /* Request X10 + motion + SGR mouse reporting directly. ncurses' own
  * mousemask path is bypassed because the input parser above consumes raw
  * stdin and because macOS ncurses 6.0 drops wheel-down reports. */
@@ -6620,7 +6204,7 @@ int pg_app_run(const PgAppConfig *config)
     }
     app.base_diff_options = app.diff_options;
     app.diff_highlight = !app.diff_options.no_highlight;
-    app.diff_light_theme = terminal_is_light();
+    app.theme.diff_light_theme = terminal_is_light();
     app.view = config ? config->initial_view : PG_VIEW_LOG;
     app.empty_repository = config ? config->empty_repository : 0;
 
@@ -6708,114 +6292,7 @@ int pg_app_run(const PgAppConfig *config)
     noecho();
     keypad(stdscr, FALSE);
     curs_set(0);
-    if (has_colors()) {
-        start_color();
-        use_default_colors();
-        init_pair(PG_PAIR_HASH, COLOR_CYAN, -1);
-        init_pair(PG_PAIR_GRAPH, COLOR_MAGENTA, -1);
-        init_pair(PG_PAIR_ERROR, COLOR_RED, -1);
-        init_pair(PG_PAIR_ADD, COLOR_GREEN, -1);
-        init_pair(PG_PAIR_WARN, COLOR_YELLOW, -1);
-        init_pair(PG_PAIR_SYNTAX_TYPE, COLOR_BLUE, -1);
-        app.colors_ready = 1;
-        /* Diff line backgrounds (see below for palette selection). */
-        /* init_color takes 0-1000 per channel. Foregrounds are explicit
-         * RGB values (palette indices 16+) because the named ANSI
-         * white/black entries flip meaning between light and dark
-         * terminal themes. The palette follows the detected theme:
-         * pale tints with dark text on light themes, dark tints with
-         * light text on dark themes. */
-        {
-            int light = app.diff_light_theme;
-            int custom_ok = COLOR_PAIRS > PG_PAIR_DEL_BG_TYPE &&
-                            can_change_color() &&
-                            COLORS > PG_COLOR_FG_NUMBER &&
-                            init_color(PG_COLOR_ADD_BG,
-                                       light ? 730 : 140, light ? 900 : 360,
-                                       light ? 730 : 140) == OK &&
-                            init_color(PG_COLOR_DEL_BG,
-                                       light ? 960 : 360, light ? 800 : 130,
-                                       light ? 760 : 130) == OK &&
-                            init_color(PG_COLOR_FG_PLAIN,
-                                       light ? 160 : 950, light ? 160 : 950,
-                                       light ? 160 : 950) == OK &&
-                            init_color(PG_COLOR_FG_KEYWORD,
-                                       light ? 670 : 1000, light ? 0 : 550,
-                                       light ? 670 : 1000) == OK &&
-                            init_color(PG_COLOR_FG_STRING,
-                                       light ? 590 : 1000, light ? 450 : 1000,
-                                       light ? 0 : 550) == OK &&
-                            init_color(PG_COLOR_FG_TYPE,
-                                       light ? 0 : 550, light ? 275 : 780,
-                                       light ? 705 : 1000) == OK &&
-                            init_color(PG_COLOR_FG_NUMBER,
-                                       light ? 0 : 950, light ? 510 : 950,
-                                       light ? 510 : 950) == OK;
-            if (custom_ok) {
-                app.diff_bg_custom = 1;
-                init_pair(PG_PAIR_ADD_BG_PLAIN, PG_COLOR_FG_PLAIN,
-                          PG_COLOR_ADD_BG);
-                init_pair(PG_PAIR_ADD_BG_KEYWORD, PG_COLOR_FG_KEYWORD,
-                          PG_COLOR_ADD_BG);
-                init_pair(PG_PAIR_ADD_BG_STRING, PG_COLOR_FG_STRING,
-                          PG_COLOR_ADD_BG);
-                init_pair(PG_PAIR_ADD_BG_NUMBER, PG_COLOR_FG_NUMBER,
-                          PG_COLOR_ADD_BG);
-                init_pair(PG_PAIR_ADD_BG_TYPE, PG_COLOR_FG_TYPE,
-                          PG_COLOR_ADD_BG);
-                init_pair(PG_PAIR_DEL_BG_PLAIN, PG_COLOR_FG_PLAIN,
-                          PG_COLOR_DEL_BG);
-                init_pair(PG_PAIR_DEL_BG_KEYWORD, PG_COLOR_FG_KEYWORD,
-                          PG_COLOR_DEL_BG);
-                init_pair(PG_PAIR_DEL_BG_STRING, PG_COLOR_FG_STRING,
-                          PG_COLOR_DEL_BG);
-                init_pair(PG_PAIR_DEL_BG_NUMBER, PG_COLOR_FG_NUMBER,
-                          PG_COLOR_DEL_BG);
-                init_pair(PG_PAIR_DEL_BG_TYPE, PG_COLOR_FG_TYPE,
-                          PG_COLOR_DEL_BG);
-            }
-            {
-                /* Log-view palette: sky hashes/decorations, muted
-                 * slate graph gutter, and a soft slate selection band
-                 * instead of plain ANSI reverse. */
-                int log_ok =
-                    COLOR_PAIRS > PG_PAIR_GRAPH_LOG &&
-                    can_change_color() &&
-                    COLORS > PG_COLOR_GRAPH_LOG &&
-                    init_color(PG_COLOR_HASH_FG, light ? 0 : 490,
-                               light ? 412 : 827,
-                               light ? 627 : 988) == OK &&
-                    init_color(PG_COLOR_SELECT_BG, light ? 840 : 169,
-                               light ? 867 : 200,
-                               light ? 961 : 302) == OK &&
-                    init_color(PG_COLOR_SELECT_FG, light ? 78 : 1000,
-                               light ? 94 : 1000,
-                               light ? 149 : 1000) == OK &&
-                    init_color(PG_COLOR_SELECT_META, light ? 275 : 765,
-                               light ? 314 : 812,
-                               light ? 431 : 937) == OK &&
-                    init_color(PG_COLOR_GRAPH_LOG, light ? 353 : 357,
-                               light ? 392 : 420,
-                               light ? 549 : 549) == OK;
-
-                if (log_ok) {
-                    app.selection_custom = 1;
-                    init_pair(PG_PAIR_HASH, PG_COLOR_HASH_FG, -1);
-                    init_pair(PG_PAIR_GRAPH_LOG, PG_COLOR_GRAPH_LOG, -1);
-                    init_pair(PG_PAIR_SELECTED, PG_COLOR_SELECT_FG,
-                              PG_COLOR_SELECT_BG);
-                    init_pair(PG_PAIR_SELECTED_META, PG_COLOR_SELECT_META,
-                              PG_COLOR_SELECT_BG);
-                    init_pair(PG_PAIR_SELECTED_HASH, PG_COLOR_HASH_FG,
-                              PG_COLOR_SELECT_BG);
-                }
-            }
-        }
-        if (!app.diff_bg_custom && COLOR_PAIRS > PG_PAIR_DEL_BG_BASIC) {
-            init_pair(PG_PAIR_ADD_BG_PLAIN, COLOR_BLACK, COLOR_GREEN);
-            init_pair(PG_PAIR_DEL_BG_BASIC, COLOR_WHITE, COLOR_RED);
-        }
-    }
+    pg_theme_init(&app.theme);
     terminal_mouse(1);
     if (app.view == PG_VIEW_STATUS) {
         if (!app.status_loaded) {

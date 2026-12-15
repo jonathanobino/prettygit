@@ -1,0 +1,61 @@
+#ifndef PRETTYGIT_THEME_H
+#define PRETTYGIT_THEME_H
+
+#include <ncurses.h>
+#include "highlight.h"
+
+typedef struct {
+    int colors_ready;
+    int diff_bg_custom;
+    int selection_custom;
+    int diff_light_theme;
+} PgTheme;
+
+#define PG_PAIR_HASH 1
+#define PG_PAIR_GRAPH 2
+#define PG_PAIR_ERROR 3
+#define PG_PAIR_ADD 4
+#define PG_PAIR_WARN 5
+#define PG_PAIR_SYNTAX_TYPE 6
+/* Diff line backgrounds: custom-mode pairs 10..19 (plain, keyword, string,
+ * number, type for add then delete); basic-mode pairs 10 (add) and 11
+ * (delete) with black foregrounds. Custom colors 8/9 are the dark tints. */
+#define PG_PAIR_ADD_BG_PLAIN 10
+#define PG_PAIR_ADD_BG_KEYWORD 11
+#define PG_PAIR_ADD_BG_STRING 12
+#define PG_PAIR_ADD_BG_NUMBER 13
+#define PG_PAIR_ADD_BG_TYPE 14
+#define PG_PAIR_DEL_BG_PLAIN 15
+#define PG_PAIR_DEL_BG_KEYWORD 16
+#define PG_PAIR_DEL_BG_STRING 17
+#define PG_PAIR_DEL_BG_NUMBER 18
+#define PG_PAIR_DEL_BG_TYPE 19
+#define PG_PAIR_DEL_BG_BASIC 11
+#define PG_COLOR_ADD_BG 16
+#define PG_COLOR_DEL_BG 17
+#define PG_COLOR_FG_PLAIN 18
+#define PG_COLOR_FG_KEYWORD 19
+#define PG_COLOR_FG_STRING 20
+#define PG_COLOR_FG_TYPE 21
+#define PG_COLOR_FG_NUMBER 22
+#define PG_PAIR_SELECTED 20
+#define PG_PAIR_SELECTED_META 21
+#define PG_PAIR_SELECTED_HASH 22
+#define PG_PAIR_GRAPH_LOG 23
+#define PG_COLOR_HASH_FG 23
+#define PG_COLOR_SELECT_BG 24
+#define PG_COLOR_SELECT_FG 25
+#define PG_COLOR_SELECT_META 26
+#define PG_COLOR_GRAPH_LOG 27
+#define PG_DIFF_BG_NORMAL 0
+#define PG_DIFF_BG_ADD 1
+#define PG_DIFF_BG_DELETE 2
+
+int terminal_is_light(void);
+void pg_theme_init(PgTheme *theme);
+attr_t pair_attr(const PgTheme *theme, int pair);
+attr_t diff_bg_plain_attr(const PgTheme *theme, int bg, attr_t fallback);
+attr_t syntax_token_attr(const PgTheme *theme, PgTokenKind kind,
+                         attr_t plain_attr, int bg);
+
+#endif
