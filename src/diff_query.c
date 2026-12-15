@@ -481,7 +481,7 @@ static int git_failure_message(const PgGitResult *result, const char *action,
  * free. On failure set *error_out and return -1 or 1 (cancelled). */
 static int run_git(char *const argv[], size_t max_output,
                    PgGitResult *result, const char *action,
-                   char **error_out, volatile sig_atomic_t *cancel)
+                   char **error_out, const atomic_bool *cancel)
 {
     int status = pg_git_run_cancelable(argv, max_output,
                                        PG_DIFF_MAX_ERROR_BYTES, result,
@@ -973,7 +973,7 @@ static int make_added_patch(const char *path, PgDiffPatch *patch,
 int pg_diff_fetch_patch(const PgDiffOptions *options, const char *path,
                         const char *orig_path, int is_untracked,
                         PgDiffPatch *patch, char **error_out,
-                        volatile sig_atomic_t *cancel)
+                        const atomic_bool *cancel)
 {
     size_t argc = 0;
     char **argv;

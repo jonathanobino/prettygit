@@ -113,7 +113,7 @@ typedef struct DiffJob {
     char *path;
     char *orig_path;
     int is_untracked;
-    volatile sig_atomic_t *cancel;
+    atomic_bool cancel;
     PgDiffPatch patch;
     char *error;
     int result;
@@ -1902,7 +1902,6 @@ static void free_diff_job(DiffJob *job)
     free(job->error);
     free(job->path);
     free(job->orig_path);
-    free((void *)job->cancel);
     free(job);
 }
 
@@ -1914,7 +1913,7 @@ static void *diff_worker_main(void *arg)
     job->result = pg_diff_fetch_patch(&job->options, job->path,
                                       job->orig_path, job->is_untracked,
                                       &job->patch, &job->error,
-                                      job->cancel);
+                                      &job->cancel);
     pthread_mutex_lock(&app->diff_mutex);
     app->diff_mailbox = job;
     pthread_mutex_unlock(&app->diff_mutex);
@@ -1929,9 +1928,7 @@ static void cancel_and_join_diff_worker(App *app)
     if (app->diff_thread_started) {
         if (app->diff_job) {
             DiffJob *job = app->diff_job;
-            if (job->cancel) {
-                *job->cancel = 1;
-            }
+            atomic_store(&job->cancel, 1);
         }
         pthread_join(app->diff_thread, NULL);
         app->diff_thread_started = 0;
@@ -2056,8 +2053,8 @@ static void start_diff_load_for_selected(App *app)
     job->path = strdup(entry->path ? entry->path : "");
     job->orig_path = entry->orig_path ? strdup(entry->orig_path) : NULL;
     job->is_untracked = entry->code == '?';
-    job->cancel = calloc(1, sizeof(sig_atomic_t));
-    if (!job->path || (entry->orig_path && !job->orig_path) || !job->cancel) {
+    atomic_init(&job->cancel, 0);
+    if (!job->path || (entry->orig_path && !job->orig_path)) {
         free_diff_job(job);
         set_status(app, "out of memory");
         return;
@@ -2073,7 +2070,7 @@ static void start_diff_load_for_selected(App *app)
         job->result = pg_diff_fetch_patch(&job->options, job->path,
                                           job->orig_path, job->is_untracked,
                                           &job->patch, &job->error,
-                                          job->cancel);
+                                          &job->cancel);
         install_diff_job(app, job);
         return;
     }

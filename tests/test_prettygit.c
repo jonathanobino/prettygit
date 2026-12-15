@@ -580,6 +580,12 @@ static void test_git_process(void)
     char *bad_git_argv[] = {"git", "--no-pager", "log", "--definitely-bogus",
                             NULL};
 
+    atomic_bool cancel;
+    atomic_init(&cancel, 1);
+    status = pg_git_run_cancelable(yes_argv, 1024, 1024, &result, &cancel);
+    CHECK(status == PG_GIT_CANCELLED);
+    pg_git_result_free(&result);
+
     status = pg_git_run(version_argv, 65536, 65536, &result);
     CHECK(status == PG_GIT_OK);
     CHECK(result.exit_code_valid && result.exit_code == 0);

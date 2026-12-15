@@ -2,7 +2,7 @@
 #define PRETTYGIT_GIT_PROCESS_H
 
 #include <stddef.h>
-#include <signal.h>
+#include <stdatomic.h>
 
 typedef struct {
     char *output;       /* NUL-terminated stdout capture */
@@ -37,7 +37,7 @@ int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
  * stays responsive and superseded requests can be discarded. */
 int pg_git_run_cancelable(char *const argv[], size_t max_output,
                           size_t max_error, PgGitResult *result,
-                          volatile sig_atomic_t *cancel);
+                          const atomic_bool *cancel);
 
 void pg_git_result_init(PgGitResult *result);
 void pg_git_result_free(PgGitResult *result);

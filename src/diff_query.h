@@ -2,7 +2,7 @@
 #define PRETTYGIT_DIFF_QUERY_H
 
 #include <stddef.h>
-#include <signal.h>
+#include <stdatomic.h>
 
 #include "diff_model.h"
 
@@ -66,7 +66,7 @@ int pg_diff_fetch_metadata(const PgDiffOptions *options, PgDiffMeta *meta,
 int pg_diff_fetch_patch(const PgDiffOptions *options, const char *path,
                         const char *orig_path, int is_untracked,
                         PgDiffPatch *patch, char **error_out,
-                        volatile sig_atomic_t *cancel);
+                        const atomic_bool *cancel);
 
 /* Bounded read-only preview of an untracked file or directory. */
 int pg_diff_load_preview(const char *path, PgDiffPatch *patch,

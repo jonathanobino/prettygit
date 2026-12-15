@@ -128,7 +128,7 @@ void pg_git_result_free(PgGitResult *result)
 
 static int run_process(char *const argv[], size_t max_output,
                        size_t max_error, PgGitResult *result,
-                       volatile sig_atomic_t *cancel)
+                       const atomic_bool *cancel)
 {
     int output_pipe[2] = {-1, -1};
     int error_pipe[2] = {-1, -1};
@@ -211,7 +211,7 @@ static int run_process(char *const argv[], size_t max_output,
     while (out_open || err_open) {
         struct pollfd fds[2];
 
-        if (cancel && *cancel) {
+        if (cancel && atomic_load(cancel)) {
             kill(pid, SIGKILL);
             cancelled = 1;
             break;
@@ -365,7 +365,7 @@ int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
 
 int pg_git_run_cancelable(char *const argv[], size_t max_output,
                           size_t max_error, PgGitResult *result,
-                          volatile sig_atomic_t *cancel)
+                          const atomic_bool *cancel)
 {
     return run_process(argv, max_output, max_error, result, cancel);
 }
