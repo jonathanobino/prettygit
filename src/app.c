@@ -23,6 +23,7 @@
 #include <ncurses.h>
 
 #include "diff_query.h"
+#include "diff_layout.h"
 #include "event_input.h"
 #include "git_process.h"
 #include "highlight.h"
@@ -2144,38 +2145,6 @@ static void diff_geometry(App *app, int *sidebar_w, int *diff_x,
 
 /* Rows in one hunk side-by-side: context lines pair up, and the
  * delete/add blocks between them are aligned with blank placeholders. */
-static size_t sbs_hunk_rows(const PgDiffPatch *patch, const PgDiffHunk *hunk)
-{
-    size_t rows = 0;
-    size_t i = hunk->first_line;
-    size_t end = hunk->first_line + hunk->line_count;
-
-    while (i < end) {
-        if (patch->lines[i].kind == PG_DIFF_LINE_CONTEXT) {
-            rows++;
-            i++;
-        } else {
-            size_t old_n = 0;
-            size_t new_n = 0;
-            while (i < end && patch->lines[i].kind != PG_DIFF_LINE_CONTEXT &&
-                   patch->lines[i].kind != PG_DIFF_LINE_MARKER) {
-                if (patch->lines[i].kind == PG_DIFF_LINE_DELETE) {
-                    old_n++;
-                } else if (patch->lines[i].kind == PG_DIFF_LINE_ADD) {
-                    new_n++;
-                }
-                i++;
-            }
-            rows += old_n > new_n ? old_n : new_n;
-            while (i < end &&
-                   patch->lines[i].kind == PG_DIFF_LINE_MARKER) {
-                i++; /* markers attach to the preceding line's row */
-            }
-        }
-    }
-    return rows;
-}
-
 /* Standard per-file header lines duplicate the file-list selection, so
  * they are not rendered (rename/mode/binary header lines still are). */
 static int is_standard_diff_header(const char *line)
@@ -2216,7 +2185,7 @@ static long long diff_display_total(App *app, int sbs)
     for (i = 0; i < app->diff_patch.hunk_count; i++) {
         const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
         if (sbs) {
-            total += 1 + (long long)sbs_hunk_rows(&app->diff_patch, hunk);
+            total += 1 + (long long)pg_diff_sbs_rows(&app->diff_patch, hunk);
         } else {
             total += 1 + (long long)hunk->line_count;
         }
@@ -2685,59 +2654,16 @@ static long long sbs_row_for_patch_line(App *app, size_t line_index)
 
     for (h = 0; h < app->diff_patch.hunk_count; h++) {
         const PgDiffHunk *hunk = &app->diff_patch.hunks[h];
-        size_t row = 0;
-        size_t i = hunk->first_line;
         size_t end = hunk->first_line + hunk->line_count;
+        PgDiffLayout layout = {0};
 
-        if (line_index < hunk->first_line ||
-            line_index >= end) {
-            total += 1 + (long long)sbs_hunk_rows(&app->diff_patch, hunk);
-            continue;
-        }
-        while (i < end) {
-            if (app->diff_patch.lines[i].kind == PG_DIFF_LINE_CONTEXT) {
-                if (i == line_index) {
-                    return total + 1 + (long long)row;
-                }
-                i++;
-                row++;
-            } else {
-                size_t block_start = i;
-                size_t old_ord = 0;
-                size_t new_ord = 0;
-                while (i < end &&
-                       app->diff_patch.lines[i].kind !=
-                           PG_DIFF_LINE_CONTEXT &&
-                       app->diff_patch.lines[i].kind !=
-                           PG_DIFF_LINE_MARKER) {
-                    if (i == line_index) {
-                        char k = app->diff_patch.lines[i].kind;
-                        size_t ord = k == PG_DIFF_LINE_DELETE ? old_ord
-                                                               : new_ord;
-                        return total + 1 + (long long)(row + ord);
-                    }
-                    if (app->diff_patch.lines[i].kind ==
-                        PG_DIFF_LINE_DELETE) {
-                        old_ord++;
-                    } else if (app->diff_patch.lines[i].kind ==
-                               PG_DIFF_LINE_ADD) {
-                        new_ord++;
-                    }
-                    i++;
-                }
-                (void)block_start;
-                row += old_ord > new_ord ? old_ord : new_ord;
-                while (i < end &&
-                       app->diff_patch.lines[i].kind ==
-                           PG_DIFF_LINE_MARKER) {
-                    if (i == line_index) {
-                        return total + 1 + (long long)(row - 1);
-                    }
-                    i++;
-                }
+        if (line_index >= hunk->first_line && line_index < end) {
+            for (size_t i = hunk->first_line; i <= line_index; i++) {
+                pg_diff_layout_step(&layout, app->diff_patch.lines[i].kind);
             }
+            return total + 1 + (long long)layout.last;
         }
-        return total + 1 + (long long)row;
+        total += 1 + (long long)pg_diff_sbs_rows(&app->diff_patch, hunk);
     }
     return total;
 }
@@ -2869,7 +2795,7 @@ static void jump_diff_hunk(App *app, int forward)
         for (k = 0; k < h; k++) {
             const PgDiffHunk *prev = &app->diff_patch.hunks[k];
             if (sbs) {
-                total += 1 + (long long)sbs_hunk_rows(&app->diff_patch, prev);
+                total += 1 + (long long)pg_diff_sbs_rows(&app->diff_patch, prev);
             } else {
                 total += 1 + (long long)prev->line_count;
             }
@@ -4734,199 +4660,77 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w, int visible)
         PgLexState new_state;
         size_t idx = hunk->first_line;
         size_t end = hunk->first_line + hunk->line_count;
-        long long hunk_rows = (long long)sbs_hunk_rows(&app->diff_patch, hunk);
-        int last_old_end_x = -1;
-        int last_new_end_x = -1;
-        int last_old_y = -1;
-        int last_new_y = -1;
-        long long last_old_display = -1;
-        long long last_new_display = -1;
-        char last_kind = 0;
+        long long hunk_rows = (long long)pg_diff_sbs_rows(&app->diff_patch, hunk);
+        PgDiffLayout layout = {0};
+        int old_end = -1;
+        int new_end = -1;
 
         pg_highlight_init_state(&old_state);
         pg_highlight_init_state(&new_state);
         if (display >= app->diff_scroll && y < visible) {
-            draw_segment(y, pane_x, pane_w, hunk->header, (attr_t)A_DIM);
-            y++;
+            draw_segment(y++, pane_x, pane_w, hunk->header, (attr_t)A_DIM);
         }
         display++;
-        if (display + hunk_rows < app->diff_scroll) {
+        if (display + hunk_rows <= app->diff_scroll) {
             display += hunk_rows;
             continue;
         }
-        while (idx < end) {
+        for (; idx < end; idx++) {
             const PgDiffLine *line = &app->diff_patch.lines[idx];
-            if (line->kind == PG_DIFF_LINE_CONTEXT) {
-                PgLexState old_before = old_state;
-                PgLexState new_before = new_state;
-                int in_view = display >= app->diff_scroll && y < visible;
+            char kind = line->kind;
+            size_t row = pg_diff_layout_step(&layout, kind);
+            int screen_y = app->diff_top_offset +
+                           (int)(display + (long long)row - app->diff_scroll);
+            int in_view = screen_y >= app->diff_top_offset && screen_y < visible;
+            int bg = diff_bg_for_kind(kind);
 
+            if (kind == PG_DIFF_LINE_MARKER) {
+                if (in_view && old_end >= pane_x) {
+                    draw_segment(screen_y, old_end, pane_x + left_w - old_end,
+                                 line->text, (attr_t)A_DIM);
+                }
+                if (in_view && new_end >= right_x) {
+                    draw_segment(screen_y, new_end, right_x + right_w - new_end,
+                                 line->text, (attr_t)A_DIM);
+                }
+                continue;
+            }
+            old_end = new_end = -1;
+            if (kind != PG_DIFF_LINE_ADD) {
+                PgLexState before = old_state;
                 lex_advance_discard(app, line->text, &old_state);
+                if (in_view) {
+                    attr_t plain = kind == '-' ? pair_attr(app, PG_PAIR_ERROR) : 0;
+                    if (kind == '-') {
+                        fill_span(screen_y, pane_x, left_w,
+                                  diff_bg_plain_attr(app, bg, plain));
+                    }
+                    old_end = draw_sbs_side(app, screen_y, pane_x, left_w,
+                                            line->old_no, old_width, kind,
+                                            line, &before, plain, bg);
+                }
+            }
+            if (kind != PG_DIFF_LINE_DELETE) {
+                PgLexState before = new_state;
                 lex_advance_discard(app, line->text, &new_state);
                 if (in_view) {
-                    last_old_end_x = draw_sbs_side(
-                        app, y, pane_x, left_w, line->old_no, old_width, ' ',
-                        line, diff_highlight_active(app) ? &old_before : NULL,
-                        0, PG_DIFF_BG_NORMAL);
-                    last_old_y = y;
-                    last_new_end_x = draw_sbs_side(
-                        app, y, right_x, right_w, line->new_no, new_width,
-                        ' ', line,
-                        diff_highlight_active(app) ? &new_before : NULL, 0,
-                        PG_DIFF_BG_NORMAL);
-                    last_new_y = y;
-                    draw_segment(y, pane_x + left_w, 1, "\xE2\x94\x82",
-                                 (attr_t)A_DIM);
-                    y++;
+                    attr_t plain = kind == '+' ? pair_attr(app, PG_PAIR_ADD) : 0;
+                    if (kind == '+') {
+                        fill_span(screen_y, right_x, right_w,
+                                  diff_bg_plain_attr(app, bg, plain));
+                    }
+                    new_end = draw_sbs_side(app, screen_y, right_x, right_w,
+                                            line->new_no, new_width, kind,
+                                            line, &before, plain, bg);
                 }
-                last_old_display = display;
-                last_new_display = display;
-                last_kind = ' ';
-                display++;
-                idx++;
-                continue;
             }
-            if (line->kind == PG_DIFF_LINE_MARKER) {
-                /* Attaches to the previous line's row on its side(s). */
-                long long marker_row = last_kind == '-'
-                                           ? last_old_display
-                                           : last_kind == '+'
-                                                 ? last_new_display
-                                                 : last_old_display;
-                if (marker_row >= app->diff_scroll &&
-                    marker_row < app->diff_scroll + visible) {
-                    int marker_y = (int)(marker_row - app->diff_scroll);
-                    if ((last_kind == '-' || last_kind == ' ') &&
-                        last_old_y == marker_y &&
-                        last_old_end_x >= pane_x) {
-                        draw_segment(marker_y, last_old_end_x,
-                                     left_w - (last_old_end_x - pane_x),
-                                     line->text, (attr_t)A_DIM);
-                    }
-                    if ((last_kind == '+' || last_kind == ' ') &&
-                        last_new_y == marker_y &&
-                        last_new_end_x >= right_x) {
-                        draw_segment(marker_y, last_new_end_x,
-                                     right_w - (last_new_end_x - right_x),
-                                     line->text, (attr_t)A_DIM);
-                    }
-                }
-                idx++;
-                continue;
-            }
-            {
-                /* A delete/add block aligned by ordinal. */
-                size_t block_start = idx;
-                size_t old_ord = 0;
-                size_t new_ord = 0;
-                size_t block_old = 0;
-                size_t block_new = 0;
-                size_t j;
-                long long block_display = display;
-
-                for (j = idx; j < end; j++) {
-                    char k = app->diff_patch.lines[j].kind;
-                    if (k == PG_DIFF_LINE_CONTEXT ||
-                        k == PG_DIFF_LINE_MARKER) {
-                        break;
-                    }
-                    if (k == PG_DIFF_LINE_DELETE) {
-                        block_old++;
-                    } else {
-                        block_new++;
-                    }
-                }
-                for (j = block_start; j < end; j++) {
-                    const PgDiffLine *entry = &app->diff_patch.lines[j];
-                    char kind = entry->kind;
-                    size_t ord;
-                    long long row_display;
-                    int row_in_view;
-                    int row_y;
-
-                    if (kind == PG_DIFF_LINE_CONTEXT ||
-                        kind == PG_DIFF_LINE_MARKER) {
-                        break;
-                    }
-                    if (kind == PG_DIFF_LINE_DELETE) {
-                        ord = old_ord++;
-                        row_display = block_display + (long long)ord;
-                        row_in_view = row_display >= app->diff_scroll &&
-                                      (row_display - app->diff_scroll) <
-                                          visible;
-                        row_y = app->diff_top_offset +
-                                (int)(row_display - app->diff_scroll);
-                        {
-                            PgLexState before = old_state;
-                            lex_advance_discard(app, entry->text, &old_state);
-                            last_old_display = row_display;
-                            last_kind = '-';
-                            if (row_in_view) {
-                                fill_span(row_y, pane_x, left_w,
-                                          diff_bg_plain_attr(
-                                              app, PG_DIFF_BG_DELETE,
-                                              pair_attr(app, PG_PAIR_ERROR)));
-                                last_old_end_x = draw_sbs_side(
-                                    app, row_y, pane_x, left_w, entry->old_no,
-                                    old_width, '-', entry,
-                                    diff_highlight_active(app) ? &before
-                                                               : NULL,
-                                    pair_attr(app, PG_PAIR_ERROR),
-                                    PG_DIFF_BG_DELETE);
-                                last_old_y = row_y;
-                                draw_segment(row_y, pane_x + left_w, 1,
-                                             "\xE2\x94\x82", (attr_t)A_DIM);
-                            }
-                        }
-                    } else if (kind == PG_DIFF_LINE_ADD) {
-                        ord = new_ord++;
-                        row_display = block_display + (long long)ord;
-                        row_in_view = row_display >= app->diff_scroll &&
-                                      (row_display - app->diff_scroll) <
-                                          visible;
-                        row_y = app->diff_top_offset +
-                                (int)(row_display - app->diff_scroll);
-                        {
-                            PgLexState before = new_state;
-                            lex_advance_discard(app, entry->text, &new_state);
-                            last_new_display = row_display;
-                            last_kind = '+';
-                            if (row_in_view) {
-                                fill_span(row_y, right_x, right_w,
-                                          diff_bg_plain_attr(
-                                              app, PG_DIFF_BG_ADD,
-                                              pair_attr(app, PG_PAIR_ADD)));
-                                last_new_end_x = draw_sbs_side(
-                                    app, row_y, right_x, right_w,
-                                    entry->new_no, new_width, '+', entry,
-                                    diff_highlight_active(app) ? &before
-                                                               : NULL,
-                                    pair_attr(app, PG_PAIR_ADD),
-                                    PG_DIFF_BG_ADD);
-                                last_new_y = row_y;
-                                draw_segment(row_y, pane_x + left_w, 1,
-                                             "\xE2\x94\x82", (attr_t)A_DIM);
-                            }
-                        }
-                    }
-                }
-                display += (long long)(block_old > block_new ? block_old
-                                                              : block_new);
-                while (idx < end &&
-                       app->diff_patch.lines[idx].kind !=
-                           PG_DIFF_LINE_CONTEXT) {
-                    idx++;
-                }
-                y = app->diff_top_offset +
-                    (int)(display - app->diff_scroll);
-                if (y < app->diff_top_offset) {
-                    y = app->diff_top_offset;
-                }
-                if (y > visible) {
-                    y = visible;
-                }
+            if (in_view) {
+                draw_segment(screen_y, pane_x + left_w, 1, "\xE2\x94\x82",
+                             (attr_t)A_DIM);
             }
         }
+        display += hunk_rows;
+        y = app->diff_top_offset + (int)(display - app->diff_scroll);
     }
     if (app->diff_patch.binary && app->diff_patch.line_count == 0) {
         if (display >= app->diff_scroll && y < visible) {

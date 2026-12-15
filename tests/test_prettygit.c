@@ -13,6 +13,7 @@
 #include "git_process.h"
 #include "log_model.h"
 #include "diff_model.h"
+#include "diff_layout.h"
 #include "diff_query.h"
 #include "highlight.h"
 #include "inspect_query.h"
@@ -911,6 +912,23 @@ static void test_diff_name_status(void)
     }
 }
 
+static void test_diff_layout(void)
+{
+    PgDiffLayout layout = {0};
+    PgDiffLine lines[] = {
+        {.kind = ' '}, {.kind = '-'}, {.kind = '-'}, {.kind = '\\'},
+        {.kind = '+'}, {.kind = '\\'}, {.kind = ' '}
+    };
+    PgDiffPatch patch = {.lines = lines};
+    PgDiffHunk hunk = {.line_count = sizeof(lines) / sizeof(lines[0])};
+    size_t expected[] = {0, 1, 2, 2, 1, 1, 3};
+
+    for (size_t i = 0; i < hunk.line_count; i++) {
+        CHECK(pg_diff_layout_step(&layout, lines[i].kind) == expected[i]);
+    }
+    CHECK(pg_diff_sbs_rows(&patch, &hunk) == 4);
+}
+
 static void test_diff_patch_parse(void)
 {
     static const char patch[] =
@@ -1590,6 +1608,7 @@ int main(void)
     test_status_malformed();
     test_status_large_and_argv();
     test_diff_name_status();
+    test_diff_layout();
     test_diff_patch_parse();
     test_diff_options_and_argv();
     test_highlight();
