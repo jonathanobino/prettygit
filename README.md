@@ -6,7 +6,7 @@ PrettyGit is a lightweight, read-only Git viewer for the terminal. It aims to
 make commit history, working tree status and code review easier to navigate,
 even in large repositories.
 
-**Status: v0.4 implemented — log, status, diff and commit inspector.**
+**Status: v0.5 implemented — log, status, diff (with continuous cross-file navigation) and commit inspector.**
 
 ## Why PrettyGit?
 
@@ -23,7 +23,7 @@ even in large repositories.
 PrettyGit complements Git rather than replacing it. Continue using Git for
 commits, staging, checkout, fetching, merging and other write operations.
 
-## Usage (v0.4)
+## Usage (v0.5)
 
 ```sh
 prettygit                       # Open the log (all refs, graph off)
@@ -32,12 +32,14 @@ prettygit log --graph           # Optional commit graph
 prettygit log HEAD              # History reachable from HEAD only
 prettygit log --all             # History across all refs (the default)
 prettygit log --no-merges -n 100
+prettygit log --max-count=100    # Same as -n 100 (-n100 also accepted)
 prettygit log --first-parent HEAD
 prettygit log --group-by-day     # Compact local-date headers (also 'd')
 prettygit status                 # Branch/upstream + grouped working tree
 prettygit diff                   # Unstaged tracked changes
-prettygit diff --staged          # Staged changes
+prettygit diff --staged          # Staged changes (--cached is an alias)
 prettygit diff main...HEAD       # Three-dot (merge-base) comparison
+prettygit diff main..HEAD        # Two-endpoint range (same as main HEAD)
 prettygit diff main HEAD -- src/ # Two-endpoint comparison, one path
 prettygit diff --no-highlight    # Diff without syntax highlighting
 prettygit diff --untracked       # Unstaged + untracked files as additions
@@ -48,16 +50,31 @@ prettygit --version
 ```
 
 Only the options above are accepted; anything else fails with an explicit
-error instead of being passed through to Git. Revisions, ranges and
-pathspecs (after `--`) keep native Git semantics. History loads 500 commits
-at a time; scrolling, PageDown or End load further pages on demand unless
-`-n` limits the total. At most 4 pages (2,000 commits) are retained.
+error instead of being passed through to Git. `status` takes no arguments,
+`show` takes at most one revision (default `HEAD`), `--staged`/`--cached`
+accepts at most one revision, and `--untracked` is valid only for the
+unstaged diff. Revisions, ranges and pathspecs (after `--`) keep native Git
+semantics. Exit status is 0 for `--help`/`--version` and clean quits, 2 for
+command-line usage errors, and 1 for terminal, Git or runtime errors.
+
+PrettyGit requires stdin and stdout to be terminals (`TERM` unset or `dumb`
+is rejected) and must run inside a Git worktree; subdirectories are found
+through normal Git discovery. Outside a repository it exits nonzero, and an
+empty repository shows an empty state or a visible Git error instead of a
+misleading view. History loads 500 commits at a time; scrolling, PageDown
+or End load further pages on demand unless `-n` limits the total. At most
+4 pages (2,000 commits) are retained as a sliding window: loading beyond
+either side evicts pages from the opposite side, and search covers only
+the retained/loaded commits.
 
 In the log, Enter or clicking a commit opens the inspector for exactly
 that commit (by full object ID); in the inspector, `m` toggles the full
 commit message, clicking the hash (or pressing `y`) copies the full hash
 to the clipboard, and Esc returns to the previous view with its selection
-and scroll position intact. Merge commits diff against their first
+and scroll position intact. Hash copying uses `pbcopy` on macOS; on Linux
+it tries `wl-copy` under Wayland, then `xclip`/`xsel` — if none is
+available, the footer reports that the clipboard is unavailable. Merge
+commits diff against their first
 parent and root commits against the empty tree, both labelled in the
 header.
 
@@ -75,7 +92,7 @@ header.
 | `d` | Toggle day grouping (local-date headers, display only) |
 | `r` | Refresh from local Git state (never fetches) |
 | `?` | Help |
-| `1` / `2` | Switch to log / status view |
+| `1` / `2` / `3` | Switch to log / status / diff view |
 | `q` | Quit (terminal state is restored) |
 
 In the status view, entries are grouped as Conflicted, Staged, Unstaged and
@@ -88,29 +105,55 @@ explanation (conflicts stay read-only). Native `git diff` ignores
 untracked files, so PrettyGit does too by default in `prettygit diff`;
 `--untracked` opts in for the unstaged view only.
 
+### Keys (diff and inspector views)
+
+| Input | Action |
+| --- | --- |
+| `Tab` / Shift-Tab | Focus file list / diff pane (footer shows `[Files]`/`[Diff]`; file-list title is bold while focused) |
+| `t` | Show or hide the file list |
+| `s` | Toggle unified / side-by-side |
+| `H` / `h` | Toggle syntax highlighting |
+| `+` / `-` | Widen / narrow the file-list pane |
+| Click | Select a file, focus a pane, or (inspector header) copy the hash |
+| Mouse wheel | Scroll the pane under the pointer |
+| `j`/`k`, Up/Down | Previous/next file (file list) or scroll one line (diff pane) |
+| PgUp/PgDn, `[`/`]` | Previous/next hunk in the diff pane (crossing into the adjacent file at either end); page up/down in the file list |
+| `b`/Space | Page up/down in the focused pane |
+| Home/End, `G` | File list: first/last file. Diff pane: top of the first file / bottom of the last file |
+| Left/Right | Scroll long lines horizontally in the diff pane |
+| Scroll past either end | Move to the adjacent file (top when moving down, bottom when moving up) |
+| `m` (inspector) | Toggle the full commit message; navigation keys and wheel scroll it while shown |
+| `y` (inspector) | Copy the full hash to the clipboard |
+| `/`, `n`/`N`, Esc | Search, next/previous match, cancel/clear search |
+| `r` | Refresh from local Git state (never fetches) |
+| `1` / `2` / `3` | Switch to log / status / diff view |
+| `?` | Help for the current view |
+| Esc (inspector) | Return to the previous view |
+| `q` | Quit (terminal state is restored) |
+
 In the diff view (`3`): the file list loads first and only the selected
 file's patch loads on demand (cancellable; stale results are discarded).
-`Tab` switches pane focus (the footer shows `[Files]` or `[Diff]` for the
-focused pane, and the file-list title is bold while it has focus), `t`
-toggles the file list, `s` toggles
-unified/side-by-side (below 80 columns one pane shows at a time, 80–139
-sidebar + unified, ≥140 sidebar + side-by-side, unless overridden), and
-`H` (or `h`) toggles syntax highlighting, and Left/Right arrows scroll
-long lines horizontally in the diff pane. Scrolling past either end of a
-file's patch moves to the adjacent file (only the selected file's patch is
-loaded at a time). In the file list, directory
-parts of paths are dimmed with bold basenames, and `+`/`-` resize the
-file-list pane.
+Below 80 columns one pane shows at a time, 80–139 shows sidebar + unified,
+and ≥140 shows sidebar + side-by-side, unless overridden with `t`/`s`. In
+the file list, directory parts of paths are dimmed with bold basenames.
+Scrolling past either end of a file's patch moves to the adjacent file;
+only the selected file's patch is loaded at a time. Press `?` in the TUI
+for the full, view-specific key list.
 
-Search covers only the commits currently loaded (subject, author, hash and
-ref decorations); the footer says so. Press `?` in the TUI for the full list.
+Search scope is deliberately local and the footer says so: in the log it
+covers only the retained/loaded commits (subject, author, hash and ref
+decorations), in status only loaded paths, and in diff/inspector only the
+loaded file list plus the current file's patch.
 
 ## Stack
 
 C17, system ncurses (wide-character API, detected at build time with
 `ncursesw`/`ncurses5` config or `pkg-config`, falling back to `-lncurses`),
 POSIX, Make and the native Git CLI. Initial platforms: macOS and Linux.
-Ghostty is a primary terminal test target.
+Ghostty is a primary terminal test target. Measurements and terminal
+validation so far are macOS/arm64; Linux ncursesw is detected at build time
+but Linux terminal validation and benchmarks are still pending for v1.0,
+so treat Linux support as buildable but not yet fully validated.
 
 PrettyGit is strictly read-only: Git is invoked with an argv array (never a
 shell), `--no-pager`, optional locks disabled and prompts/lazy-fetch off.
@@ -146,7 +189,9 @@ inspector first frame: 56 ms, RSS 1.91 MiB.
 See [BENCHMARKS.md](BENCHMARKS.md) for method and caveats.
 
 Added/deleted diff lines also get tinted line backgrounds, chosen from the
-terminal theme detected at startup (OSC 11 query, `COLORFGBG` fallback):
+terminal theme detected once at startup (OSC 11 query, `COLORFGBG`
+fallback; restart PrettyGit after changing the terminal theme, and
+terminals without color simply use the semantic foreground colors):
 pale green/red tints with dark text on light themes, dark tints with light
 text on dark themes, bright green/red otherwise; syntax colors are drawn
 on top of the tints, and the file-list add/delete counts use the same
@@ -167,11 +212,13 @@ Known limitations:
   selection or pagination, and a page loaded mid-date starts with that
   date's header.
 - The status model is bounded by a 16 MiB `git status` output cap and
-  250,000 grouped entries; larger outputs fail with a visible error
-  instead of growing memory without limit.
+  250,000 grouped entries; diff file metadata shares the same style of
+  bound (16 MiB captured output, 250,000 files). Larger outputs fail with
+  a visible error instead of growing memory without limit.
 - Each loaded patch is capped at 16 MiB (only the active file is loaded;
-  previous patches are discarded). Combined merge diffs (`diff --cc`) are
-  labelled but not rendered line-by-line.
+  previous patches are discarded), and stored line text is capped at
+  64 KiB per line (longer lines are truncated, not fatal). Combined merge
+  diffs (`diff --cc`) are labelled but not rendered line-by-line.
 - Grapheme width is approximated per code point; exact rendering of complex
   emoji sequences depends on the terminal and system libraries.
 - macOS system ncurses 6.0 drops wheel-down mouse reports, so PrettyGit

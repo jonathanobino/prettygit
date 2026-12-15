@@ -290,7 +290,7 @@ def test_plain_cli(repo):
     check(result.returncode == 0, "log --help exits 0")
 
     result = plain_run(["--version"], repo)
-    check(result.returncode == 0 and b"prettygit 0.4.0" in result.stdout,
+    check(result.returncode == 0 and b"prettygit 0.5.0" in result.stdout,
           "--version prints the version")
 
     result = plain_run(["log", "--pretty=raw"], repo)

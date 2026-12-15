@@ -1,6 +1,6 @@
 # PrettyGit — Specification
 
-Status: proposed implementation contract. See ROADMAP.md for delivery order.
+Status: implementation contract, implemented through v0.5 (pager planned for v1.1). See ROADMAP.md for delivery order.
 
 ## 1. Product and scope
 
@@ -118,7 +118,10 @@ Language-aware syntax highlighting is a core requirement of the diff engine, ena
 
 ## 8. Architecture
 
-Suggested module boundaries (adjust only when justified):
+Conceptual module boundaries (adjust only when justified). The current
+implementation keeps these responsibilities in flat `src/*.c` files
+(`main`, `app`, `event_input`, `git_process`, `*_query`/`*_model`,
+`highlight`, `text_util`) rather than the subdirectories sketched below:
 
 ```text
 src/
@@ -190,6 +193,6 @@ Use reproducible synthetic benchmarks from the first milestone: small repo, 500+
 
 Later: GitHub Actions for macOS/Linux builds and checks, release archives with checksums, and a Homebrew formula. MIT is proposed; copyright holder and name availability must be confirmed before publishing.
 
-## 12. Native pager integration (later)
+## 12. Native pager integration (planned for v1.1)
 
 Direct commands are the primary interface. An optional pager mode may integrate with `git log`, `git diff` and `git show`, but piped output does not reliably communicate original arguments, selected revision ranges or pathspecs. Do not infer the original query from formatted text. A stream-only pager may display/refresh only what it can faithfully support; repository-aware refresh and navigation require explicit context, e.g. a wrapper or documented direct invocation. `git status` should use the dedicated command or optional alias. Never silently install global Git configuration, intercept machine-readable Git output, or recurse into PrettyGit when invoking Git internally.

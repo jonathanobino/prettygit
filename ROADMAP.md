@@ -65,9 +65,23 @@ Acceptance criteria:
 Acceptance criteria:
 - [x] Improve continuous cross-file navigation without preloading all patches.
 - [x] Refine syntax highlighting coverage and theme readability where justified by feedback and measurements; retain v0.3 highlighting and resource guarantees.
-- [ ] Document direct command usage and exact supported options. Add optional pager or shell integration only with a clear input/context contract; refresh must never guess original Git arguments.
+- [x] Document direct command usage and exact supported options.
 - [x] No changes to global Git config without explicit user action; no interference with piped/machine-readable Git commands.
 - [x] Verify keyboard/mouse parity, theme fallback, terminal restoration and responsive layouts. Fix measured bottlenecks before adding cosmetic features.
+
+## v0.6 — UI navigation and readability polish
+
+Acceptance criteria:
+- [ ] Show position context in the footer (retained log window, status entries, diff file/line/hunk, inspector message and help) without covering content or breaking narrow terminals.
+- [ ] Add a normal one-terminal-column scrollbar to scrollable views/panes (log, status, diff file list and patch, inspector message, help) only when the pane's content exceeds its viewport; reserve the rightmost column only while the scrollbar is visible, deriving thumb size/position from totals already computed for scrolling (no extra Git queries, polling, or unbounded scans). Include a proportional thumb, track paging and thumb dragging where the terminal reports it; degrade gracefully on very narrow terminals.
+- [ ] Distinguish focused from unfocused pane selection in diff/inspector, and keep status letters readable/semantic on selected rows.
+- [ ] Highlight search matches, with the current match distinct from other matches, across log/status and the loaded diff without breaking syntax highlighting or line tints.
+- [ ] Correct inspector/message-mode footer hints (`m`, `y`, Esc and message scrolling) and make help section headings visually distinct.
+- [ ] Add subtle diff affordances: a side-by-side center separator and a horizontal-scroll indicator when the diff is scrolled left/right.
+- [ ] Prioritize the target path/basename for long paths and renames in status and the diff file list so truncation does not hide the new path.
+- [ ] Add bounded intra-line change emphasis for paired add/delete lines, with a safe fallback for pathological lines/blocks and no unbounded work or memory.
+- [ ] Add collapsible directory grouping in the diff file list while preserving selection, search, refresh and keyboard/mouse parity.
+- [ ] Verify responsive layouts, keyboard/mouse parity, light/dark themes, terminal restoration and affected benchmarks; no repository mutation.
 
 ## v1.0 — Public release
 
@@ -78,3 +92,10 @@ Acceptance criteria:
 - [ ] Publish native release archives and checksums; provide install/uninstall instructions and a Homebrew formula where practical.
 - [ ] Confirm project/executable name availability and copyright holder; add the MIT LICENSE before publication.
 - [ ] No known high-severity memory safety or repository mutation defects in supported workflows.
+
+## v1.1 — Optional pager integration
+
+Acceptance criteria:
+- [ ] Add an optional pager or shell integration only with a clear input/context contract; refresh must never guess original Git arguments.
+- [ ] A stream-only pager displays only what it can faithfully support, with bounded input; repository-aware refresh requires explicit context.
+- [ ] Never silently install global Git configuration, intercept machine-readable Git output, or recurse into PrettyGit when invoking Git internally.

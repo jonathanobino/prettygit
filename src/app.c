@@ -3134,7 +3134,7 @@ static void draw_commit_line2(App *app, int y, const PgCommit *commit,
 }
 
 static const char *const help_lines_log[] = {
-    "PrettyGit 0.4.0 - log view",
+    "PrettyGit 0.5.0 - log view",
     "",
     "Navigation",
     "  j / k, Up / Down        Next / previous commit",
@@ -3147,7 +3147,7 @@ static const char *const help_lines_log[] = {
     "  g                       Toggle graph",
     "  d                       Toggle day grouping (local-date headers)",
     "  r                       Refresh from local Git state (no fetch)",
-    "  Enter                   Commit inspector (later milestone)",
+    "  Enter                   Commit inspector",
     "",
     "Search (loaded commits only)",
     "  /                       Start search of loaded metadata",
@@ -3158,7 +3158,7 @@ static const char *const help_lines_log[] = {
     "Views",
     "  1                       Log",
     "  2                       Status",
-    "  3                       Diff (later milestone)",
+    "  3                       Diff",
     "",
     "  ?                       This help",
     "  q                       Quit",
@@ -3175,7 +3175,7 @@ static const char *const help_lines_log[] = {
 };
 
 static const char *const help_lines_status[] = {
-    "PrettyGit 0.4.0 - status view",
+    "PrettyGit 0.5.0 - status view",
     "",
     "Navigation",
     "  j / k, Up / Down        Next / previous row",
@@ -3186,7 +3186,7 @@ static const char *const help_lines_status[] = {
     "",
     "Groups and files",
     "  Enter on a group header Collapse / expand the group",
-    "  Enter on a file         Diff view (later milestone)",
+    "  Enter on a file         Open its diff (untracked: preview)",
     "  r                       Refresh (read-only: never stages,",
     "                            writes the index, or fetches)",
     "",
@@ -3199,7 +3199,7 @@ static const char *const help_lines_status[] = {
     "Views",
     "  1                       Log",
     "  2                       Status",
-    "  3                       Diff (later milestone)",
+    "  3                       Diff",
     "",
     "  ?                       This help",
     "  q                       Quit",
@@ -3213,7 +3213,7 @@ static const char *const help_lines_status[] = {
 };
 
 static const char *const help_lines_diff[] = {
-    "PrettyGit 0.4.0 - diff view",
+    "PrettyGit 0.5.0 - diff view",
     "",
     "Panes",
     "  Tab / Shift-Tab         Toggle focus: file list / diff",
@@ -3227,7 +3227,7 @@ static const char *const help_lines_diff[] = {
     "  j / k, Up / Down        Scroll one line",
     "  PgUp / PgDn             Previous / next hunk",
     "  [ / ]                   Previous / next hunk",
-    "  Home / End              Top / bottom",
+    "  Home / End, G           First file top / last file bottom",
     "  Left / Right            Scroll long lines horizontally",
     "  Scroll past either end  Move to the adjacent file",
     "  b / Space               Page up / down",
@@ -3243,7 +3243,7 @@ static const char *const help_lines_diff[] = {
     "  /                       Search loaded files and the current patch",
     "  n / N                   Next / previous match (or hunk in diff)",
     "  Esc                     Cancel search / clear query",
-    "  1 / 2                   Log / status views",
+    "  1 / 2 / 3               Log / status / diff views",
     "  ?                       This help",
     "  q                       Quit",
     "",
@@ -3255,7 +3255,7 @@ static const char *const help_lines_diff[] = {
 };
 
 static const char *const help_lines_inspector[] = {
-    "PrettyGit 0.4.0 - commit inspector",
+    "PrettyGit 0.5.0 - commit inspector",
     "",
     "Header",
     "  Click the hash          Copy the full hash to the clipboard",

@@ -11,7 +11,7 @@
 #include "log_query.h"
 #include "status_query.h"
 
-#define PRETTYGIT_VERSION "0.4.0"
+#define PRETTYGIT_VERSION "0.5.0"
 
 static void print_usage(FILE *stream)
 {
@@ -55,9 +55,10 @@ static void print_usage(FILE *stream)
             "  show [revision]    Inspect a commit (default HEAD)\n"
             "  --version          Print the version\n"
             "\n"
-            "Interactively: 1/2 switch log/status, j/k or arrows navigate,\n"
-            "/ searches the current view, g toggles the graph, d toggles day\n"
-            "grouping, r refreshes, ? shows help, q quits.\n"
+            "Interactively: 1/2/3 switch log/status/diff, j/k or arrows\n"
+            "navigate or scroll, / searches the current view, g/d toggle log\n"
+            "options, t/s/H toggle diff panes/layout/highlighting, r refreshes,\n"
+            "? shows the full help for the current view, q quits.\n"
             "PrettyGit is read-only and never modifies the repository.\n",
             PRETTYGIT_VERSION);
 }
