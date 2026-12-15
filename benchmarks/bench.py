@@ -100,13 +100,13 @@ def set_winsize(fd, cols, lines):
 
 
 class PtyRun:
-    def __init__(self, cwd):
+    def __init__(self, cwd, args=()):
         self.master, self.slave = pty.openpty()
         set_winsize(self.slave, 80, 24)
         env = dict(os.environ)
         env.update({"TERM": "xterm-256color", "LANG": "en_US.UTF-8"})
         self.proc = subprocess.Popen(
-            [BIN],
+            [BIN] + list(args),
             cwd=cwd,
             stdin=self.slave,
             stdout=self.slave,
@@ -353,6 +353,33 @@ def main():
                   " [%s]" % (git_rss, git_method))
         else:
             print("git subprocess RSS: unavailable [%s]" % git_method)
+        # Status view on a large untracked file list (v0.2): the model is
+        # bounded by a 16 MiB git-status output cap and 250,000 grouped
+        # entries (src/status_query.h, src/status_model.h).
+        # Files go in the root: an untracked directory would collapse to a
+        # single entry under --untracked-files=normal.
+        for i in range(5000):
+            with open(os.path.join(repo, "file-%05d.txt" % i), "w") as fh:
+                fh.write("x\n")
+        status_rss = []
+        status_first = []
+        for _ in range(3):
+            session = PtyRun(repo, ["status"])
+            started = time.monotonic()
+            found, _ = session.read_until(b"file-00000.txt")
+            if found:
+                status_first.append((time.monotonic() - started) * 1000.0)
+                rss = ps_rss_kib(session.proc.pid)
+                if rss is not None:
+                    status_rss.append(rss)
+            session.quit()
+            session.close()
+        if status_rss:
+            print("status viewer RSS (5,000 untracked entries, ps):"
+                  " median %.2f MiB, first frame median %.1f ms"
+                  % (statistics.median(status_rss),
+                     statistics.median(status_first)))
+
         print("note: viewer and git RSS are measured separately; a sampled")
         print("process-tree peak was not captured (git child exits before")
         print("the first frame is rendered).")

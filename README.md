@@ -6,14 +6,15 @@ PrettyGit is a lightweight, read-only Git viewer for the terminal. It aims to
 make commit history, working tree status and code review easier to navigate,
 even in large repositories.
 
-**Status: v0.1 implemented — the native log view.** `status`, `diff` and
-`show` are planned milestones (see ROADMAP.md) and currently exit with a
-clear "not available in v0.1" error rather than pretending to work.
+**Status: v0.2 implemented — log and status views.** `diff` and `show` are
+planned milestones (see ROADMAP.md) and currently exit with a clear
+"not available" error rather than pretending to work.
 
 ## Why PrettyGit?
 
 - A clean, two-line commit log, with an optional graph.
-- Interactive status and diff views with a navigable file tree. *(later)*
+- Interactive status view with grouped, collapsible entries; diff views
+  with a navigable file tree arrive later. *(diff later)*
 - Language-aware syntax highlighting in unified and side-by-side diffs,
   enabled by default. *(later)*
 - Commit inspection with mouse, trackpad and keyboard support. *(later)*
@@ -24,7 +25,7 @@ clear "not available in v0.1" error rather than pretending to work.
 PrettyGit complements Git rather than replacing it. Continue using Git for
 commits, staging, checkout, fetching, merging and other write operations.
 
-## Usage (v0.1)
+## Usage (v0.2)
 
 ```sh
 prettygit                       # Open the log (all refs, graph off)
@@ -35,6 +36,7 @@ prettygit log --all             # History across all refs (the default)
 prettygit log --no-merges -n 100
 prettygit log --first-parent HEAD
 prettygit log --group-by-day     # Compact local-date headers (also 'd')
+prettygit status                 # Branch/upstream + grouped working tree
 prettygit log main..HEAD -- src/
 prettygit --help                # Plain help, no TUI
 prettygit --version
@@ -49,13 +51,12 @@ at a time; scrolling, PageDown or End load further pages on demand unless
 Later milestones will add:
 
 ```sh
-prettygit status                # Working tree and index status
 prettygit diff                  # Unstaged tracked changes
 prettygit diff --staged         # Staged changes
 prettygit show HEAD             # Inspect a commit
 ```
 
-### Keys (log view)
+### Keys (log and status views)
 
 | Input | Action |
 | --- | --- |
@@ -69,7 +70,13 @@ prettygit show HEAD             # Inspect a commit
 | `d` | Toggle day grouping (local-date headers, display only) |
 | `r` | Refresh from local Git state (never fetches) |
 | `?` | Help |
+| `1` / `2` | Switch to log / status view |
 | `q` | Quit (terminal state is restored) |
+
+In the status view, entries are grouped as Conflicted, Staged, Unstaged and
+Untracked (a file with both kinds of changes appears in both groups).
+Enter or clicking a group header collapses/expands it; Enter on a file
+currently explains that the diff view arrives in v0.3.
 
 Search covers only the commits currently loaded (subject, author, hash and
 ref decorations); the footer says so. Press `?` in the TUI for the full list.
@@ -107,11 +114,12 @@ make clean
 `CC`, `CFLAGS`, `CPPFLAGS`, `LDFLAGS`, `PREFIX`, `DESTDIR`,
 `NCURSES_CFLAGS` and `NCURSES_LIBS` overrides are supported.
 
-Measured v0.1 baseline (macOS arm64, 620-commit fixture): stripped binary
-0.067 MiB, first frame median 58 ms, viewer RSS median 1.95 MiB, idle CPU
-0%. See [BENCHMARKS.md](BENCHMARKS.md) for method and caveats.
+Measured baseline (macOS arm64, 620-commit fixture): stripped binary
+0.083 MiB, log first frame median 60 ms, log viewer RSS median 2.30 MiB,
+idle CPU 0%; status view with 5,000 untracked entries: RSS median
+2.36 MiB. See [BENCHMARKS.md](BENCHMARKS.md) for method and caveats.
 
-Known v0.1 limitations:
+Known limitations:
 
 - Git queries run synchronously; loading a further page or refreshing can
   briefly block input on very large/slow repositories.
@@ -120,6 +128,9 @@ Known v0.1 limitations:
 - Day grouping is a display-only layer: it never changes commit ordering,
   selection or pagination, and a page loaded mid-date starts with that
   date's header.
+- The status model is bounded by a 16 MiB `git status` output cap and
+  250,000 grouped entries; larger outputs fail with a visible error
+  instead of growing memory without limit.
 - Grapheme width is approximated per code point; exact rendering of complex
   emoji sequences depends on the terminal and system libraries.
 - macOS system ncurses 6.0 drops wheel-down mouse reports, so PrettyGit

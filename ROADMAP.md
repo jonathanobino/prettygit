@@ -25,12 +25,12 @@ Acceptance criteria:
 Deliver the second read-only view, reusing shared rendering and event handling.
 
 Acceptance criteria:
-- [ ] `prettygit status` displays branch/upstream and staged, unstaged, untracked and conflicted entries, including files in multiple groups.
-- [ ] Parse porcelain v2 NUL output accurately, including rename records and unusual filenames.
-- [ ] Grouped file tree/list, mouse and keyboard navigation, search, responsive layout and manual refresh work.
-- [ ] Handle clean, detached and unborn repositories; no staging, index writes or fetching.
-- [ ] Add focused status parser and integration tests; measure large file-list memory use and report limits.
-- [ ] Status-to-diff navigation is deferred until the shared diff engine is available; do not expose a broken action.
+- [x] `prettygit status` displays branch/upstream and staged, unstaged, untracked and conflicted entries, including files in multiple groups.
+- [x] Parse porcelain v2 NUL output accurately, including rename records and unusual filenames.
+- [x] Grouped file tree/list, mouse and keyboard navigation, search, responsive layout and manual refresh work.
+- [x] Handle clean, detached and unborn repositories; no staging, index writes or fetching.
+- [x] Add focused status parser and integration tests; measure large file-list memory use and report limits.
+- [x] Status-to-diff navigation is deferred until the shared diff engine is available; do not expose a broken action.
 
 ## v0.3 — Diff engine and file browser
 

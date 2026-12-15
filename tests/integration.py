@@ -287,7 +287,7 @@ def test_plain_cli(repo):
     check(result.returncode == 0, "log --help exits 0")
 
     result = plain_run(["--version"], repo)
-    check(result.returncode == 0 and b"prettygit 0.1.0" in result.stdout,
+    check(result.returncode == 0 and b"prettygit 0.2.0" in result.stdout,
           "--version prints the version")
 
     result = plain_run(["log", "--pretty=raw"], repo)
@@ -298,12 +298,19 @@ def test_plain_cli(repo):
     result = plain_run(["log", "-n", "abc"], repo)
     check(result.returncode != 0, "invalid -n value fails nonzero")
 
+    result = plain_run(["status", "--porcelain"], repo)
+    check(result.returncode != 0 and b"takes no arguments" in result.stderr,
+          "status rejects unsupported arguments explicitly")
+
+    result = plain_run(["status", "--help"], repo)
+    check(result.returncode == 0, "status --help exits 0")
+
     result = plain_run(["status"], repo)
-    check(result.returncode != 0 and b"not available" in result.stderr,
-          "status is explicitly unavailable in v0.1")
+    check(result.returncode != 0 and b"terminal" in result.stderr,
+          "status needs a terminal like the log view")
 
     result = plain_run(["diff"], repo)
-    check(result.returncode != 0, "diff is explicitly unavailable in v0.1")
+    check(result.returncode != 0, "diff is not implemented yet (v0.3)")
 
     result = plain_run([], repo)
     check(result.returncode != 0 and b"terminal" in result.stderr,
@@ -547,6 +554,220 @@ def test_day_grouping(repo):
         session.close()
 
 
+def make_status_repo(path):
+    os.makedirs(path)
+    git(path, "init", "-q", "-b", "main", ".")
+    files = {
+        ".gitignore": "ignored.log\n",
+        "staged_mod.txt": "base\n",
+        "unstaged_mod.txt": "base\n",
+        "both.txt": "base\n",
+        "staged_del.txt": "base\n",
+        "deleted_unstaged.txt": "base\n",
+        "oldname.txt": "base\n",
+        "conflict.txt": "base\n",
+    }
+    for name, content in files.items():
+        with open(os.path.join(path, name), "w") as handle:
+            handle.write(content)
+    git(path, "add", ".")
+    git(path, "commit", "-q", "-m", "base")
+    # Merge conflict first, while the tree is clean (git merge refuses to
+    # start with unrelated staged changes in the index).
+    git(path, "checkout", "-q", "-b", "side")
+    with open(os.path.join(path, "conflict.txt"), "w") as handle:
+        handle.write("side\n")
+    git(path, "commit", "-q", "-am", "side change")
+    git(path, "checkout", "-q", "main")
+    with open(os.path.join(path, "conflict.txt"), "w") as handle:
+        handle.write("main\n")
+    git(path, "commit", "-q", "-am", "main change")
+    git(path, "merge", "side", check_rc=False)  # expected conflict
+    # Staged modification, then a further unstaged modification (MM).
+    with open(os.path.join(path, "staged_mod.txt"), "a") as handle:
+        handle.write("staged\n")
+    git(path, "add", "staged_mod.txt")
+    with open(os.path.join(path, "both.txt"), "a") as handle:
+        handle.write("staged\n")
+    git(path, "add", "both.txt")
+    with open(os.path.join(path, "both.txt"), "a") as handle:
+        handle.write("unstaged\n")
+    # Unstaged modification, staged addition, staged deletion,
+    # unstaged deletion, staged rename.
+    with open(os.path.join(path, "unstaged_mod.txt"), "a") as handle:
+        handle.write("unstaged\n")
+    with open(os.path.join(path, "staged_new.txt"), "w") as handle:
+        handle.write("new\n")
+    git(path, "add", "staged_new.txt")
+    git(path, "rm", "-q", "staged_del.txt")
+    os.remove(os.path.join(path, "deleted_unstaged.txt"))
+    git(path, "mv", "oldname.txt", "newname.txt")
+    with open(os.path.join(path, "untracked-ü.txt"), "w") as handle:
+        handle.write("u\n")
+    with open(os.path.join(path, "ignored.log"), "w") as handle:
+        handle.write("i\n")
+    return path
+
+
+def test_status(root):
+    repo = make_status_repo(os.path.join(root, "status-repo"))
+    before = repo_snapshot(repo)
+    session = PtySession(["status"], repo)
+    try:
+        check(session.read_until("Branch main"), "status shows the branch")
+        session.drain(0.6)
+        out = session.output
+        check(b"Conflicted" in out and b"conflict.txt" in out,
+              "conflicted group and file are shown")
+        check(b"Staged changes" in out and b"staged_new.txt" in out,
+              "staged group is shown")
+        check(b"newname.txt" in out and b"oldname.txt" in out,
+              "staged rename shows source and target")
+        check(b"Unstaged changes" in out and b"unstaged_mod.txt" in out,
+              "unstaged group is shown")
+        check(out.count(b"both.txt") >= 2,
+              "file with staged+unstaged changes appears in both groups")
+        check(b"Untracked files" in out and "untracked-ü.txt".encode() in out,
+              "untracked group is shown")
+        check(b"ignored.log" not in out, "ignored files are excluded")
+        # Mouse wheel and click. Screen rows (1-based SGR coords):
+        # y=1 branch, y=2 conflicted header, y=3 its entry,
+        # y=4 staged header, y=5 first staged entry.
+        session.send("\x1b[<65;10;5M")
+        session.drain(0.4)
+        session.send("\x1b[<64;10;5M")
+        session.drain(0.4)
+        session.send("\x1b[<0;5;5M")
+        session.drain(0.4)
+        check(session.proc.poll() is None, "status mouse input is handled")
+        # Enter on a file: diff navigation is deferred, not broken.
+        session.send("j")
+        session.drain()
+        session.send("\r")
+        check(session.read_until("Diff view arrives in v0.3"),
+              "Enter on a file explains diff arrives in v0.3")
+        # Collapse/expand the first (conflicted) group with Home + Enter.
+        session.send("\x1b[H")
+        session.drain()
+        session.output = b""
+        session.send("\r")
+        session.drain(0.7)
+        check(b"conflict.txt" not in session.output,
+              "Enter on a group header collapses it")
+        session.send("\r")
+        check(session.read_until("conflict.txt"),
+              "Enter again expands the group")
+        # Search loaded status paths.
+        session.output = b""
+        session.send("/staged_new\r")
+        check(session.read_until("1 match"), "status search reports matches")
+        session.send("\x1b")
+        check(session.read_until("cleared"), "Esc clears status search")
+        rc = session.quit()
+        check(rc == 0, "status session exits cleanly")
+    finally:
+        session.close()
+    check(repo_snapshot(repo) == before,
+          "status view is read-only (index/refs unchanged)")
+
+    # Refresh picks up external changes; 1/2 switch views both ways.
+    session = PtySession(["status"], repo)
+    try:
+        check(session.read_until("Branch main"), "second status session loads")
+        with open(os.path.join(repo, "after-refresh-status.txt"), "w") as h:
+            h.write("x\n")
+        session.output = b""
+        session.send("r")
+        check(session.read_until("after-refresh-status.txt"),
+              "r refreshes status from local Git state")
+        session.output = b""
+        session.send("1")
+        check(session.read_until("main change"),
+              "1 switches from status to the log view")
+        session.output = b""
+        session.send("2")
+        check(session.read_until("Branch main"),
+              "2 switches back to the status view")
+        rc = session.quit()
+        check(rc == 0, "view-switch session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_status_upstream_and_states(root):
+    # Upstream ahead/behind via a local clone.
+    base = os.path.join(root, "upstream")
+    src = os.path.join(base, "src")
+    clone = os.path.join(base, "clone")
+    os.makedirs(src)
+    git(src, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(src, "f.txt"), "w") as h:
+        h.write("1\n")
+    git(src, "add", ".")
+    git(src, "commit", "-q", "-m", "one")
+    subprocess.run(["git", "clone", "-q", src, clone], check=True,
+                   capture_output=True, timeout=30)
+    with open(os.path.join(src, "f.txt"), "a") as h:
+        h.write("2\n")
+    git(src, "commit", "-q", "-am", "two")
+    with open(os.path.join(clone, "f.txt"), "a") as h:
+        h.write("local\n")
+    git(clone, "commit", "-q", "-am", "local one")
+    git(clone, "fetch", "-q", "origin")
+    session = PtySession(["status"], clone)
+    try:
+        check(session.read_until("ahead 1"), "status shows ahead count")
+        check(session.read_until("behind 1"), "status shows behind count")
+        check(session.read_until("origin/main"), "status shows upstream")
+        session.quit()
+    finally:
+        session.close()
+
+    # Clean repository.
+    clean = make_repo(os.path.join(root, "clean-repo"))
+    session = PtySession(["status"], clean)
+    try:
+        check(session.read_until("Working tree clean"),
+              "clean tree shows a clean state")
+        session.quit()
+    finally:
+        session.close()
+
+    # Detached HEAD.
+    detached = os.path.join(root, "detached-repo")
+    os.makedirs(detached)
+    git(detached, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(detached, "f.txt"), "w") as h:
+        h.write("x\n")
+    git(detached, "add", ".")
+    git(detached, "commit", "-q", "-m", "one")
+    git(detached, "checkout", "-q", "--detach", "HEAD")
+    session = PtySession(["status"], detached)
+    try:
+        check(session.read_until("Detached HEAD"),
+              "detached HEAD is shown in status")
+        session.quit()
+    finally:
+        session.close()
+
+    # Unborn repository with an untracked file.
+    unborn = os.path.join(root, "unborn-repo")
+    os.makedirs(unborn)
+    git(unborn, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(unborn, "only-untracked.txt"), "w") as h:
+        h.write("x\n")
+    session = PtySession(["status"], unborn)
+    try:
+        check(session.read_until("No commits yet on main"),
+              "unborn HEAD is shown in status")
+        check(session.read_until("only-untracked.txt"),
+              "unborn repo lists untracked files")
+        rc = session.quit()
+        check(rc == 0, "unborn status exits cleanly")
+    finally:
+        session.close()
+
+
 def test_search(repo):
     session = PtySession([], repo)
     try:
@@ -765,6 +986,8 @@ def main():
             test_scope(repo)
             test_graph(repo)
             test_day_grouping(repo)
+            test_status(root)
+            test_status_upstream_and_states(root)
             test_search(repo)
             test_refresh_and_readonly(repo)
             test_resize_and_small(repo)

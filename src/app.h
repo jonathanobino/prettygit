@@ -2,12 +2,28 @@
 #define PRETTYGIT_APP_H
 
 #include "log_query.h"
+#include "status_model.h"
 
-/* Run the interactive log view until 'q' or a termination signal.
- * Takes ownership of *initial_page (it is reset to zero). options and
- * initial_notice are borrowed and must outlive the call.
+typedef enum {
+    PG_VIEW_LOG = 0,
+    PG_VIEW_STATUS
+} PgView;
+
+/* Run parameters. Borrowed: log_options, initial_notice. Ownership of
+ * initial_log_page / initial_status is transferred (reset to zero).
+ * The initial view's data should be preloaded by the caller when non-NULL;
+ * the other view loads lazily on first switch. */
+typedef struct {
+    const PgLogOptions *log_options;
+    PgView initial_view;
+    int empty_repository;
+    const char *initial_notice;
+    PgPage *initial_log_page;
+    PgStatus *initial_status;
+} PgAppConfig;
+
+/* Run the interactive UI until 'q' or a termination signal.
  * Returns 0 on a clean exit. */
-int pg_app_run(const PgLogOptions *options, int empty_repository,
-               const char *initial_notice, PgPage *initial_page);
+int pg_app_run(const PgAppConfig *config);
 
 #endif

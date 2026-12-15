@@ -12,6 +12,8 @@
 #include "git_process.h"
 #include "log_model.h"
 #include "log_query.h"
+#include "status_model.h"
+#include "status_query.h"
 #include "text_util.h"
 
 static int checks = 0;
@@ -574,6 +576,219 @@ static void test_git_process(void)
     pg_git_result_free(&result);
 }
 
+static const PgStatusEntry *find_entry(const PgStatus *status,
+                                       PgStatusGroup group,
+                                       const char *path)
+{
+    size_t i;
+    for (i = 0; i < status->entry_count; i++) {
+        if (status->entries[i].group == group &&
+            strcmp(status->entries[i].path, path) == 0) {
+            return &status->entries[i];
+        }
+    }
+    return NULL;
+}
+
+static void test_status_parse(void)
+{
+    static const char data[] =
+        "# branch.oid 0123456789abcdef0123456789abcdef01234567\0"
+        "# branch.head main\0"
+        "# branch.upstream origin/main\0"
+        "# branch.ab +2 -1\0"
+        "1 .M N... 100644 100644 100644 aaaa bbbb unstaged file.txt\0"
+        "1 M. N... 100644 100644 100644 aaaa bbbb staged.txt\0"
+        "1 MM N... 100644 100644 100644 aaaa bbbb both.txt\0"
+        "1 A. N... 000000 100644 100644 0000 bbbb added.txt\0"
+        "2 R. N... 100644 100644 100644 aaaa bbbb R100 new name.txt\0"
+        "old name.txt\0"
+        "1 .D N... 100644 100644 000000 aaaa 0000 deleted.txt\0"
+        "u UU N... 100644 100644 100644 100644 h1 h2 h3 conflicted.txt\0"
+        "? untracked-\xC3\xBC.txt\0"
+        "! ignored.log\0";
+    PgStatus status;
+    const PgStatusEntry *entry;
+
+    pg_status_init(&status);
+    CHECK(pg_status_parse_output(data, sizeof(data) - 1, &status) == 0);
+    CHECK_STREQ(status.oid, "0123456789abcdef0123456789abcdef01234567");
+    CHECK_STREQ(status.head, "main");
+    CHECK_STREQ(status.upstream, "origin/main");
+    CHECK(status.ahead == 2 && status.behind == 1 && status.has_ab);
+    CHECK(!status.detached && !status.unborn);
+    /* .M, M., MM x2, A., R., .D, u, ? = 9; ignored excluded. */
+    CHECK(status.entry_count == 9);
+
+    entry = find_entry(&status, PG_STATUS_GROUP_UNSTAGED, "unstaged file.txt");
+    CHECK(entry && entry->code == 'M');
+    entry = find_entry(&status, PG_STATUS_GROUP_STAGED, "staged.txt");
+    CHECK(entry && entry->code == 'M');
+    entry = find_entry(&status, PG_STATUS_GROUP_STAGED, "both.txt");
+    CHECK(entry && entry->code == 'M');
+    entry = find_entry(&status, PG_STATUS_GROUP_UNSTAGED, "both.txt");
+    CHECK(entry && entry->code == 'M');
+    entry = find_entry(&status, PG_STATUS_GROUP_STAGED, "added.txt");
+    CHECK(entry && entry->code == 'A');
+    entry = find_entry(&status, PG_STATUS_GROUP_STAGED, "new name.txt");
+    CHECK(entry && entry->code == 'R');
+    if (entry) {
+        CHECK_STREQ(entry->orig_path, "old name.txt");
+    }
+    entry = find_entry(&status, PG_STATUS_GROUP_UNSTAGED, "deleted.txt");
+    CHECK(entry && entry->code == 'D');
+    entry = find_entry(&status, PG_STATUS_GROUP_CONFLICTED, "conflicted.txt");
+    CHECK(entry && entry->code == 'U');
+    if (entry) {
+        CHECK(entry->conflict_x == 'U' && entry->conflict_y == 'U');
+    }
+    entry = find_entry(&status, PG_STATUS_GROUP_UNTRACKED,
+                       "untracked-\xC3\xBC.txt");
+    CHECK(entry && entry->code == '?');
+    CHECK(find_entry(&status, PG_STATUS_GROUP_UNTRACKED, "ignored.log") ==
+          NULL);
+    pg_status_free(&status);
+
+    /* Detached HEAD. */
+    {
+        static const char detached[] =
+            "# branch.oid abcdef0123456789\0"
+            "# branch.head (detached)\0";
+        pg_status_init(&status);
+        CHECK(pg_status_parse_output(detached, sizeof(detached) - 1,
+                                     &status) == 0);
+        CHECK(status.detached);
+        CHECK(!status.unborn);
+        pg_status_free(&status);
+    }
+
+    /* Unborn HEAD. */
+    {
+        static const char unborn[] =
+            "# branch.oid (initial)\0"
+            "# branch.head main\0"
+            "? new.txt\0";
+        pg_status_init(&status);
+        CHECK(pg_status_parse_output(unborn, sizeof(unborn) - 1,
+                                     &status) == 0);
+        CHECK(status.unborn && !status.detached);
+        CHECK(status.entry_count == 1);
+        pg_status_free(&status);
+    }
+
+    /* Empty output parses as a clean status with no headers. */
+    pg_status_init(&status);
+    CHECK(pg_status_parse_output("", 0, &status) == 0);
+    CHECK(status.entry_count == 0 && status.head == NULL);
+    pg_status_free(&status);
+
+    /* Matching: path and rename source, case-insensitive. */
+    {
+        PgStatusEntry manual;
+        memset(&manual, 0, sizeof(manual));
+        manual.path = "src/New File.txt";
+        manual.orig_path = "src/old.txt";
+        CHECK(pg_status_entry_matches_query(&manual, "new file"));
+        CHECK(pg_status_entry_matches_query(&manual, "OLD.TXT"));
+        CHECK(!pg_status_entry_matches_query(&manual, "missing"));
+        CHECK(!pg_status_entry_matches_query(&manual, ""));
+    }
+}
+
+static void test_status_malformed(void)
+{
+    PgStatus status;
+    static const char unknown_kind[] = "9 foo\0";
+    static const char bad_xy[] = "1 . N... a b c d e path\0";
+    static const char both_dot[] = "1 .. N... a b c d e path\0";
+    static const char rename_no_orig[] =
+        "2 R. N... 100644 100644 100644 aaaa bbbb R100 new.txt\0";
+    static const char bad_ab[] = "# branch.ab +x -1\0";
+
+    pg_status_init(&status);
+    CHECK(pg_status_parse_output("1 .M N... a b c d e path",
+                                 strlen("1 .M N... a b c d e path"),
+                                 &status) != 0);
+    pg_status_free(&status);
+
+    pg_status_init(&status);
+    CHECK(pg_status_parse_output(unknown_kind, sizeof(unknown_kind) - 1,
+                                 &status) != 0);
+    pg_status_free(&status);
+
+    pg_status_init(&status);
+    CHECK(pg_status_parse_output(bad_xy, sizeof(bad_xy) - 1, &status) != 0);
+    pg_status_free(&status);
+
+    pg_status_init(&status);
+    CHECK(pg_status_parse_output(both_dot, sizeof(both_dot) - 1,
+                                 &status) != 0);
+    pg_status_free(&status);
+
+    pg_status_init(&status);
+    CHECK(pg_status_parse_output(rename_no_orig,
+                                 sizeof(rename_no_orig) - 1, &status) != 0);
+    pg_status_free(&status);
+
+    pg_status_init(&status);
+    CHECK(pg_status_parse_output(bad_ab, sizeof(bad_ab) - 1, &status) != 0);
+    pg_status_free(&status);
+}
+
+static void test_status_large_and_argv(void)
+{
+    PgStatus status;
+    char *buffer = NULL;
+    size_t len = 0;
+    size_t cap = 0;
+    int i;
+
+    for (i = 0; i < 5000; i++) {
+        char record[64];
+        int n = snprintf(record, sizeof(record), "? file-%05d.txt", i);
+        if (len + (size_t)n + 1 > cap) {
+            size_t new_cap = cap ? cap * 2 : 4096;
+            char *new_buffer;
+            while (new_cap < len + (size_t)n + 1) {
+                new_cap *= 2;
+            }
+            new_buffer = realloc(buffer, new_cap);
+            if (!new_buffer) {
+                break;
+            }
+            buffer = new_buffer;
+            cap = new_cap;
+        }
+        memcpy(buffer + len, record, (size_t)n);
+        len += (size_t)n;
+        buffer[len++] = '\0';
+    }
+    CHECK(buffer != NULL);
+    pg_status_init(&status);
+    CHECK(pg_status_parse_output(buffer, len, &status) == 0);
+    CHECK(status.entry_count == 5000);
+    if (status.entry_count == 5000) {
+        CHECK_STREQ(status.entries[0].path, "file-00000.txt");
+        CHECK_STREQ(status.entries[4999].path, "file-04999.txt");
+    }
+    pg_status_free(&status);
+    free(buffer);
+
+    {
+        const char *expected[] = {"git", "--no-pager", "status",
+                                  "--porcelain=v2", "-z", "--branch",
+                                  "--untracked-files=normal", "--renames"};
+        size_t argc = 0;
+        char **argv = pg_status_build_argv(&argc);
+        CHECK(argv != NULL);
+        if (argv) {
+            check_argv(argv, argc, expected,
+                       sizeof(expected) / sizeof(expected[0]));
+            pg_status_free_argv(argv, argc);
+        }
+    }
+}
+
 static PgInputEvent feed_one(const char *text)
 {
     PgInputParser parser;
@@ -693,6 +908,9 @@ int main(void)
     test_text();
     test_options_and_argv();
     test_options_rejected();
+    test_status_parse();
+    test_status_malformed();
+    test_status_large_and_argv();
     test_git_process();
     test_input_parser();
 

@@ -43,9 +43,11 @@ LDFLAGS += -fsanitize=address,undefined
 endif
 
 SRCS := src/main.c src/app.c src/event_input.c src/git_process.c \
-        src/log_model.c src/log_query.c src/text_util.c
+        src/log_model.c src/log_query.c src/status_model.c \
+        src/status_query.c src/text_util.c
 CORE_SRCS := src/app.c src/event_input.c src/git_process.c \
-             src/log_model.c src/log_query.c src/text_util.c
+             src/log_model.c src/log_query.c src/status_model.c \
+             src/status_query.c src/text_util.c
 HEADERS := $(wildcard src/*.h)
 
 OBJS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRCS))
