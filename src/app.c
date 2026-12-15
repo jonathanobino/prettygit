@@ -3559,6 +3559,7 @@ static const char *const help_lines_log[] = {
     "  d                       Toggle day grouping (local-date headers)",
     "  r                       Refresh from local Git state (no fetch)",
     "  Enter                   Commit inspector",
+    "  m                       Full commit message (inspector)",
     "",
     "Search (loaded commits only)",
     "  /                       Start search of loaded metadata",
@@ -3771,20 +3772,30 @@ static void draw_footer(App *app)
                                                        : "[Diff] ",
             (attr_t)A_BOLD);
         if (focus_x < COLS) {
-            draw_segment(y, focus_x, COLS - focus_x,
-                         "Tab pane - j/k move - PgDn hunk - s layout - t tree "
-                         "- H highlight - r refresh - ? help - q quit",
-                         attr);
+            const char *hints =
+                app->view == PG_VIEW_INSPECTOR && app->message_mode
+                    ? "m diff - j/k scroll message - PgUp/PgDn page - "
+                      "y copy hash - Esc back - ? help - q quit"
+                    : app->view == PG_VIEW_INSPECTOR
+                          ? "m message - y copy hash - Esc back - "
+                            "Tab pane - j/k move - PgDn hunk - s layout - "
+                            "t tree - H highlight - r refresh - ? help - "
+                            "q quit"
+                          : "Tab pane - j/k move - PgDn hunk - s layout - "
+                            "t tree - H highlight - r refresh - ? help - "
+                            "q quit";
+
+            draw_segment(y, focus_x, COLS - focus_x, hints, attr);
         }
     } else if (app->options.graph) {
         draw_segment(y, 0, COLS,
                      "graph on - j/k navigate - PgUp/PgDn page - / search "
-                     "- g graph - r refresh - ? help - q quit",
+                     "- m message - g graph - r refresh - ? help - q quit",
                      attr);
     } else {
         draw_segment(y, 0, COLS,
-                     "j/k navigate - PgUp/PgDn page - / search - g graph - "
-                     "r refresh - ? help - q quit",
+                     "j/k navigate - PgUp/PgDn page - / search - m message - "
+                     "g graph - r refresh - ? help - q quit",
                      attr);
     }
 }
@@ -3865,7 +3876,11 @@ static void draw_help(App *app)
         if (line_index >= (long long)count) {
             break;
         }
-        if (line_index == 0) {
+        if (line_index == 0 ||
+            (lines[line_index][0] != '\0' &&
+             lines[line_index][0] != ' ')) {
+            /* Title and section headings (unindented lines) are bold;
+             * indented key/scope lines stay plain. */
             attr = (attr_t)A_BOLD;
         }
         draw_segment((int)index, 0, right, lines[line_index], attr);
@@ -5984,6 +5999,12 @@ static int handle_diff_char(App *app, uint32_t cp)
         set_status(app, "Day grouping applies to the log view");
         return 0;
     }
+    if (cp == 'm') {
+        set_status(app,
+                   "Commit message: open the inspector from the log "
+                   "(Enter) or with show");
+        return 0;
+    }
     if (app->diff_focus_file) {
         switch (cp) {
         case 'j':
@@ -6333,6 +6354,16 @@ static int handle_normal_event(App *app, const PgInputEvent *event)
             break;
         case 'd':
             toggle_day_grouping(app);
+            break;
+        case 'm':
+            if (app->has_selection) {
+                const PgCommit *commit = commit_at(app, app->selected);
+
+                if (commit && commit->full_hash &&
+                    open_inspector_for_hash(app, commit->full_hash)) {
+                    app->message_mode = 1;
+                }
+            }
             break;
         case 'r':
             if (reload_window(app)) {

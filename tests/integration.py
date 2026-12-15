@@ -1295,14 +1295,50 @@ def test_inspector(root):
     session = PtySession(["show", "HEAD"], msg_repo, cols=100, lines=24)
     try:
         check(session.read_until("subject here"), "inspector shows subject")
+        session.drain(0.4)
+        check(b"m message" in session.output and
+              b"y copy hash" in session.output and
+              b"Esc back" in session.output,
+              "inspector footer hints mention m/y/Esc")
         session.output = b""
         session.send("m")
         check(session.read_until("body marker line"),
               "m shows the full commit message")
+        check(b"m diff" in session.output and
+              b"j/k scroll message" in session.output and
+              b"Esc back" in session.output,
+              "message-mode footer hints mention m/scroll/Esc")
         session.output = b""
         session.send("m")
         check(session.read_until("Files ("),
               "m again returns to the diff")
+        session.output = b""
+        session.send("?")
+        session.drain(0.5)
+        hidx = session.output.find(b"Header")
+        active = set()
+        if hidx >= 0:
+            for seq in re.finditer(rb"\x1b\[([0-9;]*)m",
+                                   session.output[:hidx]):
+                codes = seq.group(1).decode("ascii").split(";")
+                if codes == [""] or codes[0] == "0":
+                    active = set(codes[1:])
+                else:
+                    active.update(codes)
+        check("1" in active, "help section headings are bold")
+        session.quit()
+    finally:
+        session.close()
+
+    # m in the log opens the inspector directly in message mode.
+    session = PtySession(["log"], msg_repo, cols=100, lines=24)
+    try:
+        check(session.read_until("subject here"), "log loads for m test")
+        session.drain(0.4)
+        session.output = b""
+        session.send("m")
+        check(session.read_until("body marker line"),
+              "m in log opens the full commit message")
         session.quit()
     finally:
         session.close()
@@ -1617,6 +1653,10 @@ def test_diff_affordances(root):
             session.send("\x1b[C")  # Right arrow
         check(session.read_until("ENDMARKER"),
               "Right arrows scroll the long line to its end")
+        session.output = b""
+        session.send("m")  # no commit message in a working-tree diff
+        check(session.read_until("open the inspector"),
+              "m in diff explains where commit messages live")
         rc = session.quit()
         check(rc == 0, "hscroll session exits cleanly")
     finally:
