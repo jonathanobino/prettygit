@@ -3,6 +3,7 @@
 
 #include <ncurses.h>
 
+void draw_refresh(void);
 int draw_segment_offset(int y, int x, int max_width, const char *text,
                         attr_t attr, size_t offset_width);
 int draw_segment(int y, int x, int max_width, const char *text,

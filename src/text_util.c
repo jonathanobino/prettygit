@@ -58,6 +58,39 @@ static int decode_utf8(const unsigned char *s, size_t remaining,
     return length;
 }
 
+/* Default emoji presentation in the BMP, including Git subject icons
+ * such as U+2705 and U+2728. Text symbols like U+267B need VS16. */
+int pg_text_is_wide_emoji(uint32_t cp)
+{
+    static const struct { uint32_t first, last; } ranges[] = {
+        {0x231A, 0x231B}, {0x23E9, 0x23EC}, {0x23F0, 0x23F0},
+        {0x23F3, 0x23F3}, {0x25FD, 0x25FE}, {0x2614, 0x2615},
+        {0x2648, 0x2653}, {0x267F, 0x267F}, {0x2693, 0x2693},
+        {0x26A1, 0x26A1}, {0x26AA, 0x26AB}, {0x26BD, 0x26BE},
+        {0x26C4, 0x26C5}, {0x26CE, 0x26CE}, {0x26D4, 0x26D4},
+        {0x26EA, 0x26EA}, {0x26F2, 0x26F3}, {0x26F5, 0x26F5},
+        {0x26FA, 0x26FA}, {0x26FD, 0x26FD}, {0x2705, 0x2705},
+        {0x270A, 0x270B}, {0x2728, 0x2728}, {0x274C, 0x274C},
+        {0x274E, 0x274E}, {0x2753, 0x2755}, {0x2757, 0x2757},
+        {0x2795, 0x2797}, {0x27B0, 0x27B0}, {0x27BF, 0x27BF},
+        {0x2B1B, 0x2B1C}, {0x2B50, 0x2B50}, {0x2B55, 0x2B55},
+    };
+    size_t i;
+
+    if (cp >= 0x1F000 && cp <= 0x1FAFF) {
+        return 1;
+    }
+    if (cp < 0x231A || cp > 0x2B55) {
+        return 0;
+    }
+    for (i = 0; i < sizeof(ranges) / sizeof(ranges[0]); i++) {
+        if (cp <= ranges[i].last) {
+            return cp >= ranges[i].first;
+        }
+    }
+    return 0;
+}
+
 /* Approximate terminal cell width without depending on locale wcwidth()
  * (which reports -1 for many valid code points under the C locale). */
 static int code_point_width(uint32_t cp)
@@ -85,7 +118,7 @@ static int code_point_width(uint32_t cp)
         {0x1100, 0x115F}, {0x2329, 0x232A}, {0x2E80, 0x303E},
         {0x3041, 0xA4CF}, {0xAC00, 0xD7A3}, {0xF900, 0xFAFF},
         {0xFE10, 0xFE19}, {0xFE30, 0xFE6F}, {0xFF00, 0xFF60},
-        {0xFFE0, 0xFFE6}, {0x1F000, 0x1FAFF}, {0x20000, 0x3FFFD},
+        {0xFFE0, 0xFFE6}, {0x20000, 0x3FFFD},
     };
     size_t i;
 
@@ -96,6 +129,9 @@ static int code_point_width(uint32_t cp)
         if (cp >= zero_width[i].first && cp <= zero_width[i].last) {
             return 0;
         }
+    }
+    if (pg_text_is_wide_emoji(cp)) {
+        return 2;
     }
     for (i = 0; i < sizeof(wide) / sizeof(wide[0]); i++) {
         if (cp >= wide[i].first && cp <= wide[i].last) {

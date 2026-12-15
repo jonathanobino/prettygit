@@ -94,7 +94,7 @@ def make_repo(path):
     os.makedirs(path)
     git(path, "init", "-q", "-b", "main", ".")
     t0 = 1700000000
-    commit(path, "first ✨ unicode subject", t0)
+    commit(path, "first ✨ ✅ unicode subject", t0)
     commit(path, "second ordinary commit", t0 + 3600)
     git(path, "checkout", "-q", "-b", "feature")
     commit(path, "feature only change", t0 + 7200)
@@ -376,7 +376,9 @@ def test_plain_cli(repo):
 
 def test_basic_session(repo):
     before_termios = None
-    session = PtySession([], repo)
+    # Minimal Linux installations may only provide the C UTF-8 locale.
+    env = {"LC_ALL": "C.UTF-8"} if sys.platform.startswith("linux") else None
+    session = PtySession([], repo, env_extra=env)
     try:
         before_termios = session.original_termios
         check(session.read_until("merge feature branch"),
@@ -387,6 +389,8 @@ def test_basic_session(repo):
               "author metadata is shown on the second line")
         check(session.read_until("v1.0"),
               "ref decorations are shown")
+        check(session.read_until("✨") and session.read_until("✅"),
+              "log preserves emoji in commit subjects")
         initial = session.output
         session.send("j")
         session.drain()

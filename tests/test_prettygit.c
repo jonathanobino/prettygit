@@ -346,6 +346,15 @@ static void test_text(void)
     CHECK(pg_text_width("🇮🇹") == 2);
     CHECK(pg_text_width("1️⃣") == 2);
     CHECK(pg_text_width("☀️") == 2);
+    CHECK(pg_text_width("✨✅") == 4);
+    CHECK(pg_text_width("✨️") == 2);
+    CHECK(pg_text_width("♻") == 1);
+    result = pg_text_clip("a✨b", 3);
+    CHECK_STREQ(result, "a…");
+    free(result);
+    result = pg_text_clip_offset("✅abc", 1, 4);
+    CHECK_STREQ(result, " abc");
+    free(result);
     result = pg_text_clip("👨‍👩‍👧abc", 4);
     CHECK_STREQ(result, "👨‍👩‍👧a\xE2\x80\xA6");
     free(result);

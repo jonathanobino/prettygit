@@ -10,6 +10,8 @@
  * Returns a newly allocated string ("" for NULL input), or NULL on OOM. */
 char *pg_text_sanitize(const char *input);
 
+int pg_text_is_wide_emoji(uint32_t cp);
+
 /* Display width of a string under the same sanitization rules. */
 size_t pg_text_width(const char *input);
 

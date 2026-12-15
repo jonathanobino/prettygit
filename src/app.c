@@ -23,6 +23,7 @@
 
 #include "diff_query.h"
 #include "diff_layout.h"
+#include "draw.h"
 #include "event_input.h"
 #include "git_process.h"
 #include "highlight.h"
@@ -4202,7 +4203,7 @@ int pg_app_run(const PgAppConfig *config)
             }
         }
         draw_frame(&app);
-        refresh();
+        draw_refresh();
 
         if (pg_input_next(parser, &event)) {
             if (handle_event(&app, &event)) {
