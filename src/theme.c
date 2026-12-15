@@ -261,7 +261,7 @@ void pg_theme_init(PgTheme *theme)
                  * slate graph gutter, and a soft slate selection band
                  * instead of plain ANSI reverse. */
                 int log_ok =
-                    COLOR_PAIRS > PG_PAIR_GRAPH_LOG &&
+                    COLOR_PAIRS > PG_PAIR_LOG_META &&
                     can_change_color() &&
                     COLORS > PG_COLOR_GRAPH_LOG &&
                     init_color(PG_COLOR_HASH_FG, light ? 0 : 490,
@@ -284,6 +284,7 @@ void pg_theme_init(PgTheme *theme)
                     theme->selection_custom = 1;
                     init_pair(PG_PAIR_HASH, PG_COLOR_HASH_FG, -1);
                     init_pair(PG_PAIR_GRAPH_LOG, PG_COLOR_GRAPH_LOG, -1);
+                    init_pair(PG_PAIR_LOG_META, PG_COLOR_SELECT_META, -1);
                     init_pair(PG_PAIR_SELECTED, PG_COLOR_SELECT_FG,
                               PG_COLOR_SELECT_BG);
                     init_pair(PG_PAIR_SELECTED_META, PG_COLOR_SELECT_META,

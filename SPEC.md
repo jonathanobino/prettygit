@@ -76,7 +76,7 @@ Default: graph off, all refs, newest-first Git history, first 500 commits at mos
 
 Each commit uses exactly two content lines, with an optional blank separator.
 
-Day grouping is disabled by default and can be enabled via `--group-by-day` or toggled with `d`. Render compact, non-selectable date headers whenever the local calendar day changes, using the commit's committer timestamp. Preserve Git ordering, selection, search, pagination and scroll position across toggles and resize. Support grouping with and without graph mode. Include header rows in viewport calculations without introducing additional Git queries or exceeding existing memory budgets.
+Day grouping is enabled by default. Keep `--group-by-day` as an explicit option and toggle grouping with `d`. When navigating back to the first commit of a day, show its header whenever all three rows fit. Render compact, non-selectable date headers whenever the local calendar day changes, using the commit's committer timestamp. Preserve Git ordering, selection, search, pagination and scroll position across toggles and resize. Support grouping with and without graph mode. Include header rows in viewport calculations without introducing additional Git queries or exceeding existing memory budgets.
 
 ```text
 feat(core): add responsive layout                         cb1c41f3

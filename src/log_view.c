@@ -37,10 +37,36 @@ static char *graph_continuation(const char *graph)
     return copy;
 }
 
-static void draw_commit_line1(const App *app, int y, const PgCommit *commit,
-                              const char *graph, int selected, int right)
+static attr_t graph_style(const PgTheme *theme)
 {
-    int x = 0;
+    return theme->selection_custom
+               ? pair_attr(theme, PG_PAIR_GRAPH_LOG)
+               : pair_attr(theme, PG_PAIR_GRAPH) | A_DIM;
+}
+
+static int draw_commit_prefix(const PgTheme *theme, int y, int left, int right,
+                              const char *graph, int selected, attr_t base)
+{
+    int x = left;
+
+    if (selected && left > 0) {
+        draw_segment(y, 0, 1, "▎", pair_attr(theme, PG_PAIR_HASH) | A_BOLD);
+    }
+    if (graph && *graph) {
+        x = draw_segment(y, x, right - x, graph, graph_style(theme));
+        if (x < right) {
+            x++;
+        }
+    }
+    if (selected && x < right) {
+        fill_span(y, x, right - x, base);
+    }
+    return x;
+}
+
+static void draw_commit_line1(const App *app, int y, const PgCommit *commit,
+                              const char *graph, int selected, int left, int right)
+{
     attr_t base = selected ? (app->theme.selection_custom
                                 ? pair_attr(&app->theme, PG_PAIR_SELECTED)
                                 : (attr_t)A_REVERSE)
@@ -48,26 +74,8 @@ static void draw_commit_line1(const App *app, int y, const PgCommit *commit,
     size_t hash_width = pg_text_width(commit->short_hash);
     int remaining;
     int subject_budget;
+    int x = draw_commit_prefix(&app->theme, y, left, right, graph, selected, base);
 
-    {
-        int graph_w =
-            (graph && graph[0] != '\0') ? (int)pg_text_width(graph) + 1 : 0;
-        attr_t graph_attr =
-            app->theme.selection_custom
-                ? pair_attr(&app->theme, PG_PAIR_GRAPH_LOG)
-                : (pair_attr(&app->theme, PG_PAIR_GRAPH) | (attr_t)A_DIM);
-
-        if (selected && graph_w < right) {
-            /* Keep the graph gutter outside the selected band. */
-            fill_span(y, graph_w, right - graph_w, base);
-        }
-        if (graph && graph[0] != '\0') {
-            x = draw_segment(y, x, right - x, graph, graph_attr);
-            if (x < right) {
-                x = draw_segment(y, x, right - x, " ", graph_attr);
-            }
-        }
-    }
     remaining = right - x;
     if (remaining <= 0) {
         return;
@@ -82,16 +90,15 @@ static void draw_commit_line1(const App *app, int y, const PgCommit *commit,
                                         (attr_t)A_BOLD)
                                      : (base | pair_attr(&app->theme, PG_PAIR_HASH) |
                                         (attr_t)A_BOLD))
-                              : pair_attr(&app->theme, PG_PAIR_HASH));
+                              : (pair_attr(&app->theme, PG_PAIR_HASH) | A_DIM));
     } else {
         draw_segment(y, x, remaining, commit->subject, base);
     }
 }
 
 static void draw_commit_line2(const App *app, int y, const PgCommit *commit,
-                              const char *graph, int selected, int right)
+                              const char *graph, int selected, int left, int right)
 {
-    int x = 0;
     attr_t base = selected ? (app->theme.selection_custom
                                 ? pair_attr(&app->theme, PG_PAIR_SELECTED)
                                 : (attr_t)A_REVERSE)
@@ -99,30 +106,17 @@ static void draw_commit_line2(const App *app, int y, const PgCommit *commit,
     attr_t meta = selected ? (app->theme.selection_custom
                                   ? pair_attr(&app->theme, PG_PAIR_SELECTED_META)
                                   : base)
-                           : (attr_t)A_DIM;
-    attr_t graph_attr =
-        app->theme.selection_custom
-            ? pair_attr(&app->theme, PG_PAIR_GRAPH_LOG)
-            : (pair_attr(&app->theme, PG_PAIR_GRAPH) | (attr_t)A_DIM);
+                           : (app->theme.selection_custom
+                                  ? pair_attr(&app->theme, PG_PAIR_LOG_META)
+                                  : A_NORMAL);
     char relative[64];
+    char *continuation = graph && *graph ? graph_continuation(graph) : NULL;
+    int x = draw_commit_prefix(&app->theme, y, left, right, continuation,
+                               selected, base);
 
-    {
-        int graph_w =
-            (graph && graph[0] != '\0') ? (int)pg_text_width(graph) + 1 : 0;
-
-        if (selected && graph_w < right) {
-            fill_span(y, graph_w, right - graph_w, base);
-        }
-    }
-    if (graph && graph[0] != '\0') {
-        char *continuation = graph_continuation(graph);
-        x = draw_segment(y, x, right - x, continuation, graph_attr);
-        free(continuation);
-        if (x < right) {
-            x = draw_segment(y, x, right - x, " ", graph_attr);
-        }
-    } else {
-        x = draw_segment(y, x, right - x, "  ", meta);
+    free(continuation);
+    if (!graph || !*graph) {
+        x += 2;
     }
     if (x >= right) {
         return;
@@ -163,16 +157,20 @@ static void draw_commit_line2(const App *app, int y, const PgCommit *commit,
     }
 }
 
-static void draw_day_header(int y, const PgCommit *commit, int right)
+static void draw_day_header(const PgTheme *theme, int y, const PgCommit *commit,
+                            int left, int right)
 {
     char date[64];
-    char text[96];
+    static const char *const weekdays[] = {
+        "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
+    };
     const char *rel = NULL;
     struct tm commit_tm;
     struct tm now_tm;
     time_t commit_t = (time_t)commit->timestamp;
     time_t now_t = time(NULL);
-    int x;
+    int x = left;
+    attr_t accent = pair_attr(theme, PG_PAIR_HASH) | A_BOLD;
 
     pg_format_local_date(commit->timestamp, date, sizeof(date));
     if (localtime_r(&commit_t, &commit_tm) &&
@@ -189,6 +187,8 @@ static void draw_day_header(int y, const PgCommit *commit, int right)
             rel_tm.tm_hour = 12;
             rel_tm.tm_min = 0;
             rel_tm.tm_sec = 0;
+            rel = weekdays[commit_tm.tm_wday];
+            rel_tm.tm_isdst = -1;
             rel_tm.tm_mday--;
             yesterday_t = mktime(&rel_tm);
             if (yesterday_t != (time_t)-1 &&
@@ -200,28 +200,18 @@ static void draw_day_header(int y, const PgCommit *commit, int right)
             }
         }
     }
-    if (rel) {
-        snprintf(text, sizeof(text), "%s · %s", rel, date);
+    if (rel && (int)(strlen(rel) + 3 + strlen(date)) <= right - x) {
+        x = draw_segment(y, x, right - x, rel, accent);
+        x = draw_segment(y, x, right - x, " · ", A_DIM);
+        x = draw_segment(y, x, right - x, date, A_BOLD);
     } else {
-        snprintf(text, sizeof(text), "%s", date);
+        x = draw_segment(y, x, right - x, date, accent);
     }
-    x = draw_segment(y, 0, right, text, (attr_t)A_DIM);
-    if (x + 2 < right) {
-        int rx = x + 2;
+    if (right - x >= 6) {
+        cchar_t rule;
 
-        while (rx < right) {
-            char rule[64 * 3 + 1];
-            int chunk = right - rx;
-            int i;
-
-            if (chunk > 64) {
-                chunk = 64;
-            }
-            for (i = 0; i < chunk; i++) {
-                memcpy(rule + 3 * i, "\xE2\x94\x80", 3);
-            }
-            rule[3 * chunk] = '\0';
-            rx = draw_segment(y, rx, chunk, rule, (attr_t)A_DIM);
+        if (setcchar(&rule, L"─", A_DIM, 0, NULL) == OK) {
+            mvwhline_set(stdscr, y, x + 2, &rule, right - x - 2);
         }
     }
 }
@@ -235,24 +225,25 @@ void draw_log(const App *app)
     size_t p;
     size_t r;
     const PgCommit *previous = NULL;
+    int left;
     int right;
+    int scrollbar_x = COLS;
 
-    right = COLS;
     if (COLS > 1 &&
         scrollbar_metrics(app->log_total_rows, visible, app->scroll_line,
                           NULL, NULL)) {
-        right = COLS - 1;
+        scrollbar_x = COLS - 1;
     }
+    /* Drop padding before sacrificing the marker or subject text. */
+    left = scrollbar_x >= 24 ? 2 : (scrollbar_x >= 9 ? 1 : 0);
+    right = scrollbar_x - (left == 2);
     for (p = 0; p < app->page_count; p++) {
         for (r = 0; r < app->pages[p].row_count; r++) {
             PgLogRow *row = &app->pages[p].rows[r];
             if (!row->is_commit) {
                 if (line >= app->scroll_line && y < visible) {
-                    draw_segment(y, 0, right, row->graph,
-                                 app->theme.selection_custom
-                                     ? pair_attr(&app->theme, PG_PAIR_GRAPH_LOG)
-                                     : (pair_attr(&app->theme, PG_PAIR_GRAPH) |
-                                        (attr_t)A_DIM));
+                    draw_segment(y, left, right - left, row->graph,
+                                 graph_style(&app->theme));
                     y++;
                 }
                 line++;
@@ -264,27 +255,27 @@ void draw_log(const App *app)
                 int selected = app->has_selection && global == app->selected;
                 if (commit_starts_day_group(app, commit, previous)) {
                     if (line >= app->scroll_line && y < visible) {
-                        draw_day_header(y, commit, right);
+                        draw_day_header(&app->theme, y, commit, left, right);
                         y++;
                     }
                     line++;
                 }
                 if (line >= app->scroll_line && y < visible) {
                     draw_commit_line1(app, y, commit, row->graph, selected,
-                                      right);
+                                      left, right);
                     y++;
                 }
                 line++;
                 if (line >= app->scroll_line && y < visible) {
                     draw_commit_line2(app, y, commit, row->graph, selected,
-                                      right);
+                                      left, right);
                     y++;
                 }
                 line++;
                 previous = commit;
                 global++;
                 if (y >= visible) {
-                    draw_scrollbar_at(right, 0, visible,
+                    draw_scrollbar_at(scrollbar_x, 0, visible,
                                       app->log_total_rows, visible,
                                       app->scroll_line);
                     return;
@@ -292,6 +283,6 @@ void draw_log(const App *app)
             }
         }
     }
-    draw_scrollbar_at(right, 0, visible, app->log_total_rows, visible,
+    draw_scrollbar_at(scrollbar_x, 0, visible, app->log_total_rows, visible,
                       app->scroll_line);
 }

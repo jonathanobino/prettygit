@@ -42,6 +42,7 @@ typedef struct {
 #define PG_PAIR_SELECTED_META 21
 #define PG_PAIR_SELECTED_HASH 22
 #define PG_PAIR_GRAPH_LOG 23
+#define PG_PAIR_LOG_META 24
 #define PG_COLOR_HASH_FG 23
 #define PG_COLOR_SELECT_BG 24
 #define PG_COLOR_SELECT_FG 25

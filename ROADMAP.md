@@ -4,7 +4,7 @@ Each milestone is independently usable and verified. Do not implement later mile
 
 ## v0.1 — Native log MVP
 
-Deliver a small executable using C17, ncurses, Make and Git CLI. Reproduce the validated Zsh log UX, with two lines per commit and optional day grouping (disabled by default). Establish resource measurements before adding more views.
+Deliver a small executable using C17, ncurses, Make and Git CLI. Reproduce the validated Zsh log UX, with two lines per commit and optional day grouping. Establish resource measurements before adding more views.
 
 Acceptance criteria:
 - [x] Builds on macOS with existing Apple Command Line Tools and system ncurses; build flags support Linux ncursesw. No additional application dependencies.
@@ -18,7 +18,7 @@ Acceptance criteria:
 - [x] Optional day grouping via `--group-by-day`
   and the `d` key. Render compact local-date headers
   without changing commit ordering, selection,
-  pagination or memory budgets. Disabled by default.
+  pagination or memory budgets.
 
 ## v0.2 — Status
 
@@ -100,6 +100,19 @@ PageUp latency near the end of the patch fell from 22.29 ms to 1.66 ms.
 Idle log RSS rose from 2.17 to 2.22 MiB. These are single runs of each
 benchmark, with seven samples for both metrics.
 
+## v0.8 — UI polish
+
+Acceptance criteria:
+- [x] Keep the log free of permanent panels, borders and per-commit separators. Improve author and date contrast, mute unselected hashes and mark the selected commit with `▎`. Allow one column of padding on each side when space permits. Group by day by default and restore the header when navigating back to the first commit of a day. Emphasize day headers with Today, Yesterday or the weekday and prioritize the full date on narrow screens.
+- [ ] Remove the parentheses around decorations. Distinguish HEAD (green), local branches (blue), remote branches (purple) and tags (yellow). Keep labels meaningful without color.
+- [ ] Style footer keys separately from their descriptions. Show the selected commit's position among loaded commits, making partial history explicit. Give search and transient messages priority on narrow screens.
+- [ ] Increase scrollbar thumb contrast against a subtle track. Keep the thumb at least one cell tall and leave a column between hashes and the scrollbar when space permits. Preserve track paging and dragging.
+- [ ] Add a hideable, single-line header showing repository, branch or detached HEAD, and active view. Shorten long names and reclaim the row on small terminals.
+- [ ] Keep the two-line log as the default and add a keyboard toggle for a compact log with one row per commit showing hash, subject, author and relative time. Preserve the selected commit, graph connectors, day grouping and mouse targets across layout changes.
+- [ ] Offer optional coloring for Conventional Commit types (`feat`, `fix`, `refactor`, `test`, `docs`, `chore`). Leave scopes, subjects and unrecognized prefixes unchanged.
+- [ ] Document toggles in help. Test both layouts with keyboard and mouse, resize, search, paging, long refs and Unicode subjects including ✨ and ✅. Check light, dark and reduced-color terminals.
+- [ ] Compare release redraw latency and memory use before and after the changes. Keep rendering viewport-only and avoid extra Git queries during redraw.
+
 ## v1.0 — Public release
 
 Acceptance criteria:
@@ -116,7 +129,7 @@ Acceptance criteria:
 - [ ] Add an optional pager or shell integration only with a clear input/context contract; refresh must never guess original Git arguments.
 - [ ] A stream-only pager displays only what it can faithfully support, with bounded input; repository-aware refresh requires explicit context.
 - [ ] Never silently install global Git configuration, intercept machine-readable Git output, or recurse into PrettyGit when invoking Git internally.
-- [ ] Show position context in the footer (retained log window, status entries, diff file/line/hunk, inspector message and help) without covering content or breaking narrow terminals.
+- [ ] Extend the log footer's position indicator to status entries, diff file/line/hunk, inspector message and help without covering content or breaking narrow terminals.
 - [ ] Add a one-row horizontal scrollbar for the diff pane (dim ─ track, bold ─ thumb), shown only when the widest diff line exceeds the text viewport; Left/Right scrolling remains available in the meantime.
 - [ ] Highlight search matches, with the current match distinct from other matches, across log/status and the loaded diff without breaking syntax highlighting or line tints.
 - [ ] Add bounded intra-line change emphasis for paired add/delete lines, with a safe fallback for pathological lines/blocks and no unbounded work or memory.

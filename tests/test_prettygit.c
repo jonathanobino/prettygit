@@ -417,6 +417,7 @@ static void test_options_and_argv(void)
         options = parse_or_fail(args, 1);
         CHECK(options.graph == 0 && options.all_flag == 0);
         CHECK(options.max_count == -1);
+        CHECK(options.group_by_day == 1);
         CHECK(options.revision_count == 0);
         argv = pg_log_build_argv(&options, 0, 500, &argc);
         CHECK(argv != NULL);

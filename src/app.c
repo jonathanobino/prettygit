@@ -199,7 +199,8 @@ static const PgCommit *commit_at(const App *app, size_t global_index)
     return NULL;
 }
 
-static long long display_line_for_commit(const App *app, size_t global_index)
+static long long display_line_for_commit(const App *app, size_t global_index,
+                                         int *has_header)
 {
     long long line = 0;
     size_t global = app->first_offset;
@@ -215,10 +216,12 @@ static long long display_line_for_commit(const App *app, size_t global_index)
                 continue;
             }
             commit = &app->pages[p].commits[app->pages[p].rows[r].commit_index];
-            if (commit_starts_day_group(app, commit, previous)) {
-                line++;
-            }
+            int header = commit_starts_day_group(app, commit, previous);
+            line += header;
             if (global == global_index) {
+                if (has_header) {
+                    *has_header = header;
+                }
                 return line;
             }
             previous = commit;
@@ -303,19 +306,24 @@ static void clamp_scroll(App *app)
 static void ensure_selected_visible(App *app)
 {
     long long line;
+    long long top;
+    int has_header;
     int visible = content_height();
+    int commit_rows = visible >= 2 ? 2 : 1;
 
     if (!app->has_selection || visible <= 0) {
         return;
     }
-    line = display_line_for_commit(app, app->selected);
+    line = display_line_for_commit(app, app->selected, &has_header);
     if (line < 0) {
         return;
     }
-    if (line < app->scroll_line) {
-        app->scroll_line = line;
-    } else if (line + 1 > app->scroll_line + visible - 1) {
-        app->scroll_line = line + 2 - visible;
+    /* Keep a group's first commit with its header whenever both fit. */
+    top = line - (has_header && visible >= 3);
+    if (top < app->scroll_line) {
+        app->scroll_line = top;
+    } else if (line + commit_rows > app->scroll_line + visible) {
+        app->scroll_line = line + commit_rows - visible;
     }
     clamp_scroll(app);
 }
@@ -3285,7 +3293,7 @@ static void toggle_day_grouping(App *app)
     /* Keep the commit at the top of the viewport in place and keep the
      * selection (a commit index) untouched; only display lines change. */
     if (top_commit >= 0) {
-        long long line = display_line_for_commit(app, (size_t)top_commit);
+        long long line = display_line_for_commit(app, (size_t)top_commit, NULL);
         if (line >= 0) {
             app->scroll_line = line;
         }
@@ -3318,7 +3326,7 @@ static void toggle_day_grouping(App *app)
             }
             {
                 long long line =
-                    display_line_for_commit(app, (size_t)first);
+                    display_line_for_commit(app, (size_t)first, NULL);
 
                 if (line > 0) {
                     long long header = line - 1;

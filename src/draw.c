@@ -8,6 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
+#if defined(__APPLE__)
+#include <term.h>
+#endif
 #include "text_util.h"
 
 /* Some macOS locales classify printable emoji as non-printable. Reserve
@@ -67,7 +70,16 @@ void draw_refresh(void)
 {
     size_t i;
 
+#if defined(__APPLE__) && defined(repeat_char)
+    /* Apple's ncurses can drop runs of multibyte glyphs when terminfo
+     * advertises the byte-oriented REP capability (e.g. Ghostty). */
+    char *saved_repeat = repeat_char;
+    repeat_char = NULL;
     refresh();
+    repeat_char = saved_repeat;
+#else
+    refresh();
+#endif
     if (!pending_count) {
         return;
     }

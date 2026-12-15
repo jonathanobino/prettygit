@@ -23,6 +23,7 @@ void pg_log_options_init(PgLogOptions *options)
 {
     memset(options, 0, sizeof(*options));
     options->max_count = -1;
+    options->group_by_day = 1;
 }
 
 void pg_log_options_free(PgLogOptions *options)

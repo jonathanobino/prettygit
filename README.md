@@ -10,7 +10,7 @@ even in large repositories.
 
 ## Why PrettyGit?
 
-- A clean, two-line commit log, with an optional graph.
+- A two-line commit log grouped by local day by default, with an optional graph.
 - Interactive status view with grouped, collapsible entries.
 - Diff view with a file list, unified and side-by-side layouts, and
   language-aware syntax highlighting enabled by default.
@@ -34,7 +34,7 @@ prettygit log --all             # History across all refs (the default)
 prettygit log --no-merges -n 100
 prettygit log --max-count=100    # Same as -n 100 (-n100 also accepted)
 prettygit log --first-parent HEAD
-prettygit log --group-by-day     # Compact readable date headers (also 'd')
+prettygit log --group-by-day     # Date headers are on by default (toggle with 'd')
 prettygit status                 # Branch/upstream + grouped working tree
 prettygit diff                   # Unstaged tracked changes
 prettygit diff --staged          # Staged changes (--cached is an alias)

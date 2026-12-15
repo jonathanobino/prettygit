@@ -391,9 +391,13 @@ def test_basic_session(repo):
               "ref decorations are shown")
         check(session.read_until("✨") and session.read_until("✅"),
               "log preserves emoji in commit subjects")
+        marker = "▎".encode()
+        check(session.output.count(marker) == 2,
+              "selection marks both lines of one commit")
         initial = session.output
         session.send("j")
-        session.drain()
+        redraw = session.drain()
+        check(marker in redraw, "selection marker follows keyboard navigation")
         check(len(session.output) > len(initial),
               "j redraws with the next commit selected")
         session.send("k")
@@ -535,27 +539,25 @@ def test_day_grouping(repo):
     # "add src/code.txt" at 1700000000 + 18900.
     newest_date = local_date(1700000000 + 18900)
 
-    # Default: no date headers.
     session = PtySession([], repo)
     try:
         check(session.read_until("merge feature branch"),
               "grouping view loads")
         session.drain(0.6)
-        check(DATE_RE.search(session.output) is None,
-              "day grouping is off by default")
-        session.output = b""
-        session.send("d")
-        check(session.read_until(newest_date),
-              "d toggles day grouping on (local-date header)")
-        session.drain(0.4)
-        check(b"Day grouping on" in session.output and
-              b"? help" in session.output,
-              "footer keeps hints beside transient status")
+        check(newest_date.encode() in session.output,
+              "day grouping is on by default")
         session.output = b""
         session.send("d")
         chunk = session.drain(0.7)
-        check(DATE_RE.search(chunk) is None,
-              "d toggles day grouping off again")
+        check(b"Day grouping off" in chunk and DATE_RE.search(chunk) is None,
+              "d hides date headers")
+        check(b"? help" in chunk,
+              "footer keeps hints beside transient status")
+        session.output = b""
+        session.send("d")
+        check(session.read_until(newest_date),
+              "d restores the local-date header")
+        session.drain(0.4)
         check(session.proc.poll() is None,
               "selection/navigation survive grouping toggles")
         session.send("j")
@@ -572,6 +574,9 @@ def test_day_grouping(repo):
         try:
             check(session.read_until(newest_date),
                   "--group-by-day shows headers (%s)" % args)
+            weekday = time.strftime("%A", time.localtime(1700000000 + 18900))
+            check(weekday.encode() in session.output,
+                  "historical day headers include the weekday")
             if "--graph" in args:
                 session.drain(0.5)
                 check(b"*" in session.output,
@@ -596,7 +601,24 @@ def test_day_grouping(repo):
             "GIT_COMMITTER_DATE": "%d +0000" % committer_ts,
         },
     )
-    session = PtySession(["log", "--group-by-day", "HEAD"], repo)
+    # Ghostty advertises REP, which can swallow repeated Unicode glyphs
+    # on macOS. Exercise it when the terminal description is installed.
+    if (sys.platform == "darwin" and shutil.which("infocmp") and
+            subprocess.run(["infocmp", "xterm-ghostty"],
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL).returncode == 0):
+        session = PtySession(["log", "HEAD"], repo, cols=150, lines=10,
+                             env_extra={"TERM": "xterm-ghostty"})
+        try:
+            check(session.read_until("author old committer new"),
+                  "Ghostty log loads with grouping")
+            check(session.read_until("─" * 124),
+                  "Ghostty draws the full Today rule up to the scrollbar gap")
+            session.quit()
+        finally:
+            session.close()
+
+    session = PtySession(["log", "HEAD"], repo, lines=5)
     try:
         check(session.read_until(local_date(committer_ts)),
               "header uses committer local date")
@@ -608,6 +630,23 @@ def test_day_grouping(repo):
         session.drain(0.6)
         check(local_date(author_ts).encode() not in session.output,
               "header does not use author local date")
+        for down, up in (("j", "k"), ("j", "\x1b[H"),
+                         ("\x1b[<65;5;2M", "\x1b[<64;5;2M")):
+            session.output = b""
+            session.send(down)
+            check(session.read_until("add src/code.txt"),
+                  "scrolling down reveals the previous day's commit")
+            session.drain(0.1)
+            session.output = b""
+            session.send(up)
+            check(session.read_until("Today"),
+                  "returning to the top restores Today with %r" % up)
+            session.drain(0.1)
+        session.output = b""
+        session.resize(16, 10)
+        check(session.read_until(local_date(committer_ts)) and
+              b"Today" not in session.output,
+              "narrow headers prioritize the full date over the day label")
         session.quit()
     finally:
         session.close()
@@ -1289,7 +1328,7 @@ def test_inspector(root):
     try:
         check(session.read_until("other branch secret"), "log loads again")
         session.output = b""
-        session.send("\x1b[<0;5;3M")  # second commit's first display row
+        session.send("\x1b[<0;5;5M")  # second commit, allowing a day boundary
         session.drain(0.5)
         check(session.read_until("add src/code.txt"),
               "clicking a log commit opens its inspector")
