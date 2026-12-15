@@ -24,7 +24,9 @@
 
 #include "diff_query.h"
 #include "event_input.h"
+#include "git_process.h"
 #include "highlight.h"
+#include "inspect_query.h"
 #include "status_query.h"
 #include "text_util.h"
 
@@ -139,8 +141,19 @@ typedef struct App_s {
 
     /* Diff view state. diff_options is a shallow copy (revision/pathspec
      * arrays borrowed from the caller); preview_path, when set by the app
-     * itself (status untracked preview), is owned and freed by the app. */
+     * itself (status untracked preview), is owned and freed by the app.
+     * base_diff_options is the caller's original diff scope, restored
+     * when leaving the inspector. */
     PgDiffOptions diff_options;
+    PgDiffOptions base_diff_options;
+    PgCommitInfo inspector;
+    int inspector_has_info;
+    PgView prev_view;
+    const char **inspector_revisions;
+    int message_mode;
+    long long message_scroll;
+    int inspector_hash_x;
+    int diff_top_offset;
     PgDiffMeta diff_meta;
     int diff_loaded;
     int diff_has_selection;
@@ -197,6 +210,9 @@ static void search_confirm_diff(App *app);
 static void search_jump_diff(App *app, int forward);
 static void show_diff_search_status(App *app);
 static void handle_diff_mouse(App *app, const PgInputEvent *event);
+static void refresh_diff(App *app);
+static int handle_diff_char(App *app, uint32_t cp);
+static void handle_diff_special(App *app, PgSpecialKey special);
 
 static volatile sig_atomic_t stop_requested = 0;
 static volatile sig_atomic_t resize_requested = 0;
@@ -1494,6 +1510,14 @@ static void switch_view(App *app, PgView target)
             return; /* stay in current view; footer holds the error */
         }
     } else if (target == PG_VIEW_DIFF) {
+        if (app->diff_options.mode == PG_DIFF_COMMIT) {
+            /* Leaving the inspector: restore the caller's diff scope. */
+            free(app->diff_options.preview_path);
+            free((void *)app->inspector_revisions);
+            app->inspector_revisions = NULL;
+            app->diff_options = app->base_diff_options;
+            app->diff_loaded = 0;
+        }
         if (!app->diff_loaded && !load_diff_metadata(app, NULL)) {
             return;
         }
@@ -1509,6 +1533,7 @@ static void switch_view(App *app, PgView target)
     app->diff_match_count = 0;
     app->diff_search_cursor = -1;
     app->view = target;
+    app->diff_top_offset = target == PG_VIEW_INSPECTOR ? 3 : 0;
     clear_status(app);
     if (target == PG_VIEW_LOG) {
         ensure_selected_visible(app);
@@ -2162,7 +2187,7 @@ static void clamp_diff_scrolls(App *app)
         return;
     }
     diff_geometry(app, &sidebar_w, &diff_x, &diff_w, &tree_visible, &sbs);
-    visible = content_height() - 1;
+    visible = content_height() - app->diff_top_offset - 1;
     if (visible < 0) {
         visible = 0;
     }
@@ -2176,7 +2201,8 @@ static void clamp_diff_scrolls(App *app)
     if (app->diff_file_scroll < 0) {
         app->diff_file_scroll = 0;
     }
-    maximum = diff_display_total(app, sbs) - content_height();
+    maximum = diff_display_total(app, sbs) -
+              (content_height() - app->diff_top_offset);
     if (maximum < 0) {
         maximum = 0;
     }
@@ -2196,7 +2222,7 @@ static void clamp_diff_scrolls(App *app)
 
 static void ensure_diff_file_visible(App *app)
 {
-    long long visible = content_height() - 1;
+    long long visible = content_height() - app->diff_top_offset - 1;
 
     if (!app->diff_has_selection || visible <= 0) {
         clamp_diff_scrolls(app);
@@ -2600,6 +2626,244 @@ static int open_diff_for_status_entry(App *app, const PgStatusEntry *entry)
 }
 
 /* ------------------------------------------------------------------ */
+/* Commit inspector                                                    */
+/* ------------------------------------------------------------------ */
+
+static void build_inspector_diff_options(App *app)
+{
+    int keep_no_highlight = app->diff_options.no_highlight;
+    size_t count = app->inspector.parent_count > 0 ? 2 : 1;
+    const char **slots;
+
+    free(app->diff_options.preview_path);
+    free((void *)app->inspector_revisions);
+    app->inspector_revisions = NULL;
+    pg_diff_options_init(&app->diff_options);
+    app->diff_options.no_highlight = keep_no_highlight;
+    app->diff_options.mode = PG_DIFF_COMMIT;
+    slots = calloc(count, sizeof(char *));
+    if (!slots) {
+        return;
+    }
+    if (count == 2) {
+        slots[0] = app->inspector.parents[0];
+        slots[1] = app->inspector.full_hash;
+    } else {
+        slots[0] = app->inspector.full_hash;
+    }
+    app->inspector_revisions = slots;
+    app->diff_options.revisions = slots;
+    app->diff_options.revision_count = count;
+}
+
+static int install_inspector(App *app, PgCommitInfo *info)
+{
+    cancel_and_join_diff_worker(app);
+    if (app->view != PG_VIEW_INSPECTOR) {
+        app->prev_view = app->view;
+    }
+    free((void *)app->inspector_revisions);
+    app->inspector_revisions = NULL;
+    pg_commit_info_free(&app->inspector);
+    app->inspector = *info;
+    pg_commit_info_init(info);
+    app->inspector_has_info = 1;
+    build_inspector_diff_options(app);
+    app->diff_top_offset = 3;
+    app->message_mode = 0;
+    app->message_scroll = 0;
+    clear_search_silent(app);
+    app->view = PG_VIEW_INSPECTOR;
+    if (!load_diff_metadata(app, NULL)) {
+        /* Keep the header visible with the load error in the footer. */
+        pg_diff_meta_free(&app->diff_meta);
+        pg_diff_meta_init(&app->diff_meta);
+        app->diff_loaded = 0;
+        app->diff_focus_file = 0;
+        return 1;
+    }
+    app->diff_focus_file = 0;
+    clear_status(app);
+    return 1;
+}
+
+static int open_inspector_for_hash(App *app, const char *rev_or_hash)
+{
+    PgCommitInfo info;
+    char *error = NULL;
+
+    if (pg_commit_info_fetch(rev_or_hash, &info, &error) != 0) {
+        set_status_error_owned(app, error);
+        return 0;
+    }
+    return install_inspector(app, &info);
+}
+
+static void copy_inspector_hash(App *app)
+{
+    if (!app->inspector_has_info || !app->inspector.full_hash) {
+        return;
+    }
+    if (pg_clipboard_copy(app->inspector.full_hash) == 0) {
+        char *message =
+            dup_printf("Copied %s to clipboard", app->inspector.full_hash);
+        set_status_owned(app, message, 0);
+    } else {
+        set_status_error_owned(
+            app, dup_printf("Clipboard unavailable (pbcopy/xclip/xsel/"
+                            "wl-copy not found)"));
+    }
+}
+
+static long long inspector_message_line_count(const App *app)
+{
+    long long count = 0;
+    const char *message;
+    size_t i;
+    size_t len;
+
+    if (!app->inspector_has_info || !app->inspector.message ||
+        app->inspector.message[0] == '\0') {
+        return 0;
+    }
+    message = app->inspector.message;
+    len = strlen(message);
+    for (i = 0; i < len; i++) {
+        if (message[i] == '\n') {
+            count++;
+        }
+    }
+    if (len > 0 && message[len - 1] != '\n') {
+        count++;
+    }
+    return count;
+}
+
+static void clamp_message_scroll(App *app)
+{
+    long long visible = content_height() - app->diff_top_offset;
+    long long maximum = inspector_message_line_count(app) - visible;
+
+    if (maximum < 0) {
+        maximum = 0;
+    }
+    if (app->message_scroll > maximum) {
+        app->message_scroll = maximum;
+    }
+    if (app->message_scroll < 0) {
+        app->message_scroll = 0;
+    }
+}
+
+static int handle_inspector_char(App *app, uint32_t cp)
+{
+    long long page_lines =
+        content_height() - app->diff_top_offset > 0
+            ? content_height() - app->diff_top_offset
+            : 1;
+
+    if (cp == 'm') {
+        app->message_mode = app->message_mode ? 0 : 1;
+        clamp_message_scroll(app);
+        clear_status(app);
+        return 0;
+    }
+    if (cp == 'y') {
+        copy_inspector_hash(app);
+        return 0;
+    }
+    if (app->message_mode) {
+        if (cp == 'j') {
+            clear_status(app);
+            app->message_scroll++;
+            clamp_message_scroll(app);
+        } else if (cp == 'k') {
+            clear_status(app);
+            app->message_scroll--;
+            clamp_message_scroll(app);
+        } else if (cp == 'b') {
+            clear_status(app);
+            app->message_scroll -= page_lines;
+            clamp_message_scroll(app);
+        } else if (cp == ' ') {
+            clear_status(app);
+            app->message_scroll += page_lines;
+            clamp_message_scroll(app);
+        } else if (cp == 'G') {
+            clear_status(app);
+            app->message_scroll = (long long)1 << 40;
+            clamp_message_scroll(app);
+        } else if (cp == '/') {
+            search_start(app);
+        } else if (cp == 'n') {
+            search_jump_current(app, 1);
+        } else if (cp == 'N') {
+            search_jump_current(app, 0);
+        } else if (cp == 'r') {
+            refresh_diff(app);
+        }
+        return 0;
+    }
+    return handle_diff_char(app, cp);
+}
+
+static void handle_inspector_special(App *app, PgSpecialKey special)
+{
+    long long page_lines =
+        content_height() - app->diff_top_offset > 0
+            ? content_height() - app->diff_top_offset
+            : 1;
+
+    if (app->message_mode) {
+        clear_status(app);
+        switch (special) {
+        case PG_SPECIAL_UP:
+            app->message_scroll--;
+            break;
+        case PG_SPECIAL_DOWN:
+            app->message_scroll++;
+            break;
+        case PG_SPECIAL_PAGE_UP:
+            app->message_scroll -= page_lines;
+            break;
+        case PG_SPECIAL_PAGE_DOWN:
+            app->message_scroll += page_lines;
+            break;
+        case PG_SPECIAL_HOME:
+            app->message_scroll = 0;
+            break;
+        case PG_SPECIAL_END:
+            app->message_scroll = (long long)1 << 40;
+            break;
+        default:
+            break;
+        }
+        clamp_message_scroll(app);
+        return;
+    }
+    handle_diff_special(app, special);
+}
+
+static void handle_inspector_mouse(App *app, const PgInputEvent *event)
+{
+    if (event->mouse_pressed && event->mouse_button == 1 &&
+        event->mouse_y == 0 && app->inspector_hash_x >= 0 &&
+        event->mouse_x >= app->inspector_hash_x) {
+        copy_inspector_hash(app);
+        return;
+    }
+    if (app->message_mode) {
+        if (event->mouse_wheel != 0 && !app->search_editing) {
+            clear_status(app);
+            app->message_scroll += event->mouse_wheel > 0 ? 3 : -3;
+            clamp_message_scroll(app);
+        }
+        return;
+    }
+    handle_diff_mouse(app, event);
+}
+
+/* ------------------------------------------------------------------ */
 /* Drawing                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -2792,7 +3056,7 @@ static void draw_commit_line2(App *app, int y, const PgCommit *commit,
 }
 
 static const char *const help_lines_log[] = {
-    "PrettyGit 0.3.0 - log view",
+    "PrettyGit 0.4.0 - log view",
     "",
     "Navigation",
     "  j / k, Up / Down        Next / previous commit",
@@ -2833,7 +3097,7 @@ static const char *const help_lines_log[] = {
 };
 
 static const char *const help_lines_status[] = {
-    "PrettyGit 0.3.0 - status view",
+    "PrettyGit 0.4.0 - status view",
     "",
     "Navigation",
     "  j / k, Up / Down        Next / previous row",
@@ -2871,7 +3135,7 @@ static const char *const help_lines_status[] = {
 };
 
 static const char *const help_lines_diff[] = {
-    "PrettyGit 0.3.0 - diff view",
+    "PrettyGit 0.4.0 - diff view",
     "",
     "Panes",
     "  Tab / Shift-Tab         Toggle focus: file list / diff",
@@ -2911,6 +3175,39 @@ static const char *const help_lines_diff[] = {
     "PrettyGit is read-only: it never writes repository files, index or refs.",
 };
 
+static const char *const help_lines_inspector[] = {
+    "PrettyGit 0.4.0 - commit inspector",
+    "",
+    "Header",
+    "  Click the hash          Copy the full hash to the clipboard",
+    "  y                       Copy the full hash to the clipboard",
+    "  m                       Toggle the full commit message",
+    "  Esc                     Back to the previous view",
+    "",
+    "Diff (same keys as the diff view)",
+    "  Tab / Shift-Tab         Toggle focus: file list / diff",
+    "  t                       Show or hide the file list",
+    "  s                       Toggle unified / side-by-side",
+    "  + / -                   Widen / narrow the file list",
+    "  H / h                   Toggle syntax highlighting",
+    "  Left / Right            Scroll long lines horizontally",
+    "  PgUp / PgDn, [ / ]      Previous / next hunk",
+    "  j / k, b / Space        Scroll the focused pane",
+    "  r                       Refresh files and patch from Git",
+    "",
+    "Common",
+    "  /                       Search loaded files and the current patch",
+    "  n / N                   Next / previous match",
+    "  1 / 2 / 3               Log / status / diff views",
+    "  ?                       This help",
+    "  q                       Quit",
+    "",
+    "Merges diff against the first parent; root commits against the",
+    "empty tree (via Git's own root handling).",
+    "",
+    "PrettyGit is read-only: it never writes repository files, index or refs.",
+};
+
 static void draw_footer(App *app)
 {
     int y;
@@ -2928,7 +3225,9 @@ static void draw_footer(App *app)
     }
     fill_line(y, COLS, attr);
     if (app->search_editing) {
-        const char *scope = app->view == PG_VIEW_DIFF   ? "loaded diff"
+        const char *scope = (app->view == PG_VIEW_DIFF ||
+                             app->view == PG_VIEW_INSPECTOR)
+                                ? "loaded diff"
                             : app->view == PG_VIEW_STATUS
                                   ? "loaded status entries"
                                   : "loaded metadata";
@@ -2943,7 +3242,7 @@ static void draw_footer(App *app)
         draw_segment(y, 0, COLS, app->status_message, attr);
     } else if (app->confirmed_query) {
         char *footer;
-        if (app->view == PG_VIEW_DIFF) {
+        if (app->view == PG_VIEW_DIFF || app->view == PG_VIEW_INSPECTOR) {
             footer = dup_printf(
                 "Search \"%s\": %zu in loaded diff - n/N - Esc clear - "
                 "? help - q",
@@ -2965,7 +3264,7 @@ static void draw_footer(App *app)
                      "j/k navigate - PgUp/PgDn page - / search - Enter "
                      "group - r refresh - ? help - q quit",
                      attr);
-    } else if (app->view == PG_VIEW_DIFF) {
+    } else if (app->view == PG_VIEW_DIFF || app->view == PG_VIEW_INSPECTOR) {
         int sidebar_w;
         int diff_x;
         int diff_w;
@@ -2973,11 +3272,13 @@ static void draw_footer(App *app)
         int sbs;
         int focus_x;
         diff_geometry(app, &sidebar_w, &diff_x, &diff_w, &tree_visible, &sbs);
-        focus_x = draw_segment(y, 0, COLS,
-                               tree_visible && app->diff_focus_file
-                                   ? "[Files] "
-                                   : "[Diff] ",
-                               (attr_t)A_BOLD);
+        focus_x = draw_segment(
+            y, 0, COLS,
+            app->view == PG_VIEW_INSPECTOR && app->message_mode
+                ? "[Message] "
+                : tree_visible && app->diff_focus_file ? "[Files] "
+                                                       : "[Diff] ",
+            (attr_t)A_BOLD);
         if (focus_x < COLS) {
             draw_segment(y, focus_x, COLS - focus_x,
                          "Tab pane - j/k move - PgDn hunk - s layout - t tree "
@@ -3030,15 +3331,20 @@ static void draw_help(App *app)
                                    ? help_lines_status
                                    : app->view == PG_VIEW_DIFF
                                          ? help_lines_diff
-                                         : help_lines_log;
+                                         : app->view == PG_VIEW_INSPECTOR
+                                               ? help_lines_inspector
+                                               : help_lines_log;
     size_t count = app->view == PG_VIEW_STATUS
                        ? sizeof(help_lines_status) /
                              sizeof(help_lines_status[0])
                        : app->view == PG_VIEW_DIFF
                              ? sizeof(help_lines_diff) /
                                    sizeof(help_lines_diff[0])
-                             : sizeof(help_lines_log) /
-                                   sizeof(help_lines_log[0]);
+                             : app->view == PG_VIEW_INSPECTOR
+                                   ? sizeof(help_lines_inspector) /
+                                         sizeof(help_lines_inspector[0])
+                                   : sizeof(help_lines_log) /
+                                         sizeof(help_lines_log[0]);
     long long index;
 
     maximum = (long long)count - visible;
@@ -3449,7 +3755,7 @@ static void draw_diff_unified(App *app, int pane_x, int pane_w)
 {
     int visible = content_height();
     long long display = 0;
-    int y = 0;
+    int y = app->diff_top_offset;
     size_t i;
     int old_width = 1;
     int new_width = 1;
@@ -3695,7 +4001,7 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w)
 {
     int visible = content_height();
     long long display = 0;
-    int y = 0;
+    int y = app->diff_top_offset;
     size_t i;
     int left_w;
     int right_x;
@@ -3855,7 +4161,8 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w)
                         row_in_view = row_display >= app->diff_scroll &&
                                       (row_display - app->diff_scroll) <
                                           visible;
-                        row_y = (int)(row_display - app->diff_scroll);
+                        row_y = app->diff_top_offset +
+                                (int)(row_display - app->diff_scroll);
                         {
                             PgLexState before = old_state;
                             lex_advance_discard(app, entry->text, &old_state);
@@ -3882,7 +4189,8 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w)
                         row_in_view = row_display >= app->diff_scroll &&
                                       (row_display - app->diff_scroll) <
                                           visible;
-                        row_y = (int)(row_display - app->diff_scroll);
+                        row_y = app->diff_top_offset +
+                                (int)(row_display - app->diff_scroll);
                         {
                             PgLexState before = new_state;
                             lex_advance_discard(app, entry->text, &new_state);
@@ -3912,9 +4220,10 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w)
                            PG_DIFF_LINE_CONTEXT) {
                     idx++;
                 }
-                y = (int)(display - app->diff_scroll);
-                if (y < 0) {
-                    y = 0;
+                y = app->diff_top_offset +
+                    (int)(display - app->diff_scroll);
+                if (y < app->diff_top_offset) {
+                    y = app->diff_top_offset;
                 }
                 if (y > visible) {
                     y = visible;
@@ -3950,7 +4259,7 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w)
 static void draw_diff_file_list(App *app, int area_w)
 {
     int visible = content_height();
-    int y = 0;
+    int y = app->diff_top_offset;
     long long row;
     char *header;
     int adds_digits = 1;
@@ -4145,7 +4454,8 @@ static void draw_diff(App *app)
 
     clamp_diff_scrolls(app);
     if (!app->diff_loaded) {
-        draw_segment(0, 0, COLS, "Could not load diff", (attr_t)A_BOLD);
+        draw_segment(app->diff_top_offset, 0, COLS, "Could not load diff",
+                     (attr_t)A_BOLD);
         return;
     }
     if (app->diff_meta.count == 0) {
@@ -4164,13 +4474,15 @@ static void draw_diff(App *app)
             detail = "There are no unstaged changes.";
             break;
         }
-        draw_segment(0, 0, COLS, "No changes", (attr_t)A_BOLD);
-        if (content_height() > 1) {
-            draw_segment(1, 0, COLS, detail, (attr_t)A_DIM);
-        }
-        if (content_height() > 2) {
-            draw_segment(2, 0, COLS, "Press r to refresh, or q to quit.",
+        draw_segment(app->diff_top_offset, 0, COLS, "No changes",
+                     (attr_t)A_BOLD);
+        if (content_height() > app->diff_top_offset + 1) {
+            draw_segment(app->diff_top_offset + 1, 0, COLS, detail,
                          (attr_t)A_DIM);
+        }
+        if (content_height() > app->diff_top_offset + 2) {
+            draw_segment(app->diff_top_offset + 2, 0, COLS,
+                         "Press r to refresh, or q to quit.", (attr_t)A_DIM);
         }
         return;
     }
@@ -4195,15 +4507,17 @@ static void draw_diff(App *app)
         char *loading = dup_printf(
             "Loading diff for %s...",
             app->diff_meta.files[app->diff_selected].path);
-        draw_segment(0, diff_x, diff_w, loading, (attr_t)A_DIM);
+        draw_segment(app->diff_top_offset, diff_x, diff_w, loading,
+                     (attr_t)A_DIM);
         free(loading);
         return;
     }
     if (!app->diff_patch_loaded && app->diff_patch_error) {
-        draw_segment(0, diff_x, diff_w, "Could not load diff",
-                     (attr_t)A_BOLD);
-        if (content_height() > 1) {
-            draw_segment(1, diff_x, diff_w, app->diff_patch_error,
+        draw_segment(app->diff_top_offset, diff_x, diff_w,
+                     "Could not load diff", (attr_t)A_BOLD);
+        if (content_height() > app->diff_top_offset + 1) {
+            draw_segment(app->diff_top_offset + 1, diff_x, diff_w,
+                         app->diff_patch_error,
                          pair_attr(app, PG_PAIR_ERROR));
         }
         return;
@@ -4218,6 +4532,99 @@ static void draw_diff(App *app)
     }
 }
 
+static void draw_inspector_header(App *app)
+{
+    char short_hash[13];
+    const char *hash_text;
+    size_t hash_w;
+    char relative[64];
+    char *line;
+
+    if (!app->inspector_has_info) {
+        app->inspector_hash_x = -1;
+        return;
+    }
+    snprintf(short_hash, sizeof(short_hash), "%.12s",
+             app->inspector.full_hash ? app->inspector.full_hash : "");
+    hash_text = COLS >= 72 ? app->inspector.full_hash : short_hash;
+    hash_w = pg_text_width(hash_text);
+    app->inspector_hash_x = -1;
+    if ((int)hash_w + 2 < COLS && COLS - (int)hash_w - 2 >= 8) {
+        draw_segment(0, 0, COLS - (int)hash_w - 2, app->inspector.subject,
+                     (attr_t)A_BOLD);
+        app->inspector_hash_x = COLS - (int)hash_w;
+        draw_segment(0, app->inspector_hash_x, (int)hash_w, hash_text,
+                     (attr_t)A_BOLD | pair_attr(app, PG_PAIR_HASH));
+    } else {
+        draw_segment(0, 0, COLS, app->inspector.subject, (attr_t)A_BOLD);
+    }
+    if (content_height() <= 1) {
+        return;
+    }
+    pg_format_relative_time(app->inspector.timestamp,
+                            (long long)time(NULL), relative,
+                            sizeof(relative));
+    if (app->inspector.decorations && app->inspector.decorations[0] != '\0') {
+        line = dup_printf("%s <%s> · %s · (%s)", app->inspector.author,
+                          app->inspector.email, relative,
+                          app->inspector.decorations);
+    } else {
+        line = dup_printf("%s <%s> · %s", app->inspector.author,
+                          app->inspector.email, relative);
+    }
+    draw_segment(1, 0, COLS, line, (attr_t)A_DIM);
+    free(line);
+    if (content_height() <= 2) {
+        return;
+    }
+    if (app->inspector.parent_count == 0) {
+        draw_segment(2, 0, COLS,
+                     "Root commit · diff against the empty tree",
+                     (attr_t)A_DIM);
+    } else if (app->inspector.parent_count > 1) {
+        line = dup_printf("Merge commit · diff against first parent %.12s",
+                          app->inspector.parents[0]);
+        draw_segment(2, 0, COLS, line, (attr_t)A_DIM);
+        free(line);
+    } else {
+        line = dup_printf("Parent %.12s · diff against parent",
+                          app->inspector.parents[0]);
+        draw_segment(2, 0, COLS, line, (attr_t)A_DIM);
+        free(line);
+    }
+}
+
+static void draw_inspector_message(App *app)
+{
+    const char *message =
+        app->inspector_has_info && app->inspector.message
+            ? app->inspector.message
+            : "";
+    size_t len = strlen(message);
+    size_t pos = 0;
+    long long line_index = 0;
+    int y = app->diff_top_offset;
+
+    clamp_message_scroll(app);
+    while (pos < len && y < content_height()) {
+        const char *newline = memchr(message + pos, '\n', len - pos);
+        size_t line_len =
+            newline ? (size_t)(newline - (message + pos)) : (len - pos);
+        size_t stored_len = line_len;
+        if (stored_len > 0 && message[pos + stored_len - 1] == '\r') {
+            stored_len--;
+        }
+        if (line_index >= app->message_scroll) {
+            char *segment = dup_range_app(message + pos, stored_len);
+            draw_segment(y, 0, COLS, segment, 0);
+            free(segment);
+            y++;
+        }
+        line_index++;
+        pos += line_len + (newline ? 1 : 0);
+    }
+}
+
 static void draw_frame(App *app)
 {
     if (LINES <= 0 || COLS <= 0) {
@@ -4228,6 +4635,13 @@ static void draw_frame(App *app)
         draw_help(app);
     } else if (app->view == PG_VIEW_STATUS) {
         draw_status(app);
+    } else if (app->view == PG_VIEW_INSPECTOR) {
+        draw_inspector_header(app);
+        if (app->message_mode) {
+            draw_inspector_message(app);
+        } else {
+            draw_diff(app);
+        }
     } else if (app->view == PG_VIEW_DIFF) {
         draw_diff(app);
     } else if (window_commit_total(app) == 0) {
@@ -4271,10 +4685,14 @@ static void handle_log_mouse(App *app, const PgInputEvent *event)
         long long global = commit_at_display_line(
             app, app->scroll_line + event->mouse_y);
         if (global >= 0) {
+            const PgCommit *commit = commit_at(app, (size_t)global);
             clear_status(app);
             app->selected = (size_t)global;
             app->has_selection = 1;
             ensure_selected_visible(app);
+            if (commit && commit->full_hash) {
+                (void)open_inspector_for_hash(app, commit->full_hash);
+            }
         }
     }
 }
@@ -4333,6 +4751,8 @@ static void handle_mouse(App *app, const PgInputEvent *event)
     }
     if (app->view == PG_VIEW_STATUS) {
         handle_status_mouse(app, event);
+    } else if (app->view == PG_VIEW_INSPECTOR) {
+        handle_inspector_mouse(app, event);
     } else if (app->view == PG_VIEW_DIFF) {
         handle_diff_mouse(app, event);
     } else {
@@ -4783,9 +5203,9 @@ static void handle_diff_mouse(App *app, const PgInputEvent *event)
         clear_status(app);
         if (in_file_pane) {
             app->diff_focus_file = 1;
-            if (event->mouse_y >= 1) {
+            if (event->mouse_y >= app->diff_top_offset + 1) {
                 long long index = app->diff_file_scroll +
-                                  (event->mouse_y - 1);
+                                  (event->mouse_y - app->diff_top_offset - 1);
                 if (index >= 0 &&
                     index < (long long)app->diff_meta.count) {
                     select_diff_entry(app, (size_t)index);
@@ -4810,6 +5230,10 @@ static int handle_normal_event(App *app, const PgInputEvent *event)
         }
         if (app->view == PG_VIEW_DIFF) {
             handle_diff_special(app, event->special);
+            return 0;
+        }
+        if (app->view == PG_VIEW_INSPECTOR) {
+            handle_inspector_special(app, event->special);
             return 0;
         }
         switch (event->special) {
@@ -4854,6 +5278,8 @@ static int handle_normal_event(App *app, const PgInputEvent *event)
         if (cp == 27) {
             if (app->confirmed_query) {
                 search_clear(app);
+            } else if (app->view == PG_VIEW_INSPECTOR) {
+                switch_view(app, app->prev_view);
             }
             return 0;
         }
@@ -4880,6 +5306,9 @@ static int handle_normal_event(App *app, const PgInputEvent *event)
         }
         if (app->view == PG_VIEW_STATUS) {
             return handle_status_char(app, cp);
+        }
+        if (app->view == PG_VIEW_INSPECTOR) {
+            return handle_inspector_char(app, cp);
         }
         if (app->view == PG_VIEW_DIFF) {
             return handle_diff_char(app, cp);
@@ -4924,7 +5353,12 @@ static int handle_normal_event(App *app, const PgInputEvent *event)
             break;
         case '\r':
         case '\n':
-            set_status(app, "Commit inspector arrives in v0.4");
+            if (app->has_selection) {
+                const PgCommit *commit = commit_at(app, app->selected);
+                if (commit && commit->full_hash) {
+                    (void)open_inspector_for_hash(app, commit->full_hash);
+                }
+            }
             break;
         case 't':
             set_status(app, "File tree is not available in v0.1");
@@ -5123,6 +5557,8 @@ static void app_free(App *app)
     free(app->diff_patch_error);
     free(app->diff_matches);
     free(app->diff_options.preview_path);
+    free((void *)app->inspector_revisions);
+    pg_commit_info_free(&app->inspector);
     if (app->diff_pipe[0] >= 0) {
         close(app->diff_pipe[0]);
     }
@@ -5163,6 +5599,7 @@ int pg_app_run(const PgAppConfig *config)
     } else {
         pg_diff_options_init(&app.diff_options);
     }
+    app.base_diff_options = app.diff_options;
     app.diff_highlight = !app.diff_options.no_highlight;
     app.diff_light_theme = terminal_is_light();
     app.view = config ? config->initial_view : PG_VIEW_LOG;
@@ -5207,6 +5644,16 @@ int pg_app_run(const PgAppConfig *config)
         app.diff_loaded = 1;
         app.diff_has_selection = app.diff_meta.count > 0;
         app.diff_selected = 0;
+    }
+    /* Take ownership of the initial inspector info, if any. */
+    if (config && config->initial_inspector) {
+        PgCommitInfo *initial_info = config->initial_inspector;
+        app.inspector = *initial_info;
+        memset(initial_info, 0, sizeof(*initial_info));
+        app.inspector_has_info = 1;
+        app.prev_view = PG_VIEW_LOG;
+        build_inspector_diff_options(&app);
+        app.diff_top_offset = 3;
     }
     if (config && config->initial_notice) {
         set_status_owned(&app, strdup(config->initial_notice), 1);
@@ -5308,7 +5755,7 @@ int pg_app_run(const PgAppConfig *config)
             (void)load_status(&app);
         }
         ensure_status_selected_visible(&app);
-    } else if (app.view == PG_VIEW_DIFF) {
+    } else if (app.view == PG_VIEW_DIFF || app.view == PG_VIEW_INSPECTOR) {
         if (!app.diff_loaded) {
             (void)load_diff_metadata(&app, NULL);
         } else {
@@ -5316,6 +5763,9 @@ int pg_app_run(const PgAppConfig *config)
             if (app.diff_has_selection) {
                 start_diff_load_for_selected(&app);
             }
+        }
+        if (app.view == PG_VIEW_INSPECTOR) {
+            app.diff_focus_file = 0;
         }
         clamp_diff_scrolls(&app);
     } else {

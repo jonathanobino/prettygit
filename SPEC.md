@@ -102,7 +102,7 @@ Use one shared diff engine for unstaged, staged, revision comparisons and commit
 
 Unified view: old/new line numbers, hunk headers, context, additions and deletions. Side-by-side view: align old/new change blocks with empty placeholders as needed; line pairing is visual, not a semantic code-matching guarantee. Support horizontal scrolling or safe clipping of long lines, configurable wrapping only if implemented correctly, and visible binary/rename/mode-change/no-newline markers.
 
-Commit inspector header: full subject, author, date, hash and refs; full message accessible separately if long. Show parent(s) and changed files. For merges, compare against first parent by default and label this explicitly; parent selection may be added later. For root commits, compare against the empty tree using Git's root handling, not a hardcoded SHA-1-only tree ID. Use the same diff engine as standalone diff.
+Commit inspector header: full subject, author, date, hash and refs; clicking the hash copies the full object ID to the clipboard (`y` is the keyboard equivalent); full message accessible separately if long. Show parent(s) and changed files. For merges, compare against first parent by default and label this explicitly; parent selection may be added later. For root commits, compare against the empty tree using Git's root handling, not a hardcoded SHA-1-only tree ID. Use the same diff engine as standalone diff.
 
 ### 7.1 Language syntax highlighting (required)
 

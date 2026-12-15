@@ -42,4 +42,21 @@ int pg_git_run_cancelable(char *const argv[], size_t max_output,
 void pg_git_result_init(PgGitResult *result);
 void pg_git_result_free(PgGitResult *result);
 
+/* Spawn argv with stdin fed from input (stdout/stderr to /dev/null) and
+ * reap it. Returns PG_GIT_OK on exit 0, PG_GIT_SPAWN_FAILED when the
+ * program cannot be started, PG_GIT_EXIT_NONZERO via *exit_code when it
+ * exits nonzero or by signal. */
+enum PgProcessStatus {
+    PG_PROCESS_OK = 0,
+    PG_PROCESS_SPAWN_FAILED = 1,
+    PG_PROCESS_EXIT_NONZERO = 2,
+    PG_PROCESS_IO_ERROR = 3
+};
+int pg_process_write_stdin(char *const argv[], const char *input,
+                           size_t input_len, int *exit_code);
+
+/* Copy text to the system clipboard (pbcopy on macOS; wl-copy/xclip/xsel
+ * on Linux, in that order by availability). Returns 0 on success. */
+int pg_clipboard_copy(const char *text);
+
 #endif

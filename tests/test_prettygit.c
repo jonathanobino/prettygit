@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "event_input.h"
 #include "git_process.h"
@@ -14,6 +15,7 @@
 #include "diff_model.h"
 #include "diff_query.h"
 #include "highlight.h"
+#include "inspect_query.h"
 #include "log_query.h"
 #include "status_model.h"
 #include "status_query.h"
@@ -1313,6 +1315,142 @@ static void test_highlight(void)
     CHECK(count == 2);
 }
 
+static void test_commit_info_parse(void)
+{
+    static const char data[] =
+        "abc123abc123abc123abc123abc123abc123abcd\037"
+        "parent1111111111111111111111111111111111 "
+        "parent2222222222222222222222222222222222\037"
+        "A U Thor\037a@example.com\0371700000000\037"
+        "HEAD -> main, tag: v1\037subject here\037"
+        "subject here\n\nbody with\037separator\nlast line\036\n";
+    PgCommitInfo info;
+
+    pg_commit_info_init(&info);
+    CHECK(pg_commit_info_parse_output(data, sizeof(data) - 1, &info) == 0);
+    CHECK_STREQ(info.full_hash, "abc123abc123abc123abc123abc123abc123abcd");
+    CHECK_STREQ(info.author, "A U Thor");
+    CHECK_STREQ(info.email, "a@example.com");
+    CHECK(info.timestamp == 1700000000LL);
+    CHECK_STREQ(info.decorations, "HEAD -> main, tag: v1");
+    CHECK_STREQ(info.subject, "subject here");
+    CHECK_STREQ(info.message,
+                "subject here\n\nbody with\037separator\nlast line");
+    CHECK(info.parent_count == 2);
+    if (info.parent_count == 2) {
+        CHECK_STREQ(info.parents[0], "parent1111111111111111111111111111111111");
+        CHECK_STREQ(info.parents[1], "parent2222222222222222222222222222222222");
+    }
+    pg_commit_info_free(&info);
+
+    /* Root commit: empty parent field. */
+    {
+        static const char root_data[] =
+            "abc123\037\037A\037a@e\03742\037\037root subject\037"
+            "root subject\036\n";
+        pg_commit_info_init(&info);
+        CHECK(pg_commit_info_parse_output(root_data, sizeof(root_data) - 1,
+                                          &info) == 0);
+        CHECK(info.parent_count == 0);
+        CHECK(info.timestamp == 42);
+        pg_commit_info_free(&info);
+    }
+
+    /* Missing RS terminator and bad timestamp are malformed. */
+    pg_commit_info_init(&info);
+    CHECK(pg_commit_info_parse_output("abc\037p\037A\037a@e\0371\037\037s\037m",
+                                      strlen("abc\037p\037A\037a@e\0371\037"
+                                              "\037s\037m"),
+                                      &info) != 0);
+    pg_commit_info_free(&info);
+    pg_commit_info_init(&info);
+    CHECK(pg_commit_info_parse_output("abc\037\037A\037a@e\037x\037\037s\037m\036",
+                                      strlen("abc\037\037A\037a@e\037x\037"
+                                              "\037s\037m\036"),
+                                      &info) != 0);
+    pg_commit_info_free(&info);
+
+    /* Argv builders are exact and shell-free. */
+    {
+        const char *expected_rev[] = {"git", "--no-pager", "rev-parse",
+                                      "--verify", "--quiet",
+                                      "HEAD^{commit}"};
+        const char *expected_show[] = {
+            "git", "--no-pager", "show", "-s", "--no-ext-diff",
+            "--no-textconv", "--color=never",
+            "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%ct%x1f%D%x1f%s%x1f%B%x1e",
+            "abc123"};
+        size_t argc = 0;
+        char **argv = pg_inspect_build_revparse_argv("HEAD", &argc);
+        CHECK(argv != NULL);
+        if (argv) {
+            check_argv(argv, argc, expected_rev,
+                       sizeof(expected_rev) / sizeof(expected_rev[0]));
+            pg_inspect_free_argv(argv, argc);
+        }
+        argv = pg_inspect_build_show_argv("abc123", &argc);
+        CHECK(argv != NULL);
+        if (argv) {
+            check_argv(argv, argc, expected_show,
+                       sizeof(expected_show) / sizeof(expected_show[0]));
+            pg_inspect_free_argv(argv, argc);
+        }
+    }
+}
+
+static void test_process_write_stdin_and_clipboard(void)
+{
+    char path_template[] = "/tmp/pg-tee-XXXXXX";
+    int fd = mkstemp(path_template);
+    int exit_code = -1;
+    int status;
+    char *tee_argv[] = {"tee", path_template, NULL};
+    char buffer[64];
+    FILE *file;
+    size_t got;
+
+    CHECK(fd >= 0);
+    if (fd < 0) {
+        return;
+    }
+    close(fd);
+    status = pg_process_write_stdin(tee_argv, "hello-stdin", 11, &exit_code);
+    CHECK(status == PG_PROCESS_OK);
+    CHECK(exit_code == 0);
+    file = fopen(path_template, "rb");
+    CHECK(file != NULL);
+    if (file) {
+        got = fread(buffer, 1, sizeof(buffer) - 1, file);
+        buffer[got] = '\0';
+        fclose(file);
+        CHECK_STREQ(buffer, "hello-stdin");
+    }
+    unlink(path_template);
+
+    /* A missing program is a spawn failure, not a crash. */
+    {
+        char *missing_argv[] = {"pg-nonexistent-program-xyz", NULL};
+        CHECK(pg_process_write_stdin(missing_argv, "x", 1, &exit_code) ==
+              PG_PROCESS_SPAWN_FAILED);
+    }
+
+#if defined(__APPLE__)
+    /* pbcopy/pbpaste round-trip on macOS. */
+    CHECK(pg_clipboard_copy("pg-clip-test-123") == 0);
+    {
+        PgGitResult result;
+        char *paste_argv[] = {"pbpaste", NULL};
+        CHECK(pg_git_run(paste_argv, 4096, 4096, &result) == PG_GIT_OK);
+        CHECK(result.output &&
+              strcmp(result.output, "pg-clip-test-123") == 0);
+        pg_git_result_free(&result);
+    }
+#else
+    /* Best effort elsewhere: result depends on installed tools. */
+    (void)pg_clipboard_copy("pg-clip-test-123");
+#endif
+}
+
 static PgInputEvent feed_one(const char *text)
 {
     PgInputParser parser;
@@ -1439,6 +1577,8 @@ int main(void)
     test_diff_patch_parse();
     test_diff_options_and_argv();
     test_highlight();
+    test_commit_info_parse();
+    test_process_write_stdin_and_clipboard();
     test_git_process();
     test_input_parser();
 

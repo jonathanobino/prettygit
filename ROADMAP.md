@@ -52,12 +52,13 @@ Acceptance criteria:
 ## v0.4 — Commit inspector and unified navigation
 
 Acceptance criteria:
-- [ ] Click/Enter in log opens the exact commit via full object ID; `prettygit show <revision>` opens the same inspector.
-- [ ] Show metadata, full message access and changed files. Reuse the existing diff engine and file tree.
-- [ ] Root commits and first-parent merge diffs are correct and clearly labeled.
-- [ ] Esc restores previous selection and scroll position; log/status/diff shortcuts switch views without unnecessary reloads.
-- [ ] Search, refresh and responsive layouts are consistent across implemented views.
-- [ ] Add focused integration tests for transitions, merge/root commits, stale results and resource cleanup. Compare resource measurements against earlier milestones.
+- [x] Click/Enter in log opens the exact commit via full object ID; `prettygit show <revision>` opens the same inspector.
+- [x] Show metadata, full message access and changed files. Reuse the existing diff engine and file tree.
+- [x] Root commits and first-parent merge diffs are correct and clearly labeled.
+- [x] Esc restores previous selection and scroll position; log/status/diff shortcuts switch views without unnecessary reloads.
+- [x] Search, refresh and responsive layouts are consistent across implemented views.
+- [x] Clicking the commit hash in the inspector copies the full hash to the clipboard (with `y` as the keyboard equivalent).
+- [x] Add focused integration tests for transitions, merge/root commits, stale results and resource cleanup. Compare resource measurements against earlier milestones.
 
 ## v0.5 — Polish and optional Git integration
 

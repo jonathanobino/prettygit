@@ -320,15 +320,24 @@ static char **build_diff_argv(const PgDiffOptions *options,
     struct argv_builder builder;
     size_t i;
     int fail = 0;
+    /* Root commits have no parent endpoint: use diff-tree --root (Git's
+     * own root handling) instead of a hardcoded empty-tree ID. */
+    int use_diff_tree = options->mode == PG_DIFF_COMMIT &&
+                        options->revision_count == 1;
 
     memset(&builder, 0, sizeof(builder));
     fail |= builder_push(&builder, "git") != 0;
     fail |= builder_push(&builder, "--no-pager") != 0;
-    fail |= builder_push(&builder, "diff") != 0;
+    fail |= builder_push(&builder, use_diff_tree ? "diff-tree" : "diff") != 0;
     fail |= builder_push(&builder, "--no-ext-diff") != 0;
     fail |= builder_push(&builder, "--no-textconv") != 0;
     fail |= builder_push(&builder, "--color=never") != 0;
     fail |= builder_push(&builder, "--find-renames") != 0;
+    if (use_diff_tree) {
+        fail |= builder_push(&builder, "--root") != 0;
+        fail |= builder_push(&builder, "--no-commit-id") != 0;
+        fail |= builder_push(&builder, "-r") != 0;
+    }
     switch (kind) {
     case DIFF_ARGV_NAME_STATUS:
         fail |= builder_push(&builder, "--name-status") != 0;
@@ -339,7 +348,7 @@ static char **build_diff_argv(const PgDiffOptions *options,
         fail |= builder_push(&builder, "-z") != 0;
         break;
     case DIFF_ARGV_PATCH:
-        fail |= builder_push(&builder, "-U3") != 0;
+        fail |= builder_push(&builder, use_diff_tree ? "-p" : "-U3") != 0;
         break;
     }
     if (options->mode == PG_DIFF_STAGED ||
@@ -349,7 +358,8 @@ static char **build_diff_argv(const PgDiffOptions *options,
     if (!fail && options->mode == PG_DIFF_STAGED_REVISION) {
         fail |= builder_push(&builder, options->revisions[0]) != 0;
     }
-    if (!fail && options->mode == PG_DIFF_REVISIONS) {
+    if (!fail && (options->mode == PG_DIFF_REVISIONS ||
+                  options->mode == PG_DIFF_COMMIT)) {
         for (i = 0; i < options->revision_count; i++) {
             fail |= builder_push(&builder, options->revisions[i]) != 0;
             if (fail) {

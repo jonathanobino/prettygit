@@ -421,6 +421,26 @@ def main():
                 print("diff first frame (%s, median of %d): %.1f ms"
                       % (label, len(times), statistics.median(times)))
 
+        # Commit inspector (v0.4): show HEAD on the 620-commit fixture.
+        insp_times = []
+        insp_rss = []
+        for _ in range(3):
+            session = PtyRun(repo, ["show", "HEAD"])
+            started = time.monotonic()
+            found, _ = session.read_until(b"bench src")
+            if found:
+                insp_times.append((time.monotonic() - started) * 1000.0)
+                rss = ps_rss_kib(session.proc.pid)
+                if rss is not None:
+                    insp_rss.append(rss)
+            session.quit()
+            session.close()
+        if insp_times:
+            print("inspector first frame (show HEAD, median of %d): %.1f ms,"
+                  " RSS median %.2f MiB"
+                  % (len(insp_times), statistics.median(insp_times),
+                     statistics.median(insp_rss) if insp_rss else float("nan")))
+
         print("note: viewer and git RSS are measured separately; a sampled")
         print("process-tree peak was not captured (git child exits before")
         print("the first frame is rendered).")

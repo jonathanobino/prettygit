@@ -287,7 +287,7 @@ def test_plain_cli(repo):
     check(result.returncode == 0, "log --help exits 0")
 
     result = plain_run(["--version"], repo)
-    check(result.returncode == 0 and b"prettygit 0.3.0" in result.stdout,
+    check(result.returncode == 0 and b"prettygit 0.4.0" in result.stdout,
           "--version prints the version")
 
     result = plain_run(["log", "--pretty=raw"], repo)
@@ -320,6 +320,18 @@ def test_plain_cli(repo):
     result = plain_run(["diff", "--help"], repo)
     check(result.returncode == 0 and b"--staged" in result.stdout,
           "diff --help documents diff options")
+
+    result = plain_run(["show", "HEAD"], repo)
+    check(result.returncode != 0 and b"terminal" in result.stderr,
+          "show needs a terminal like the other views")
+
+    result = plain_run(["show", "HEAD", "extra"], repo)
+    check(result.returncode != 0 and b"at most one revision" in result.stderr,
+          "show rejects extra arguments explicitly")
+
+    result = plain_run(["show", "--help"], repo)
+    check(result.returncode == 0 and b"show" in result.stdout,
+          "show --help exits 0")
 
     result = plain_run(["diff", "--untracked", "--staged"], repo)
     check(result.returncode != 0 and b"--untracked only applies" in result.stderr,
@@ -1128,6 +1140,158 @@ def test_status_to_diff(root):
         session.close()
 
 
+def make_merge_repo(path):
+    os.makedirs(path)
+    git(path, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(path, "a.txt"), "w") as h:
+        h.write("base a\n")
+    with open(os.path.join(path, "b.txt"), "w") as h:
+        h.write("base b\n")
+    git(path, "add", ".")
+    git(path, "commit", "-q", "-m", "base")
+    git(path, "checkout", "-q", "-b", "side")
+    with open(os.path.join(path, "b.txt"), "a") as h:
+        h.write("side line\n")
+    git(path, "commit", "-q", "-am", "side change")
+    git(path, "checkout", "-q", "main")
+    with open(os.path.join(path, "a.txt"), "a") as h:
+        h.write("main line\n")
+    git(path, "commit", "-q", "-am", "main change")
+    git(path, "merge", "-q", "--no-ff", "side", "-m", "merge side branch")
+    return path
+
+
+def test_inspector(root):
+    # Root commit via `show HEAD` on the diff fixture (HEAD == base).
+    repo = make_diff_repo(os.path.join(root, "inspector-root-repo"))
+    full_hash = git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    session = PtySession(["show", "HEAD"], repo, cols=100, lines=24)
+    try:
+        check(session.read_until("Root commit"),
+              "show on a root commit labels the empty-tree diff")
+        check(session.read_until("Files ("), "root inspector lists files")
+        session.send("\t")  # focus the file list (inspector starts in diff)
+        session.drain(0.4)
+        session.send("jj")  # .gitignore -> bin.dat -> code.ts (all additions)
+        check(session.read_until("v0 ="),
+              "root inspector shows added file content")
+        # Click the hash (right-aligned, first row) -> clipboard.
+        session.output = b""
+        session.send("\x1b[<0;95;1M")
+        check(session.read_until("Copied"), "clicking the hash copies it")
+        paste = shutil.which("pbpaste")
+        if paste:
+            clipped = subprocess.run([paste], capture_output=True,
+                                     text=True, timeout=10).stdout.strip()
+            check(clipped == full_hash,
+                  "clipboard contains the full hash")
+        session.send("m")  # change footer state so the copy message redraws
+        session.drain(0.4)
+        session.output = b""
+        session.send("y")
+        check(session.read_until("Copied"),
+              "y copies the hash as the keyboard equivalent")
+        # Esc returns to the log (lazy-loaded).
+        session.output = b""
+        session.send("\x1b")
+        check(session.read_until("feature change"),
+              "Esc from inspector returns to the log view")
+        rc = session.quit()
+        check(rc == 0, "root inspector session exits cleanly")
+    finally:
+        session.close()
+
+    # Unknown revision exits nonzero with a clear message (in a pty).
+    session = PtySession(["show", "no-such-revision-xyz"], repo)
+    try:
+        found = session.read_until("unknown revision", timeout=8)
+        rc = session.wait_exit(timeout=5)
+        check(found, "show with unknown revision explains the error")
+        check(rc not in (0, None), "show with unknown revision exits nonzero")
+    finally:
+        session.close()
+
+    # Enter in the log opens the inspector; Esc restores log selection.
+    log_repo = make_repo(os.path.join(root, "inspector-log-repo"))
+    session = PtySession(["log"], log_repo, cols=100, lines=24)
+    try:
+        check(session.read_until("other branch secret"), "log loads")
+        session.send("j")  # -> add src/code.txt
+        session.drain(0.5)
+        session.output = b""
+        session.send("\r")
+        check(session.read_until("add src/code.txt"),
+              "Enter in log opens the inspector for the selected commit")
+        check(session.read_until("Parent "),
+              "inspector labels the parent diff")
+        session.output = b""
+        session.send("\x1b")
+        session.drain(0.6)
+        check(session.read_until("add src/code.txt"),
+              "Esc returns to the log at the same commit")
+        session.output = b""
+        session.send("k")
+        check(session.read_until("other branch secret"),
+              "log selection is preserved across the inspector round-trip")
+        session.quit()
+    finally:
+        session.close()
+
+    # Click in the log also opens the inspector.
+    session = PtySession(["log"], log_repo, cols=100, lines=24)
+    try:
+        check(session.read_until("other branch secret"), "log loads again")
+        session.output = b""
+        session.send("\x1b[<0;5;3M")  # second commit's first display row
+        session.drain(0.5)
+        check(session.read_until("add src/code.txt"),
+              "clicking a log commit opens its inspector")
+        session.quit()
+    finally:
+        session.close()
+
+    # Merge commit: diff against the first parent, clearly labeled.
+    merge_repo = make_merge_repo(os.path.join(root, "inspector-merge-repo"))
+    session = PtySession(["show", "HEAD"], merge_repo, cols=100, lines=24)
+    try:
+        check(session.read_until("Merge commit"),
+              "merge inspector is labeled as a merge")
+        check(session.read_until("first parent"),
+              "merge inspector states the first-parent diff")
+        session.drain(0.6)
+        # First parent diff touches only b.txt (the side change).
+        check(b"b.txt" in session.output,
+              "merge inspector lists the side-branch file")
+        rc = session.quit()
+        check(rc == 0, "merge inspector exits cleanly")
+    finally:
+        session.close()
+
+    # Full message toggle with a body-bearing commit.
+    msg_repo = os.path.join(root, "inspector-msg-repo")
+    os.makedirs(msg_repo)
+    git(msg_repo, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(msg_repo, "f.txt"), "w") as h:
+        h.write("x\n")
+    git(msg_repo, "add", ".")
+    git(msg_repo, "commit", "-q", "-m", "subject here",
+        "-m", "body marker line")
+    session = PtySession(["show", "HEAD"], msg_repo, cols=100, lines=24)
+    try:
+        check(session.read_until("subject here"), "inspector shows subject")
+        session.output = b""
+        session.send("m")
+        check(session.read_until("body marker line"),
+              "m shows the full commit message")
+        session.output = b""
+        session.send("m")
+        check(session.read_until("Files ("),
+              "m again returns to the diff")
+        session.quit()
+    finally:
+        session.close()
+
+
 def test_search(repo):
     session = PtySession([], repo)
     try:
@@ -1351,6 +1515,7 @@ def main():
             test_diff(root)
             test_resize_layout(root)
             test_status_to_diff(root)
+            test_inspector(root)
             test_search(repo)
             test_refresh_and_readonly(repo)
             test_resize_and_small(repo)

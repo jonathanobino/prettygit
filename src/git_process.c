@@ -369,3 +369,135 @@ int pg_git_run_cancelable(char *const argv[], size_t max_output,
 {
     return run_process(argv, max_output, max_error, result, cancel);
 }
+
+int pg_process_write_stdin(char *const argv[], const char *input,
+                           size_t input_len, int *exit_code)
+{
+    int input_pipe[2] = {-1, -1};
+    int devnull = -1;
+    posix_spawn_file_actions_t actions;
+    pid_t pid = 0;
+    int spawn_status;
+    size_t written = 0;
+    int io_error = 0;
+    struct sigaction old_pipe_action;
+    struct sigaction ignore_action;
+    int status = 0;
+    pid_t waited;
+
+    if (exit_code) {
+        *exit_code = -1;
+    }
+    if (!argv || !argv[0]) {
+        return PG_PROCESS_SPAWN_FAILED;
+    }
+    if (pipe(input_pipe) != 0) {
+        return PG_PROCESS_SPAWN_FAILED;
+    }
+    devnull = open("/dev/null", O_WRONLY);
+    if (devnull < 0) {
+        close_fd(input_pipe[0]);
+        close_fd(input_pipe[1]);
+        return PG_PROCESS_SPAWN_FAILED;
+    }
+    if (posix_spawn_file_actions_init(&actions) != 0) {
+        close_fd(input_pipe[0]);
+        close_fd(input_pipe[1]);
+        close_fd(devnull);
+        return PG_PROCESS_SPAWN_FAILED;
+    }
+    posix_spawn_file_actions_adddup2(&actions, input_pipe[0], STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, devnull, STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, devnull, STDERR_FILENO);
+    if (input_pipe[0] > STDERR_FILENO) {
+        posix_spawn_file_actions_addclose(&actions, input_pipe[0]);
+    }
+    if (input_pipe[1] > STDERR_FILENO) {
+        posix_spawn_file_actions_addclose(&actions, input_pipe[1]);
+    }
+    if (devnull > STDERR_FILENO) {
+        posix_spawn_file_actions_addclose(&actions, devnull);
+    }
+    spawn_status = posix_spawnp(&pid, argv[0], &actions, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close_fd(input_pipe[0]);
+    close_fd(devnull);
+    if (spawn_status != 0) {
+        close_fd(input_pipe[1]);
+        return PG_PROCESS_SPAWN_FAILED;
+    }
+
+    memset(&ignore_action, 0, sizeof(ignore_action));
+    ignore_action.sa_handler = SIG_IGN;
+    sigemptyset(&ignore_action.sa_mask);
+    sigaction(SIGPIPE, &ignore_action, &old_pipe_action);
+    while (written < input_len) {
+        ssize_t count = write(input_pipe[1], input + written,
+                              input_len - written);
+        if (count > 0) {
+            written += (size_t)count;
+        } else if (count < 0 && errno == EINTR) {
+            continue;
+        } else {
+            io_error = 1;
+            break;
+        }
+    }
+    close_fd(input_pipe[1]);
+    sigaction(SIGPIPE, &old_pipe_action, NULL);
+
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited != pid) {
+        return PG_PROCESS_IO_ERROR;
+    }
+    if (WIFEXITED(status)) {
+        if (exit_code) {
+            *exit_code = WEXITSTATUS(status);
+        }
+        if (WEXITSTATUS(status) != 0) {
+            return PG_PROCESS_EXIT_NONZERO;
+        }
+    } else {
+        return PG_PROCESS_EXIT_NONZERO;
+    }
+    return io_error ? PG_PROCESS_IO_ERROR : PG_PROCESS_OK;
+}
+
+int pg_clipboard_copy(const char *text)
+{
+    static const char *const pbcopy_argv[] = {"pbcopy", NULL};
+#if !defined(__APPLE__)
+    static const char *const wl_copy_argv[] = {"wl-copy", NULL};
+    static const char *const xclip_argv[] = {"xclip", "-selection",
+                                              "clipboard", NULL};
+    static const char *const xsel_argv[] = {"xsel", "--clipboard", "--input",
+                                            NULL};
+#endif
+    const char *const *candidates[4];
+    size_t candidate_count = 0;
+    size_t i;
+
+    if (!text) {
+        return -1;
+    }
+#if defined(__APPLE__)
+    candidates[candidate_count++] = pbcopy_argv;
+#else
+    if (getenv("WAYLAND_DISPLAY")) {
+        candidates[candidate_count++] = wl_copy_argv;
+    }
+    candidates[candidate_count++] = xclip_argv;
+    candidates[candidate_count++] = xsel_argv;
+#endif
+    for (i = 0; i < candidate_count; i++) {
+        int exit_code = -1;
+        int status = pg_process_write_stdin((char *const *)candidates[i],
+                                            text, strlen(text), &exit_code);
+        if (status == PG_PROCESS_OK) {
+            return 0;
+        }
+    }
+    return -1;
+}

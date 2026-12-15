@@ -11,7 +11,7 @@
 #include "log_query.h"
 #include "status_query.h"
 
-#define PRETTYGIT_VERSION "0.3.0"
+#define PRETTYGIT_VERSION "0.4.0"
 
 static void print_usage(FILE *stream)
 {
@@ -22,6 +22,7 @@ static void print_usage(FILE *stream)
             "  prettygit [log] [options] [revision...] [-- pathspec...]\n"
             "  prettygit status\n"
             "  prettygit diff [options] [revision...] [-- pathspec...]\n"
+            "  prettygit show [revision]\n"
             "\n"
             "With no revision, history across all refs is shown newest-first\n"
             "(graph off, at most 500 commits initially; more load on demand).\n"
@@ -51,6 +52,7 @@ static void print_usage(FILE *stream)
             "Other commands:\n"
             "  status             Show branch and working tree status\n"
             "  diff               Show unstaged tracked changes by default\n"
+            "  show [revision]    Inspect a commit (default HEAD)\n"
             "  --version          Print the version\n"
             "\n"
             "Interactively: 1/2 switch log/status, j/k or arrows navigate,\n"
@@ -99,6 +101,7 @@ int main(int argc, char **argv)
     int start_index = 1;
     int want_status = 0;
     int want_diff = 0;
+    int want_show = 0;
     int app_result;
 
     setlocale(LC_ALL, "");
@@ -140,14 +143,9 @@ int main(int argc, char **argv)
         }
     } else if (argc > 1 && strcmp(argv[1], "diff") == 0) {
         want_diff = 1;
+    } else if (argc > 1 && strcmp(argv[1], "show") == 0) {
+        want_show = 1;
     } else if (argc > 1 && argv[1][0] != '-') {
-        if (strcmp(argv[1], "show") == 0) {
-            fprintf(stderr,
-                    "prettygit %s: not available in version %s "
-                    "(the log, status and diff views are implemented)\n",
-                    argv[1], PRETTYGIT_VERSION);
-            return 2;
-        }
         fprintf(stderr, "prettygit: unknown command: %s\n", argv[1]);
         print_usage(stderr);
         return 2;
@@ -221,6 +219,53 @@ int main(int argc, char **argv)
         config.initial_diff_meta = &initial_meta;
         app_result = pg_app_run(&config);
         pg_diff_meta_free(&initial_meta); /* zeroed on transfer */
+        pg_diff_options_free(&diff_options);
+        pg_log_options_free(&log_options);
+        return app_result;
+    }
+
+    if (want_show) {
+        PgLogOptions log_options;
+        PgDiffOptions diff_options;
+        PgCommitInfo info;
+        PgAppConfig config;
+        const char *revision = "HEAD";
+
+        if (argc == 3 && is_help_arg(argv[2])) {
+            print_usage(stdout);
+            return 0;
+        }
+        if (argc > 3) {
+            fprintf(stderr,
+                    "prettygit show: takes at most one revision\n");
+            fprintf(stderr, "Try 'prettygit --help' for usage.\n");
+            return 2;
+        }
+        if (argc == 3) {
+            revision = argv[2];
+        }
+        pg_log_options_init(&log_options);
+        pg_diff_options_init(&diff_options);
+        if (!require_terminal()) {
+            pg_diff_options_free(&diff_options);
+            pg_log_options_free(&log_options);
+            return 1;
+        }
+        if (pg_commit_info_fetch(revision, &info, &error) != 0) {
+            fprintf(stderr, "prettygit: %s\n",
+                    error ? error : "could not inspect commit");
+            free(error);
+            pg_diff_options_free(&diff_options);
+            pg_log_options_free(&log_options);
+            return 1;
+        }
+        memset(&config, 0, sizeof(config));
+        config.log_options = &log_options;
+        config.diff_options = &diff_options;
+        config.initial_view = PG_VIEW_INSPECTOR;
+        config.initial_inspector = &info;
+        app_result = pg_app_run(&config);
+        pg_commit_info_free(&info); /* zeroed on transfer */
         pg_diff_options_free(&diff_options);
         pg_log_options_free(&log_options);
         return app_result;

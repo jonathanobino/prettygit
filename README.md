@@ -6,9 +6,7 @@ PrettyGit is a lightweight, read-only Git viewer for the terminal. It aims to
 make commit history, working tree status and code review easier to navigate,
 even in large repositories.
 
-**Status: v0.3 implemented — log, status and diff views.** `show` (the
-commit inspector) is a planned milestone (see ROADMAP.md) and currently
-exits with a clear "not available" error rather than pretending to work.
+**Status: v0.4 implemented — log, status, diff and commit inspector.**
 
 ## Why PrettyGit?
 
@@ -16,7 +14,8 @@ exits with a clear "not available" error rather than pretending to work.
 - Interactive status view with grouped, collapsible entries.
 - Diff view with a file list, unified and side-by-side layouts, and
   language-aware syntax highlighting enabled by default.
-- Commit inspection with mouse, trackpad and keyboard support. *(later)*
+- Commit inspection by clicking/Enter in the log or with `show`;
+  clicking the hash in the inspector copies the full hash to the clipboard.
 - Responsive layouts that adapt to terminal size.
 - Bounded memory usage and on-demand loading of Git data.
 - No language runtime, background daemon or repository-modifying actions.
@@ -24,7 +23,7 @@ exits with a clear "not available" error rather than pretending to work.
 PrettyGit complements Git rather than replacing it. Continue using Git for
 commits, staging, checkout, fetching, merging and other write operations.
 
-## Usage (v0.3)
+## Usage (v0.4)
 
 ```sh
 prettygit                       # Open the log (all refs, graph off)
@@ -42,6 +41,7 @@ prettygit diff main...HEAD       # Three-dot (merge-base) comparison
 prettygit diff main HEAD -- src/ # Two-endpoint comparison, one path
 prettygit diff --no-highlight    # Diff without syntax highlighting
 prettygit diff --untracked       # Unstaged + untracked files as additions
+prettygit show HEAD              # Inspect a commit (default revision: HEAD)
 prettygit log main..HEAD -- src/
 prettygit --help                # Plain help, no TUI
 prettygit --version
@@ -53,11 +53,13 @@ pathspecs (after `--`) keep native Git semantics. History loads 500 commits
 at a time; scrolling, PageDown or End load further pages on demand unless
 `-n` limits the total. At most 4 pages (2,000 commits) are retained.
 
-Later milestones will add:
-
-```sh
-prettygit show HEAD             # Inspect a commit
-```
+In the log, Enter or clicking a commit opens the inspector for exactly
+that commit (by full object ID); in the inspector, `m` toggles the full
+commit message, clicking the hash (or pressing `y`) copies the full hash
+to the clipboard, and Esc returns to the previous view with its selection
+and scroll position intact. Merge commits diff against their first
+parent and root commits against the empty tree, both labelled in the
+header.
 
 ### Keys (log and status views)
 
@@ -135,9 +137,10 @@ make clean
 `NCURSES_CFLAGS` and `NCURSES_LIBS` overrides are supported.
 
 Measured baseline (macOS arm64, 620-commit fixture): stripped binary
-0.116 MiB, log first frame median 48 ms, log viewer RSS median 2.42 MiB,
-idle CPU 0%; status with 5,000 untracked entries: RSS median 2.45 MiB;
-diff first frame (highlighted / no-highlight): 36 ms / 48 ms medians.
+0.149 MiB, log first frame median 89 ms, log viewer RSS median 2.36 MiB,
+idle CPU 0%; status with 5,000 untracked entries: RSS median 2.30 MiB;
+diff first frame (highlighted / no-highlight): 52 ms / 51 ms medians;
+inspector first frame: 57 ms, RSS 1.86 MiB.
 See [BENCHMARKS.md](BENCHMARKS.md) for method and caveats.
 
 Added/deleted diff lines also get tinted line backgrounds, chosen from the

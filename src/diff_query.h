@@ -17,7 +17,8 @@ typedef enum {
     PG_DIFF_STAGED,             /* index vs HEAD */
     PG_DIFF_REVISIONS,          /* one or two endpoints / ranges */
     PG_DIFF_STAGED_REVISION,    /* --cached with one revision */
-    PG_DIFF_PREVIEW             /* untracked file preview (no git) */
+    PG_DIFF_PREVIEW,            /* untracked file preview (no git) */
+    PG_DIFF_COMMIT              /* inspector: commit vs first parent/root */
 } PgDiffMode;
 
 typedef struct {
