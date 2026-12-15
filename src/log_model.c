@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "text_util.h"
 
@@ -112,6 +113,24 @@ static int append_row(PgPage *page, int is_commit, size_t commit_index,
     return 0;
 }
 
+/* Cache the local calendar date for day grouping; computed once per commit
+ * so display-line accounting never repeats timezone conversions. */
+static void cache_local_date(PgCommit *commit)
+{
+    time_t value = (time_t)commit->timestamp;
+    struct tm broken;
+    struct tm *result = localtime_r(&value, &broken);
+
+    if (!result) {
+        result = gmtime_r(&value, &broken);
+    }
+    if (result) {
+        commit->date_year = broken.tm_year + 1900;
+        commit->date_yday = broken.tm_yday;
+        commit->date_valid = 1;
+    }
+}
+
 static int parse_timestamp(const char *start, size_t length, long long *out)
 {
     char buffer[32];
@@ -178,6 +197,7 @@ static int parse_commit_fields(const char *start, size_t length,
                         &commit->timestamp) != 0) {
         return -1;
     }
+    cache_local_date(commit);
     commit->full_hash = dup_range(field_starts[0], field_lengths[0]);
     commit->short_hash = dup_range(field_starts[1], field_lengths[1]);
     commit->author = dup_range(field_starts[2], field_lengths[2]);

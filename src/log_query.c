@@ -12,8 +12,10 @@
 #include "git_process.h"
 #include "text_util.h"
 
+/* Field 4 is %ct (committer timestamp): relative dates and day-group
+ * headers are based on it, matching SPEC section 5. */
 #define PG_LOG_FORMAT \
-    "--format=%x1e%H%x1f%h%x1f%an%x1f%at%x1f%D%x1f%s"
+    "--format=%x1e%H%x1f%h%x1f%an%x1f%ct%x1f%D%x1f%s"
 
 void pg_log_options_init(PgLogOptions *options)
 {
@@ -151,6 +153,8 @@ int pg_log_parse_options(int argc, char **argv, int start_index,
             options->no_merges = 1;
         } else if (strcmp(arg, "--first-parent") == 0) {
             options->first_parent = 1;
+        } else if (strcmp(arg, "--group-by-day") == 0) {
+            options->group_by_day = 1;
         } else if (strcmp(arg, "--max-count") == 0 ||
                    strcmp(arg, "-n") == 0) {
             if (i + 1 >= argc ||

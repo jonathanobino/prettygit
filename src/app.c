@@ -157,13 +157,41 @@ static size_t window_commit_total(const App *app)
     return total;
 }
 
+/* Day grouping is a display-only layer: a commit starts a group when its
+ * cached local date differs from the previous displayed commit's date.
+ * Ordering, selection indices and paging are commit-based and unaffected. */
+static int commit_starts_day_group(const App *app, const PgCommit *commit,
+                                   const PgCommit *previous)
+{
+    if (!app->options.group_by_day || !commit) {
+        return 0;
+    }
+    if (!previous) {
+        return 1;
+    }
+    return previous->date_valid != commit->date_valid ||
+           previous->date_year != commit->date_year ||
+           previous->date_yday != commit->date_yday;
+}
+
 static long long window_display_lines(const App *app)
 {
     long long total = 0;
     size_t i;
+    size_t c;
+    const PgCommit *previous = NULL;
 
     for (i = 0; i < app->page_count; i++) {
         total += (long long)page_display_lines(&app->pages[i]);
+        if (app->options.group_by_day) {
+            for (c = 0; c < app->pages[i].commit_count; c++) {
+                const PgCommit *commit = &app->pages[i].commits[c];
+                if (commit_starts_day_group(app, commit, previous)) {
+                    total++;
+                }
+                previous = commit;
+            }
+        }
     }
     return total;
 }
@@ -200,16 +228,23 @@ static long long display_line_for_commit(const App *app, size_t global_index)
     size_t global = app->first_offset;
     size_t p;
     size_t r;
+    const PgCommit *previous = NULL;
 
     for (p = 0; p < app->page_count; p++) {
         for (r = 0; r < app->pages[p].row_count; r++) {
+            const PgCommit *commit;
             if (!app->pages[p].rows[r].is_commit) {
                 line++;
                 continue;
             }
+            commit = &app->pages[p].commits[app->pages[p].rows[r].commit_index];
+            if (commit_starts_day_group(app, commit, previous)) {
+                line++;
+            }
             if (global == global_index) {
                 return line;
             }
+            previous = commit;
             global++;
             line += 2;
         }
@@ -226,9 +261,11 @@ static long long commit_at_display_line(const App *app, long long target_line)
     size_t total_end = app->first_offset + window_commit_total(app);
     size_t p;
     size_t r;
+    const PgCommit *previous = NULL;
 
     for (p = 0; p < app->page_count; p++) {
         for (r = 0; r < app->pages[p].row_count; r++) {
+            const PgCommit *commit;
             if (!app->pages[p].rows[r].is_commit) {
                 if (line == target_line) {
                     if (global < total_end) {
@@ -242,9 +279,17 @@ static long long commit_at_display_line(const App *app, long long target_line)
                 line++;
                 continue;
             }
+            commit = &app->pages[p].commits[app->pages[p].rows[r].commit_index];
+            if (commit_starts_day_group(app, commit, previous)) {
+                if (line == target_line) {
+                    return -1; /* day headers are non-selectable */
+                }
+                line++;
+            }
             if (target_line == line || target_line == line + 1) {
                 return (long long)global;
             }
+            previous = commit;
             global++;
             line += 2;
         }
@@ -428,6 +473,9 @@ static int load_next_page(App *app, long long *evicted_lines_out)
     app->pages[app->page_count++] = page;
     if (app->page_count > PG_LOG_WINDOW_PAGES) {
         long long evicted = (long long)page_display_lines(&app->pages[0]);
+        if (app->options.group_by_day && app->pages[0].commit_count > 0) {
+            evicted++; /* the evicted page led the window: it had a header */
+        }
         pg_page_free(&app->pages[0]);
         memmove(&app->pages[0], &app->pages[1],
                 (app->page_count - 1) * sizeof(PgPage));
@@ -465,7 +513,11 @@ static int load_prev_page(App *app, long long *added_lines_out)
         return result;
     }
     if (added_lines_out) {
-        *added_lines_out = (long long)page_display_lines(&page);
+        long long added = (long long)page_display_lines(&page);
+        if (app->options.group_by_day && page.commit_count > 0) {
+            added++; /* the new page becomes the window head: +1 header */
+        }
+        *added_lines_out = added;
     }
     if (app->page_count == app->page_cap) {
         size_t new_cap = app->page_cap ? app->page_cap * 2 : 4;
@@ -1112,6 +1164,7 @@ static const char *const help_lines[] = {
     "",
     "Log",
     "  g                       Toggle graph",
+    "  d                       Toggle day grouping (local-date headers)",
     "  r                       Refresh from local Git state (no fetch)",
     "  Enter                   Commit inspector (later milestone)",
     "",
@@ -1239,6 +1292,14 @@ static void draw_help(App *app)
     }
 }
 
+static void draw_day_header(int y, const PgCommit *commit)
+{
+    char date[32];
+
+    pg_format_local_date(commit->timestamp, date, sizeof(date));
+    draw_segment(y, 0, COLS, date, (attr_t)A_BOLD);
+}
+
 static void draw_log(App *app)
 {
     int visible = content_height();
@@ -1247,6 +1308,7 @@ static void draw_log(App *app)
     size_t global = app->first_offset;
     size_t p;
     size_t r;
+    const PgCommit *previous = NULL;
 
     clamp_scroll(app);
     for (p = 0; p < app->page_count; p++) {
@@ -1265,6 +1327,13 @@ static void draw_log(App *app)
                 const PgCommit *commit =
                     &app->pages[p].commits[row->commit_index];
                 int selected = app->has_selection && global == app->selected;
+                if (commit_starts_day_group(app, commit, previous)) {
+                    if (line >= app->scroll_line && y < visible) {
+                        draw_day_header(y, commit);
+                        y++;
+                    }
+                    line++;
+                }
                 if (line >= app->scroll_line && y < visible) {
                     draw_commit_line1(app, y, commit, row->graph, selected);
                     y++;
@@ -1275,6 +1344,7 @@ static void draw_log(App *app)
                     y++;
                 }
                 line++;
+                previous = commit;
                 global++;
                 if (y >= visible) {
                     return;
@@ -1444,6 +1514,33 @@ static int handle_help_event(App *app, const PgInputEvent *event)
     return 0;
 }
 
+static void toggle_day_grouping(App *app)
+{
+    long long top_commit = commit_at_display_line(app, app->scroll_line);
+
+    if (top_commit < 0) {
+        /* The top line is a non-selectable day header (or a connector
+         * row): anchor on the first commit line below it. */
+        top_commit = commit_at_display_line(app, app->scroll_line + 1);
+    }
+    app->options.group_by_day = app->options.group_by_day ? 0 : 1;
+    /* Keep the commit at the top of the viewport in place and keep the
+     * selection (a commit index) untouched; only display lines change. */
+    if (top_commit >= 0) {
+        long long line = display_line_for_commit(app, (size_t)top_commit);
+        if (line >= 0) {
+            app->scroll_line = line;
+        }
+    }
+    if (app->has_selection) {
+        ensure_selected_visible(app);
+    } else {
+        clamp_scroll(app);
+    }
+    set_status(app, app->options.group_by_day ? "Day grouping on"
+                                               : "Day grouping off");
+}
+
 static void toggle_graph(App *app)
 {
     int previous = app->options.graph;
@@ -1525,6 +1622,9 @@ static int handle_normal_event(App *app, const PgInputEvent *event)
             break;
         case 'g':
             toggle_graph(app);
+            break;
+        case 'd':
+            toggle_day_grouping(app);
             break;
         case 'r':
             if (reload_window(app)) {

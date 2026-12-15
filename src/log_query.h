@@ -19,6 +19,7 @@ typedef struct {
     int all_flag;
     int no_merges;
     int first_parent;
+    int group_by_day; /* display-only; never passed to Git */
     long long max_count; /* -1 when unset, otherwise >= 0 */
     const char *const *revisions;
     size_t revision_count;

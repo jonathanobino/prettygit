@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "event_input.h"
 #include "git_process.h"
@@ -78,6 +79,10 @@ static void test_parse_plain(void)
         CHECK_STREQ(page.commits[0].short_hash, "aaaaaaa");
         CHECK_STREQ(page.commits[0].author, "Alex \xF0\x9F\xA6\x80");
         CHECK(page.commits[0].timestamp == 1700000000LL);
+        /* TZ is pinned to UTC in main: 2023-11-14 is day 318 (yday 317). */
+        CHECK(page.commits[0].date_valid == 1);
+        CHECK(page.commits[0].date_year == 2023);
+        CHECK(page.commits[0].date_yday == 317);
         CHECK_STREQ(page.commits[0].decorations, "HEAD -> main, tag: v1");
         CHECK_STREQ(page.commits[0].subject, "feat(core): add thing");
         CHECK_STREQ(page.commits[1].author, "");
@@ -149,6 +154,9 @@ static void test_parse_malformed(void)
                               0, &page) == 0);
     if (page.commit_count == 1) {
         CHECK(page.commits[0].timestamp == -3600);
+        CHECK(page.commits[0].date_valid == 1);
+        CHECK(page.commits[0].date_year == 1969);
+        CHECK(page.commits[0].date_yday == 364);
     }
     pg_page_free(&page);
 }
@@ -254,6 +262,7 @@ static void test_relative_time(void)
 static void test_text(void)
 {
     char *result;
+    char buffer_ok[32];
 
     result = pg_text_sanitize("plain");
     CHECK_STREQ(result, "plain");
@@ -306,6 +315,12 @@ static void test_text(void)
     CHECK(pg_text_width(result) <= 4);
     CHECK(strchr(result, '\x1b') == NULL);
     free(result);
+
+    /* Local ISO dates (TZ pinned to UTC in main). */
+    pg_format_local_date(1700000000LL, buffer_ok, sizeof(buffer_ok));
+    CHECK_STREQ(buffer_ok, "2023-11-14");
+    pg_format_local_date(-3600LL, buffer_ok, sizeof(buffer_ok));
+    CHECK_STREQ(buffer_ok, "1969-12-31");
 
     /* Case-insensitive contains. */
     CHECK(pg_ascii_case_insensitive_contains("Hello World", "world"));
@@ -401,11 +416,11 @@ static void test_options_and_argv(void)
     /* All supported flags + range revision + pathspec. */
     {
         const char *args[] = {"log", "--graph", "--all", "--no-merges",
-                              "--first-parent", "-n", "100", "main..HEAD",
-                              "--", "src/", "-weird"};
+                              "--first-parent", "--group-by-day", "-n",
+                              "100", "main..HEAD", "--", "src/", "-weird"};
         const char *expected[] = {
             "git", "--no-pager", "log",
-            "--format=%x1e%H%x1f%h%x1f%an%x1f%at%x1f%D%x1f%s",
+            "--format=%x1e%H%x1f%h%x1f%an%x1f%ct%x1f%D%x1f%s",
             "--color=never", "--no-ext-diff", "--no-textconv",
             "--encoding=UTF-8", "--graph", "--max-count=100", "--all",
             "--no-merges", "--first-parent", "main..HEAD", "--", "src/",
@@ -413,6 +428,9 @@ static void test_options_and_argv(void)
         options = parse_or_fail(args, (int)(sizeof(args) / sizeof(args[0])));
         CHECK(options.graph == 1 && options.no_merges == 1 &&
               options.first_parent == 1);
+        /* Day grouping is display-only: set here, absent from Git argv
+         * (the exact expected argv below contains no --group-by-day). */
+        CHECK(options.group_by_day == 1);
         CHECK(options.max_count == 100);
         CHECK(options.pathspec_count == 2);
         CHECK_STREQ(options.pathspecs[1], "-weird");
@@ -664,6 +682,9 @@ static void test_input_parser(void)
 
 int main(void)
 {
+    /* Pin the timezone so local-date expectations are deterministic. */
+    setenv("TZ", "UTC0", 1);
+    tzset();
     test_parse_plain();
     test_parse_malformed();
     test_parse_graph();

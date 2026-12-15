@@ -21,6 +21,10 @@ char *pg_text_clip(const char *input, size_t max_width);
  * Invalid bytes become L'?'. Returns newly allocated buffer or NULL. */
 wchar_t *pg_text_to_wide(const char *input);
 
+/* Format a timestamp as a local ISO date "YYYY-MM-DD" (day-group header).
+ * Falls back to UTC, then to "Unknown date". */
+void pg_format_local_date(long long timestamp, char *buf, size_t buf_size);
+
 /* Format a commit timestamp relative to now, e.g. "48 minutes ago". */
 void pg_format_relative_time(long long timestamp, long long now,
                              char *buf, size_t buf_size);

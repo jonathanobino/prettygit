@@ -225,7 +225,7 @@ def ps_cpu_seconds(pid):
 
 
 def measure_git_rss(repo):
-    fmt = ("--format=%x1e%H%x1f%h%x1f%an%x1f%at%x1f%D%x1f%s")
+    fmt = ("--format=%x1e%H%x1f%h%x1f%an%x1f%ct%x1f%D%x1f%s")
     argv = [
         "git", "--no-pager", "log", fmt, "--color=never", "--no-ext-diff",
         "--no-textconv", "--encoding=UTF-8", "--max-count=500", "--all",

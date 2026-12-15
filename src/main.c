@@ -30,6 +30,8 @@ static void print_usage(FILE *stream)
             "                     --max-count <count>, --max-count=<count>)\n"
             "  --no-merges        Exclude merge commits\n"
             "  --first-parent     Follow only first parents\n"
+            "  --group-by-day     Group commits under local-date headers\n"
+            "                     (display only; also toggled with 'd')\n"
             "  -h, --help         Show this help\n"
             "\n"
             "Revisions and ranges keep native Git semantics, for example:\n"
@@ -41,7 +43,8 @@ static void print_usage(FILE *stream)
             "  --version          Print the version\n"
             "\n"
             "Interactively: j/k or arrows navigate, / searches loaded commits,\n"
-            "g toggles the graph, r refreshes, ? shows help, q quits.\n"
+            "g toggles the graph, d toggles day grouping, r refreshes, ? shows help,\n"
+            "q quits.\n"
             "PrettyGit is read-only and never modifies the repository.\n",
             PRETTYGIT_VERSION);
 }

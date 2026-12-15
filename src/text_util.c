@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* Decode one UTF-8 sequence. Returns bytes consumed (>=1) or -1 when the
  * sequence starting at s[0] is invalid (caller then consumes 1 byte). */
@@ -378,6 +379,28 @@ wchar_t *pg_text_to_wide(const char *input)
     }
     buf.data[buf.len] = L'\0';
     return buf.data;
+}
+
+void pg_format_local_date(long long timestamp, char *buf, size_t buf_size)
+{
+    time_t value;
+    struct tm broken;
+    struct tm *result;
+
+    if (!buf || buf_size == 0) {
+        return;
+    }
+    value = (time_t)timestamp;
+    result = localtime_r(&value, &broken);
+    if (!result) {
+        result = gmtime_r(&value, &broken);
+    }
+    if (!result) {
+        snprintf(buf, buf_size, "Unknown date");
+        return;
+    }
+    snprintf(buf, buf_size, "%04d-%02d-%02d", broken.tm_year + 1900,
+             broken.tm_mon + 1, broken.tm_mday);
 }
 
 static void format_span(long long value, const char *word, char *buf,

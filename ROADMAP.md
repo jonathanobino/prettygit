@@ -4,7 +4,7 @@ Each milestone is independently usable and verified. Do not implement later mile
 
 ## v0.1 — Native log MVP
 
-Deliver a small executable using C17, ncurses, Make and Git CLI. Reproduce the validated Zsh log UX, with two lines per commit and no day grouping. Establish resource measurements before adding more views.
+Deliver a small executable using C17, ncurses, Make and Git CLI. Reproduce the validated Zsh log UX, with two lines per commit and optional day grouping (disabled by default). Establish resource measurements before adding more views.
 
 Acceptance criteria:
 - [x] Builds on macOS with existing Apple Command Line Tools and system ncurses; build flags support Linux ncursesw. No additional application dependencies.
@@ -15,7 +15,7 @@ Acceptance criteria:
 - [x] Load at most the initial 500 commits by default; implement explicit bounded paging for additional history and loaded-metadata search, respecting `-n`.
 - [x] Unit/integration tests cover framing, unusual text, revision scope, subprocess failures and read-only behavior. ASan/UBSan checks pass for exercised paths.
 - [x] Publish baseline release-binary size, RSS, startup and idle CPU measurements on a reproducible fixture. Record any target misses.
-- [ ] Optional day grouping via `--group-by-day`
+- [x] Optional day grouping via `--group-by-day`
   and the `d` key. Render compact local-date headers
   without changing commit ordering, selection,
   pagination or memory budgets. Disabled by default.

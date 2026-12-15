@@ -34,6 +34,7 @@ prettygit log HEAD              # History reachable from HEAD only
 prettygit log --all             # History across all refs (the default)
 prettygit log --no-merges -n 100
 prettygit log --first-parent HEAD
+prettygit log --group-by-day     # Compact local-date headers (also 'd')
 prettygit log main..HEAD -- src/
 prettygit --help                # Plain help, no TUI
 prettygit --version
@@ -65,6 +66,7 @@ prettygit show HEAD             # Inspect a commit
 | Home/End, `G` | First / last commit |
 | `/`, `n`/`N`, Esc | Search loaded commits, next/previous match, clear |
 | `g` | Toggle graph |
+| `d` | Toggle day grouping (local-date headers, display only) |
 | `r` | Refresh from local Git state (never fetches) |
 | `?` | Help |
 | `q` | Quit (terminal state is restored) |
@@ -115,6 +117,9 @@ Known v0.1 limitations:
   briefly block input on very large/slow repositories.
 - In graph mode, connector lines at a freshly loaded page boundary are
   drawn for that page (Git recomputes the graph for the requested window).
+- Day grouping is a display-only layer: it never changes commit ordering,
+  selection or pagination, and a page loaded mid-date starts with that
+  date's header.
 - Grapheme width is approximated per code point; exact rendering of complex
   emoji sequences depends on the terminal and system libraries.
 - macOS system ncurses 6.0 drops wheel-down mouse reports, so PrettyGit

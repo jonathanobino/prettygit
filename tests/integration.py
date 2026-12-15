@@ -16,6 +16,7 @@ import fcntl
 import hashlib
 import os
 import pty
+import re
 import select
 import shutil
 import signal
@@ -465,6 +466,87 @@ def test_graph(repo):
         session.close()
 
 
+DATE_RE = re.compile(rb"\d{4}-\d{2}-\d{2}")
+
+
+def local_date(ts):
+    return time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
+def test_day_grouping(repo):
+    # Fixture timestamps are author == committer; newest HEAD commit is
+    # "add src/code.txt" at 1700000000 + 18900.
+    newest_date = local_date(1700000000 + 18900)
+
+    # Default: no date headers.
+    session = PtySession([], repo)
+    try:
+        check(session.read_until("merge feature branch"),
+              "grouping view loads")
+        session.drain(0.6)
+        check(DATE_RE.search(session.output) is None,
+              "day grouping is off by default")
+        session.output = b""
+        session.send("d")
+        check(session.read_until(newest_date),
+              "d toggles day grouping on (local-date header)")
+        session.output = b""
+        session.send("d")
+        chunk = session.drain(0.7)
+        check(DATE_RE.search(chunk) is None,
+              "d toggles day grouping off again")
+        check(session.proc.poll() is None,
+              "selection/navigation survive grouping toggles")
+        session.send("j")
+        session.drain()
+        rc = session.quit()
+        check(rc == 0, "grouping session exits cleanly")
+    finally:
+        session.close()
+
+    # CLI flag, and combined with graph mode.
+    for args in (["log", "--group-by-day", "HEAD"],
+                 ["log", "--group-by-day", "--graph", "HEAD"]):
+        session = PtySession(args, repo)
+        try:
+            check(session.read_until(newest_date),
+                  "--group-by-day shows headers (%s)" % args)
+            if "--graph" in args:
+                session.drain(0.5)
+                check(b"*" in session.output,
+                      "graph still drawn with day grouping")
+            session.quit()
+        finally:
+            session.close()
+
+    # Headers use the committer date, not the author date: add a commit
+    # whose author date is in 2001 but committer date is now.
+    committer_ts = int(time.time())
+    author_ts = 978307200  # 2001-01-01 UTC
+    git(
+        repo,
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "author old committer new",
+        env_extra={
+            "GIT_AUTHOR_DATE": "%d +0000" % author_ts,
+            "GIT_COMMITTER_DATE": "%d +0000" % committer_ts,
+        },
+    )
+    session = PtySession(["log", "--group-by-day", "HEAD"], repo)
+    try:
+        check(session.read_until(local_date(committer_ts)),
+              "header uses committer local date")
+        session.drain(0.6)
+        check(local_date(author_ts).encode() not in session.output,
+              "header does not use author local date")
+        session.quit()
+    finally:
+        session.close()
+
+
 def test_search(repo):
     session = PtySession([], repo)
     try:
@@ -682,6 +764,7 @@ def main():
         if not QUICK:
             test_scope(repo)
             test_graph(repo)
+            test_day_grouping(repo)
             test_search(repo)
             test_refresh_and_readonly(repo)
             test_resize_and_small(repo)
