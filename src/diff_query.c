@@ -13,6 +13,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "git_argv.h"
+#include "git_error.h"
 #include "git_process.h"
 #include "text_util.h"
 
@@ -42,50 +44,6 @@ void pg_diff_options_for_preview(PgDiffOptions *options, const char *path)
     pg_diff_options_init(options);
     options->mode = PG_DIFF_PREVIEW;
     options->preview_path = path ? strdup(path) : NULL;
-}
-
-static void set_error(char **error_out, const char *format, ...)
-{
-    va_list args;
-    va_list copy;
-    int needed;
-    char *buffer;
-
-    if (!error_out) {
-        return;
-    }
-    *error_out = NULL;
-    va_start(args, format);
-    va_copy(copy, args);
-    needed = vsnprintf(NULL, 0, format, copy);
-    va_end(copy);
-    if (needed < 0) {
-        va_end(args);
-        return;
-    }
-    buffer = malloc((size_t)needed + 1);
-    if (!buffer) {
-        va_end(args);
-        return;
-    }
-    vsnprintf(buffer, (size_t)needed + 1, format, args);
-    va_end(args);
-    *error_out = buffer;
-}
-
-static int revision_is_valid(const char *revision)
-{
-    const unsigned char *p;
-
-    if (!revision || revision[0] == '\0' || revision[0] == '-') {
-        return 0;
-    }
-    for (p = (const unsigned char *)revision; *p; p++) {
-        if (*p <= 0x20 || *p == 0x7F) {
-            return 0;
-        }
-    }
-    return 1;
 }
 
 static char *dup_string(const char *text)
@@ -144,7 +102,7 @@ int pg_diff_parse_options(int argc, char **argv, int start_index,
     if (!revisions || !pathspecs) {
         free(revisions);
         free(pathspecs);
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     options->revisions = revisions;
@@ -158,7 +116,7 @@ int pg_diff_parse_options(int argc, char **argv, int start_index,
         }
         if (pathspec_mode) {
             if (arg[0] == '\0') {
-                set_error(error_out, "empty pathspec");
+                pg_set_error(error_out, "empty pathspec");
                 pg_diff_options_free(options);
                 return -1;
             }
@@ -177,12 +135,12 @@ int pg_diff_parse_options(int argc, char **argv, int start_index,
         } else if (strcmp(arg, "--untracked") == 0) {
             options->include_untracked = 1;
         } else if (arg[0] == '-' && arg[1] != '\0') {
-            set_error(error_out, "unsupported option: %s", arg);
+            pg_set_error(error_out, "unsupported option: %s", arg);
             pg_diff_options_free(options);
             return -1;
         } else {
-            if (!revision_is_valid(arg)) {
-                set_error(error_out, "invalid revision: %s", arg);
+            if (!pg_revision_is_valid(arg)) {
+                pg_set_error(error_out, "invalid revision: %s", arg);
                 pg_diff_options_free(options);
                 return -1;
             }
@@ -191,19 +149,19 @@ int pg_diff_parse_options(int argc, char **argv, int start_index,
     }
 
     if (staged_flag && options->revision_count > 1) {
-        set_error(error_out,
+        pg_set_error(error_out,
                   "--staged/--cached accepts at most one revision");
         pg_diff_options_free(options);
         return -1;
     }
     if (options->revision_count > 2) {
-        set_error(error_out, "diff accepts at most two revisions");
+        pg_set_error(error_out, "diff accepts at most two revisions");
         pg_diff_options_free(options);
         return -1;
     }
     if (options->include_untracked &&
         (staged_flag || options->revision_count > 0)) {
-        set_error(error_out,
+        pg_set_error(error_out,
                   "--untracked only applies to the unstaged diff");
         pg_diff_options_free(options);
         return -1;
@@ -224,36 +182,6 @@ int pg_diff_parse_options(int argc, char **argv, int start_index,
 /* Argv construction                                                   */
 /* ------------------------------------------------------------------ */
 
-struct argv_builder {
-    char **items;
-    size_t count;
-    size_t cap;
-};
-
-static int builder_push_owned(struct argv_builder *builder, char *string)
-{
-    if (!string) {
-        return -1;
-    }
-    if (builder->count + 2 >= builder->cap) {
-        size_t new_cap = builder->cap ? builder->cap * 2 : 16;
-        char **new_items = realloc(builder->items, new_cap * sizeof(char *));
-        if (!new_items) {
-            free(string);
-            return -1;
-        }
-        builder->items = new_items;
-        builder->cap = new_cap;
-    }
-    builder->items[builder->count++] = string;
-    return 0;
-}
-
-static int builder_push(struct argv_builder *builder, const char *string)
-{
-    return builder_push_owned(builder, dup_string(string));
-}
-
 static int builder_push_literal(struct argv_builder *builder,
                                 const char *path)
 {
@@ -266,49 +194,12 @@ static int builder_push_literal(struct argv_builder *builder,
     }
     memcpy(string, prefix, sizeof(prefix) - 1);
     memcpy(string + sizeof(prefix) - 1, path, path_len + 1);
-    return builder_push_owned(builder, string);
-}
-
-static void builder_free_all(struct argv_builder *builder)
-{
-    size_t i;
-    for (i = 0; i < builder->count; i++) {
-        free(builder->items[i]);
-    }
-    free(builder->items);
-    builder->items = NULL;
-    builder->count = 0;
-    builder->cap = 0;
-}
-
-static char **builder_finish(struct argv_builder *builder, size_t *argc_out)
-{
-    if (builder->count + 1 >= builder->cap) {
-        size_t new_cap = builder->cap ? builder->cap * 2 : 16;
-        char **new_items = realloc(builder->items, new_cap * sizeof(char *));
-        if (!new_items) {
-            builder_free_all(builder);
-            return NULL;
-        }
-        builder->items = new_items;
-        builder->cap = new_cap;
-    }
-    builder->items[builder->count] = NULL;
-    *argc_out = builder->count;
-    return builder->items;
+    return pg_builder_push_owned(builder, string);
 }
 
 void pg_diff_free_argv(char **argv, size_t argc)
 {
-    size_t i;
-
-    if (!argv) {
-        return;
-    }
-    for (i = 0; i < argc; i++) {
-        free(argv[i]);
-    }
-    free(argv);
+    pg_free_argv(argv, argc);
 }
 
 enum DiffArgvKind { DIFF_ARGV_NAME_STATUS, DIFF_ARGV_NUMSTAT, DIFF_ARGV_PATCH };
@@ -326,42 +217,42 @@ static char **build_diff_argv(const PgDiffOptions *options,
                         options->revision_count == 1;
 
     memset(&builder, 0, sizeof(builder));
-    fail |= builder_push(&builder, "git") != 0;
-    fail |= builder_push(&builder, "--no-pager") != 0;
-    fail |= builder_push(&builder, use_diff_tree ? "diff-tree" : "diff") != 0;
-    fail |= builder_push(&builder, "--no-ext-diff") != 0;
-    fail |= builder_push(&builder, "--no-textconv") != 0;
-    fail |= builder_push(&builder, "--color=never") != 0;
-    fail |= builder_push(&builder, "--find-renames") != 0;
+    fail |= pg_builder_push(&builder, "git") != 0;
+    fail |= pg_builder_push(&builder, "--no-pager") != 0;
+    fail |= pg_builder_push(&builder, use_diff_tree ? "diff-tree" : "diff") != 0;
+    fail |= pg_builder_push(&builder, "--no-ext-diff") != 0;
+    fail |= pg_builder_push(&builder, "--no-textconv") != 0;
+    fail |= pg_builder_push(&builder, "--color=never") != 0;
+    fail |= pg_builder_push(&builder, "--find-renames") != 0;
     if (use_diff_tree) {
-        fail |= builder_push(&builder, "--root") != 0;
-        fail |= builder_push(&builder, "--no-commit-id") != 0;
-        fail |= builder_push(&builder, "-r") != 0;
+        fail |= pg_builder_push(&builder, "--root") != 0;
+        fail |= pg_builder_push(&builder, "--no-commit-id") != 0;
+        fail |= pg_builder_push(&builder, "-r") != 0;
     }
     switch (kind) {
     case DIFF_ARGV_NAME_STATUS:
-        fail |= builder_push(&builder, "--name-status") != 0;
-        fail |= builder_push(&builder, "-z") != 0;
+        fail |= pg_builder_push(&builder, "--name-status") != 0;
+        fail |= pg_builder_push(&builder, "-z") != 0;
         break;
     case DIFF_ARGV_NUMSTAT:
-        fail |= builder_push(&builder, "--numstat") != 0;
-        fail |= builder_push(&builder, "-z") != 0;
+        fail |= pg_builder_push(&builder, "--numstat") != 0;
+        fail |= pg_builder_push(&builder, "-z") != 0;
         break;
     case DIFF_ARGV_PATCH:
-        fail |= builder_push(&builder, use_diff_tree ? "-p" : "-U3") != 0;
+        fail |= pg_builder_push(&builder, use_diff_tree ? "-p" : "-U3") != 0;
         break;
     }
     if (options->mode == PG_DIFF_STAGED ||
         options->mode == PG_DIFF_STAGED_REVISION) {
-        fail |= builder_push(&builder, "--cached") != 0;
+        fail |= pg_builder_push(&builder, "--cached") != 0;
     }
     if (!fail && options->mode == PG_DIFF_STAGED_REVISION) {
-        fail |= builder_push(&builder, options->revisions[0]) != 0;
+        fail |= pg_builder_push(&builder, options->revisions[0]) != 0;
     }
     if (!fail && (options->mode == PG_DIFF_REVISIONS ||
                   options->mode == PG_DIFF_COMMIT)) {
         for (i = 0; i < options->revision_count; i++) {
-            fail |= builder_push(&builder, options->revisions[i]) != 0;
+            fail |= pg_builder_push(&builder, options->revisions[i]) != 0;
             if (fail) {
                 break;
             }
@@ -369,23 +260,23 @@ static char **build_diff_argv(const PgDiffOptions *options,
     }
     if (!fail) {
         if (kind == DIFF_ARGV_PATCH) {
-            fail |= builder_push(&builder, "--") != 0;
+            fail |= pg_builder_push(&builder, "--") != 0;
             if (orig_path) {
                 fail |= builder_push_literal(&builder, orig_path) != 0;
             }
             fail |= builder_push_literal(&builder, path) != 0;
         } else if (options->pathspec_count > 0) {
-            fail |= builder_push(&builder, "--") != 0;
+            fail |= pg_builder_push(&builder, "--") != 0;
             for (i = 0; i < options->pathspec_count && !fail; i++) {
-                fail |= builder_push(&builder, options->pathspecs[i]) != 0;
+                fail |= pg_builder_push(&builder, options->pathspecs[i]) != 0;
             }
         }
     }
     if (fail) {
-        builder_free_all(&builder);
+        pg_builder_free_all(&builder);
         return NULL;
     }
-    return builder_finish(&builder, argc_out);
+    return pg_builder_finish(&builder, argc_out);
 }
 
 char **pg_diff_build_name_status_argv(const PgDiffOptions *options,
@@ -423,38 +314,18 @@ char **pg_diff_build_untracked_argv(size_t *argc_out)
 
     memset(&builder, 0, sizeof(builder));
     for (i = 0; i < sizeof(args) / sizeof(args[0]) && !fail; i++) {
-        fail |= builder_push(&builder, args[i]) != 0;
+        fail |= pg_builder_push(&builder, args[i]) != 0;
     }
     if (fail) {
-        builder_free_all(&builder);
+        pg_builder_free_all(&builder);
         return NULL;
     }
-    return builder_finish(&builder, argc_out);
+    return pg_builder_finish(&builder, argc_out);
 }
 
 /* ------------------------------------------------------------------ */
 /* Running git and reporting                                           */
 /* ------------------------------------------------------------------ */
-
-static char *first_error_line(const char *error_output, size_t error_len)
-{
-    size_t length = 0;
-    char *line;
-    char *clean;
-
-    while (length < error_len && error_output[length] != '\n') {
-        length++;
-    }
-    line = malloc(length + 1);
-    if (!line) {
-        return NULL;
-    }
-    memcpy(line, error_output, length);
-    line[length] = '\0';
-    clean = pg_text_clip(line, 240);
-    free(line);
-    return clean;
-}
 
 static int git_failure_message(const PgGitResult *result, const char *action,
                                char **error_out)
@@ -462,15 +333,15 @@ static int git_failure_message(const PgGitResult *result, const char *action,
     char *line = NULL;
 
     if (result->error_output && result->error_len > 0) {
-        line = first_error_line(result->error_output, result->error_len);
+        line = pg_first_error_line(result->error_output, result->error_len);
     }
     if (result->signal_number) {
-        set_error(error_out, "%s terminated by signal %d", action,
+        pg_set_error(error_out, "%s terminated by signal %d", action,
                   result->signal_number);
     } else if (line && line[0] != '\0') {
-        set_error(error_out, "%s", line);
+        pg_set_error(error_out, "%s", line);
     } else {
-        set_error(error_out, "%s failed (exit %d)", action,
+        pg_set_error(error_out, "%s failed (exit %d)", action,
                   result->exit_code);
     }
     free(line);
@@ -498,12 +369,12 @@ static int run_git(char *const argv[], size_t max_output,
         return 0;
     }
     if (status == PG_GIT_OUTPUT_TOO_LARGE) {
-        set_error(error_out, "%s output exceeded size limit (%u bytes)",
+        pg_set_error(error_out, "%s output exceeded size limit (%u bytes)",
                   action, (unsigned)max_output);
     } else if (status == PG_GIT_OUT_OF_MEMORY) {
-        set_error(error_out, "out of memory while running %s", action);
+        pg_set_error(error_out, "out of memory while running %s", action);
     } else {
-        set_error(error_out, "could not run git (is git installed?)");
+        pg_set_error(error_out, "could not run git (is git installed?)");
     }
     return -1;
 }
@@ -522,7 +393,7 @@ int pg_diff_fetch_metadata(const PgDiffOptions *options, PgDiffMeta *meta,
     }
     argv = pg_diff_build_name_status_argv(options, &argc);
     if (!argv) {
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     rc = run_git(argv, PG_DIFF_MAX_METADATA_BYTES, &result, "git diff",
@@ -536,18 +407,18 @@ int pg_diff_fetch_metadata(const PgDiffOptions *options, PgDiffMeta *meta,
     pg_git_result_free(&result);
     if (rc == -2) {
         pg_diff_meta_free(meta);
-        set_error(error_out, "out of memory while parsing git diff output");
+        pg_set_error(error_out, "out of memory while parsing git diff output");
         return -1;
     }
     if (rc == -3) {
         pg_diff_meta_free(meta);
-        set_error(error_out, "too many changed files (limit %d)",
+        pg_set_error(error_out, "too many changed files (limit %d)",
                   250000);
         return -1;
     }
     if (rc != 0) {
         pg_diff_meta_free(meta);
-        set_error(error_out, "could not parse git diff output");
+        pg_set_error(error_out, "could not parse git diff output");
         return -1;
     }
 
@@ -570,7 +441,7 @@ int pg_diff_fetch_metadata(const PgDiffOptions *options, PgDiffMeta *meta,
         argv = pg_diff_build_untracked_argv(&argc);
         if (!argv) {
             pg_diff_meta_free(meta);
-            set_error(error_out, "out of memory");
+            pg_set_error(error_out, "out of memory");
             return -1;
         }
         rc = run_git(argv, PG_DIFF_MAX_METADATA_BYTES, &result,
@@ -586,7 +457,7 @@ int pg_diff_fetch_metadata(const PgDiffOptions *options, PgDiffMeta *meta,
         pg_git_result_free(&result);
         if (rc != 0) {
             pg_diff_meta_free(meta);
-            set_error(error_out, rc == -2 ? "out of memory"
+            pg_set_error(error_out, rc == -2 ? "out of memory"
                                           : "could not parse untracked "
                                             "file list");
             return -1;
@@ -679,7 +550,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
         *error_out = NULL;
     }
     if (!path || stat(path, &st) != 0) {
-        set_error(error_out, "could not read '%s': %s", path ? path : "?",
+        pg_set_error(error_out, "could not read '%s': %s", path ? path : "?",
                   strerror(errno));
         return -1;
     }
@@ -691,7 +562,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
         struct dirent *entry;
 
         if (!dir) {
-            set_error(error_out, "could not read '%s': %s", path,
+            pg_set_error(error_out, "could not read '%s': %s", path,
                       strerror(errno));
             return -1;
         }
@@ -699,7 +570,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
             preview_append_header(patch, path) != 0) {
             closedir(dir);
             pg_diff_patch_free(patch);
-            set_error(error_out, "out of memory");
+            pg_set_error(error_out, "out of memory");
             return -1;
         }
         while ((entry = readdir(dir)) != NULL) {
@@ -739,7 +610,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
         free(names);
         if (truncated < 0) {
             pg_diff_patch_free(patch);
-            set_error(error_out, "out of memory");
+            pg_set_error(error_out, "out of memory");
             return -1;
         }
         if (truncated > 0) {
@@ -752,7 +623,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
             preview_append_header(patch, path) != 0 ||
             preview_append_header(patch, "Not a regular file") != 0) {
             pg_diff_patch_free(patch);
-            set_error(error_out, "out of memory");
+            pg_set_error(error_out, "out of memory");
             return -1;
         }
         patch->binary = 1;
@@ -761,7 +632,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
 
     file = fopen(path, "rb");
     if (!file) {
-        set_error(error_out, "could not read '%s': %s", path, strerror(errno));
+        pg_set_error(error_out, "could not read '%s': %s", path, strerror(errno));
         return -1;
     }
     for (;;) {
@@ -788,7 +659,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
                     fclose(file);
                     free(content);
                     pg_diff_patch_free(patch);
-                    set_error(error_out, "out of memory");
+                    pg_set_error(error_out, "out of memory");
                     return -1;
                 }
                 content = new_data;
@@ -802,7 +673,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
                 fclose(file);
                 free(content);
                 pg_diff_patch_free(patch);
-                set_error(error_out, "could not read '%s': %s", path,
+                pg_set_error(error_out, "could not read '%s': %s", path,
                           strerror(errno));
                 return -1;
             }
@@ -831,7 +702,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
             preview_append_header(patch, path) != 0) {
             free(content);
             pg_diff_patch_free(patch);
-            set_error(error_out, "out of memory");
+            pg_set_error(error_out, "out of memory");
             return -1;
         }
         if (is_binary) {
@@ -843,7 +714,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
                 preview_append_header(patch, size_text) != 0) {
                 free(content);
                 pg_diff_patch_free(patch);
-                set_error(error_out, "out of memory");
+                pg_set_error(error_out, "out of memory");
                 return -1;
             }
             free(content);
@@ -869,7 +740,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
                 if (rc < 0) {
                     free(content);
                     pg_diff_patch_free(patch);
-                    set_error(error_out, "out of memory");
+                    pg_set_error(error_out, "out of memory");
                     return -1;
                 }
                 if (rc > 0) {
@@ -884,7 +755,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
         preview_append_header(patch, "Preview truncated") != 0) {
         free(content);
         pg_diff_patch_free(patch);
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     free(content);
@@ -914,7 +785,7 @@ static int make_added_patch(const char *path, PgDiffPatch *patch,
     line = format_alloc("diff --git a/%s b/%s", path, path);
     if (!line || preview_append_header(patch, line) != 0) {
         free(line);
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     free(line);
@@ -922,20 +793,20 @@ static int make_added_patch(const char *path, PgDiffPatch *patch,
         line = format_alloc("Binary files /dev/null and b/%s differ", path);
         if (!line || preview_append_header(patch, line) != 0) {
             free(line);
-            set_error(error_out, "out of memory");
+            pg_set_error(error_out, "out of memory");
             return -1;
         }
         free(line);
         return 0;
     }
     if (preview_append_header(patch, "--- /dev/null") != 0) {
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     line = format_alloc("+++ b/%s", path);
     if (!line || preview_append_header(patch, line) != 0) {
         free(line);
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     free(line);
@@ -945,7 +816,7 @@ static int make_added_patch(const char *path, PgDiffPatch *patch,
     }
     patch->hunks = calloc(1, sizeof(PgDiffHunk));
     if (!patch->hunks) {
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     patch->hunk_count = 1;
@@ -958,13 +829,13 @@ static int make_added_patch(const char *path, PgDiffPatch *patch,
     patch->hunks[0].line_count = patch->line_count;
     line = format_alloc("@@ -0,0 +1,%zu @@", patch->line_count);
     if (!line) {
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     patch->hunks[0].header = line;
     if (was_truncated &&
         preview_append_header(patch, "Preview truncated") != 0) {
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     return 0;
@@ -998,7 +869,7 @@ int pg_diff_fetch_patch(const PgDiffOptions *options, const char *path,
     }
     argv = pg_diff_build_patch_argv(options, path, orig_path, &argc);
     if (!argv) {
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     rc = run_git(argv, PG_DIFF_MAX_PATCH_BYTES, &result, "git diff",
@@ -1012,17 +883,17 @@ int pg_diff_fetch_patch(const PgDiffOptions *options, const char *path,
     pg_git_result_free(&result);
     if (rc == -2) {
         pg_diff_patch_free(patch);
-        set_error(error_out, "out of memory while parsing patch");
+        pg_set_error(error_out, "out of memory while parsing patch");
         return -1;
     }
     if (rc == -3) {
         pg_diff_patch_free(patch);
-        set_error(error_out, "patch too large to display");
+        pg_set_error(error_out, "patch too large to display");
         return -1;
     }
     if (rc != 0) {
         pg_diff_patch_free(patch);
-        set_error(error_out, "could not parse patch");
+        pg_set_error(error_out, "could not parse patch");
         return -1;
     }
     return 0;

@@ -42,14 +42,12 @@ CFLAGS += -fsanitize=address,undefined -fno-sanitize-recover=all -O1 -g
 LDFLAGS += -fsanitize=address,undefined
 endif
 
-SRCS := src/main.c src/app.c src/diff_model.c src/diff_query.c \
-        src/event_input.c src/git_process.c src/highlight.c \
-        src/inspect_query.c src/log_model.c src/log_query.c \
-        src/status_model.c src/status_query.c src/text_util.c
 CORE_SRCS := src/app.c src/diff_model.c src/diff_query.c \
-             src/event_input.c src/git_process.c src/highlight.c \
+             src/event_input.c src/git_argv.c src/git_error.c \
+             src/git_process.c src/highlight.c \
              src/inspect_query.c src/log_model.c src/log_query.c \
              src/status_model.c src/status_query.c src/text_util.c
+SRCS := src/main.c $(CORE_SRCS)
 HEADERS := $(wildcard src/*.h)
 
 OBJS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRCS))

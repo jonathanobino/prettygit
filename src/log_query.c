@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "git_argv.h"
+#include "git_error.h"
 #include "git_process.h"
 #include "text_util.h"
 
@@ -31,35 +33,6 @@ void pg_log_options_free(PgLogOptions *options)
     free((void *)options->revisions);
     free((void *)options->pathspecs);
     pg_log_options_init(options);
-}
-
-static void set_error(char **error_out, const char *format, ...)
-{
-    va_list args;
-    va_list copy;
-    int needed;
-    char *buffer;
-
-    if (!error_out) {
-        return;
-    }
-    *error_out = NULL;
-    va_start(args, format);
-    va_copy(copy, args);
-    needed = vsnprintf(NULL, 0, format, copy);
-    va_end(copy);
-    if (needed < 0) {
-        va_end(args);
-        return;
-    }
-    buffer = malloc((size_t)needed + 1);
-    if (!buffer) {
-        va_end(args);
-        return;
-    }
-    vsnprintf(buffer, (size_t)needed + 1, format, args);
-    va_end(args);
-    *error_out = buffer;
 }
 
 /* Strict non-negative decimal integer (digits only). */
@@ -86,21 +59,6 @@ static int parse_count_value(const char *text, long long *out)
     return 0;
 }
 
-static int revision_is_valid(const char *revision)
-{
-    const unsigned char *p;
-
-    if (!revision || revision[0] == '\0' || revision[0] == '-') {
-        return 0;
-    }
-    for (p = (const unsigned char *)revision; *p; p++) {
-        if (*p <= 0x20 || *p == 0x7F) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
 int pg_log_parse_options(int argc, char **argv, int start_index,
                          PgLogOptions *options, char **error_out)
 {
@@ -119,7 +77,7 @@ int pg_log_parse_options(int argc, char **argv, int start_index,
     if (!revisions || !pathspecs) {
         free(revisions);
         free(pathspecs);
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     options->revisions = revisions;
@@ -134,7 +92,7 @@ int pg_log_parse_options(int argc, char **argv, int start_index,
         }
         if (pathspec_mode) {
             if (arg[0] == '\0') {
-                set_error(error_out, "empty pathspec");
+                pg_set_error(error_out, "empty pathspec");
                 pg_log_options_free(options);
                 return -1;
             }
@@ -159,7 +117,7 @@ int pg_log_parse_options(int argc, char **argv, int start_index,
                    strcmp(arg, "-n") == 0) {
             if (i + 1 >= argc ||
                 parse_count_value(argv[i + 1], &value) != 0) {
-                set_error(error_out, "option %s needs a non-negative integer",
+                pg_set_error(error_out, "option %s needs a non-negative integer",
                           arg);
                 pg_log_options_free(options);
                 return -1;
@@ -168,7 +126,7 @@ int pg_log_parse_options(int argc, char **argv, int start_index,
             i++;
         } else if (strncmp(arg, "--max-count=", 12) == 0) {
             if (parse_count_value(arg + 12, &value) != 0) {
-                set_error(error_out,
+                pg_set_error(error_out,
                           "option --max-count needs a non-negative integer");
                 pg_log_options_free(options);
                 return -1;
@@ -176,19 +134,19 @@ int pg_log_parse_options(int argc, char **argv, int start_index,
             options->max_count = value;
         } else if (strncmp(arg, "-n", 2) == 0 && arg[2] != '\0') {
             if (parse_count_value(arg + 2, &value) != 0) {
-                set_error(error_out,
+                pg_set_error(error_out,
                           "option -n needs a non-negative integer");
                 pg_log_options_free(options);
                 return -1;
             }
             options->max_count = value;
         } else if (arg[0] == '-' && arg[1] != '\0') {
-            set_error(error_out, "unsupported option: %s", arg);
+            pg_set_error(error_out, "unsupported option: %s", arg);
             pg_log_options_free(options);
             return -1;
         } else {
-            if (!revision_is_valid(arg)) {
-                set_error(error_out, "invalid revision: %s", arg);
+            if (!pg_revision_is_valid(arg)) {
+                pg_set_error(error_out, "invalid revision: %s", arg);
                 pg_log_options_free(options);
                 return -1;
             }
@@ -216,36 +174,6 @@ int pg_log_page_request(const PgLogOptions *options, size_t offset,
     return 1;
 }
 
-struct argv_builder {
-    char **items;
-    size_t count;
-    size_t cap;
-};
-
-static int builder_push_owned(struct argv_builder *builder, char *string)
-{
-    if (!string) {
-        return -1;
-    }
-    if (builder->count + 1 >= builder->cap) {
-        size_t new_cap = builder->cap ? builder->cap * 2 : 16;
-        char **new_items = realloc(builder->items, new_cap * sizeof(char *));
-        if (!new_items) {
-            free(string);
-            return -1;
-        }
-        builder->items = new_items;
-        builder->cap = new_cap;
-    }
-    builder->items[builder->count++] = string;
-    return 0;
-}
-
-static int builder_push(struct argv_builder *builder, const char *string)
-{
-    return builder_push_owned(builder, strdup(string));
-}
-
 static int builder_push_printf(struct argv_builder *builder,
                                const char *format, ...)
 {
@@ -269,47 +197,12 @@ static int builder_push_printf(struct argv_builder *builder,
     }
     vsnprintf(buffer, (size_t)needed + 1, format, args);
     va_end(args);
-    return builder_push_owned(builder, buffer);
-}
-
-/* Append the NULL terminator slot. */
-static int builder_finish(struct argv_builder *builder)
-{
-    if (builder->count + 1 >= builder->cap) {
-        size_t new_cap = builder->cap ? builder->cap * 2 : 16;
-        char **new_items = realloc(builder->items, new_cap * sizeof(char *));
-        if (!new_items) {
-            return -1;
-        }
-        builder->items = new_items;
-        builder->cap = new_cap;
-    }
-    builder->items[builder->count++] = NULL;
-    return 0;
-}
-
-static void builder_free_all(struct argv_builder *builder)
-{
-    size_t i;
-    for (i = 0; i < builder->count; i++) {
-        free(builder->items[i]);
-    }
-    free(builder->items);
-    builder->items = NULL;
-    builder->count = 0;
-    builder->cap = 0;
+    return pg_builder_push_owned(builder, buffer);
 }
 
 void pg_log_free_argv(char **argv, size_t argc)
 {
-    size_t i;
-    if (!argv) {
-        return;
-    }
-    for (i = 0; i < argc; i++) {
-        free(argv[i]);
-    }
-    free(argv);
+    pg_free_argv(argv, argc);
 }
 
 static int builder_push_scope(struct argv_builder *builder,
@@ -320,28 +213,28 @@ static int builder_push_scope(struct argv_builder *builder,
     /* Default scope is all refs; explicit revisions restrict it unless
      * --all was also given (Git then unions both). */
     if (options->all_flag || options->revision_count == 0) {
-        if (builder_push(builder, "--all") != 0) {
+        if (pg_builder_push(builder, "--all") != 0) {
             return -1;
         }
     }
-    if (options->no_merges && builder_push(builder, "--no-merges") != 0) {
+    if (options->no_merges && pg_builder_push(builder, "--no-merges") != 0) {
         return -1;
     }
     if (options->first_parent &&
-        builder_push(builder, "--first-parent") != 0) {
+        pg_builder_push(builder, "--first-parent") != 0) {
         return -1;
     }
     for (i = 0; i < options->revision_count; i++) {
-        if (builder_push(builder, options->revisions[i]) != 0) {
+        if (pg_builder_push(builder, options->revisions[i]) != 0) {
             return -1;
         }
     }
     if (options->pathspec_count > 0) {
-        if (builder_push(builder, "--") != 0) {
+        if (pg_builder_push(builder, "--") != 0) {
             return -1;
         }
         for (i = 0; i < options->pathspec_count; i++) {
-            if (builder_push(builder, options->pathspecs[i]) != 0) {
+            if (pg_builder_push(builder, options->pathspecs[i]) != 0) {
                 return -1;
             }
         }
@@ -355,17 +248,17 @@ char **pg_log_build_argv(const PgLogOptions *options, size_t offset,
     struct argv_builder builder;
 
     memset(&builder, 0, sizeof(builder));
-    if (builder_push(&builder, "git") != 0 ||
-        builder_push(&builder, "--no-pager") != 0 ||
-        builder_push(&builder, "log") != 0 ||
-        builder_push(&builder, PG_LOG_FORMAT) != 0 ||
-        builder_push(&builder, "--color=never") != 0 ||
-        builder_push(&builder, "--no-ext-diff") != 0 ||
-        builder_push(&builder, "--no-textconv") != 0 ||
-        builder_push(&builder, "--encoding=UTF-8") != 0) {
+    if (pg_builder_push(&builder, "git") != 0 ||
+        pg_builder_push(&builder, "--no-pager") != 0 ||
+        pg_builder_push(&builder, "log") != 0 ||
+        pg_builder_push(&builder, PG_LOG_FORMAT) != 0 ||
+        pg_builder_push(&builder, "--color=never") != 0 ||
+        pg_builder_push(&builder, "--no-ext-diff") != 0 ||
+        pg_builder_push(&builder, "--no-textconv") != 0 ||
+        pg_builder_push(&builder, "--encoding=UTF-8") != 0) {
         goto oom;
     }
-    if (options->graph && builder_push(&builder, "--graph") != 0) {
+    if (options->graph && pg_builder_push(&builder, "--graph") != 0) {
         goto oom;
     }
     if (builder_push_printf(&builder, "--max-count=%zu", requested) != 0) {
@@ -377,14 +270,10 @@ char **pg_log_build_argv(const PgLogOptions *options, size_t offset,
     if (builder_push_scope(&builder, options) != 0) {
         goto oom;
     }
-    if (builder_finish(&builder) != 0) {
-        goto oom;
-    }
-    *argc_out = builder.count - 1;
-    return builder.items;
+    return pg_builder_finish(&builder, argc_out);
 
 oom:
-    builder_free_all(&builder);
+    pg_builder_free_all(&builder);
     return NULL;
 }
 
@@ -393,45 +282,20 @@ char **pg_log_build_count_argv(const PgLogOptions *options, size_t *argc_out)
     struct argv_builder builder;
 
     memset(&builder, 0, sizeof(builder));
-    if (builder_push(&builder, "git") != 0 ||
-        builder_push(&builder, "--no-pager") != 0 ||
-        builder_push(&builder, "rev-list") != 0 ||
-        builder_push(&builder, "--count") != 0) {
+    if (pg_builder_push(&builder, "git") != 0 ||
+        pg_builder_push(&builder, "--no-pager") != 0 ||
+        pg_builder_push(&builder, "rev-list") != 0 ||
+        pg_builder_push(&builder, "--count") != 0) {
         goto oom;
     }
     if (builder_push_scope(&builder, options) != 0) {
         goto oom;
     }
-    if (builder_finish(&builder) != 0) {
-        goto oom;
-    }
-    *argc_out = builder.count - 1;
-    return builder.items;
+    return pg_builder_finish(&builder, argc_out);
 
 oom:
-    builder_free_all(&builder);
+    pg_builder_free_all(&builder);
     return NULL;
-}
-
-/* First line of captured stderr, sanitized and clipped for display. */
-static char *first_error_line(const char *error_output, size_t error_len)
-{
-    size_t length = 0;
-    char *line;
-    char *clean;
-
-    while (length < error_len && error_output[length] != '\n') {
-        length++;
-    }
-    line = malloc(length + 1);
-    if (!line) {
-        return NULL;
-    }
-    memcpy(line, error_output, length);
-    line[length] = '\0';
-    clean = pg_text_clip(line, 240);
-    free(line);
-    return clean;
 }
 
 static int run_and_report(char *const argv[], size_t max_output,
@@ -444,11 +308,11 @@ static int run_and_report(char *const argv[], size_t max_output,
         return 0;
     }
     if (status == PG_GIT_OUTPUT_TOO_LARGE) {
-        set_error(error_out, "%s output exceeded size limit", action);
+        pg_set_error(error_out, "%s output exceeded size limit", action);
     } else if (status == PG_GIT_OUT_OF_MEMORY) {
-        set_error(error_out, "out of memory while running %s", action);
+        pg_set_error(error_out, "out of memory while running %s", action);
     } else {
-        set_error(error_out, "could not run git (is git installed?)");
+        pg_set_error(error_out, "could not run git (is git installed?)");
     }
     return -1;
 }
@@ -459,16 +323,16 @@ static int git_failure_message(const PgGitResult *result, const char *action,
     char *line = NULL;
 
     if (result->error_output && result->error_len > 0) {
-        line = first_error_line(result->error_output, result->error_len);
+        line = pg_first_error_line(result->error_output, result->error_len);
     }
     if (result->signal_number) {
-        set_error(error_out, "%s terminated by signal %d%s%s", action,
+        pg_set_error(error_out, "%s terminated by signal %d%s%s", action,
                   result->signal_number, line ? ": " : "",
                   line ? line : "");
     } else if (line && line[0] != '\0') {
-        set_error(error_out, "%s", line);
+        pg_set_error(error_out, "%s", line);
     } else {
-        set_error(error_out, "%s failed (exit %d)", action,
+        pg_set_error(error_out, "%s failed (exit %d)", action,
                   result->exit_code);
     }
     free(line);
@@ -494,7 +358,7 @@ int pg_log_fetch_page(const PgLogOptions *options, size_t offset,
     }
     argv = pg_log_build_argv(options, offset, requested, &argc);
     if (!argv) {
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     status = run_and_report(argv, PG_LOG_MAX_OUTPUT_BYTES, &result,
@@ -515,12 +379,12 @@ int pg_log_fetch_page(const PgLogOptions *options, size_t offset,
     pg_git_result_free(&result);
     if (status == -2) {
         pg_page_free(page);
-        set_error(error_out, "out of memory while parsing git log output");
+        pg_set_error(error_out, "out of memory while parsing git log output");
         return -1;
     }
     if (status != 0) {
         pg_page_free(page);
-        set_error(error_out, "could not parse git log output");
+        pg_set_error(error_out, "could not parse git log output");
         return -1;
     }
     if (page->commit_count == requested &&
@@ -548,7 +412,7 @@ int pg_log_count_commits(const PgLogOptions *options, long long *count_out,
     *count_out = 0;
     argv = pg_log_build_count_argv(options, &argc);
     if (!argv) {
-        set_error(error_out, "out of memory");
+        pg_set_error(error_out, "out of memory");
         return -1;
     }
     status = run_and_report(argv, 4096, &result, "git rev-list", error_out);
@@ -576,7 +440,7 @@ int pg_log_count_commits(const PgLogOptions *options, long long *count_out,
                                trimmed[length] = '\0', trimmed),
                               &counted) != 0) {
             pg_git_result_free(&result);
-            set_error(error_out, "could not parse git rev-list count");
+            pg_set_error(error_out, "could not parse git rev-list count");
             return -1;
         }
     }
