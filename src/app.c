@@ -242,6 +242,7 @@ typedef struct App_s {
     int scrollbar_grab_offset;
     long long log_total_rows;
     long long diff_total_rows;
+    long long diff_cached_total[2]; /* unified and side-by-side, per patch */
     long long message_total_rows;
 
     int colors_ready;
@@ -1979,6 +1980,7 @@ static void install_diff_job(App *app, DiffJob *job)
     free(app->diff_patch_error);
     app->diff_patch_error = NULL;
     app->diff_patch_loaded = 0;
+    app->diff_cached_total[0] = app->diff_cached_total[1] = -1;
     app->diff_lang = PG_LANG_PLAIN;
     if (job->result == 0) {
         const char *sample = NULL;
@@ -2178,6 +2180,9 @@ static long long diff_display_total(App *app, int sbs)
     if (!app->diff_patch_loaded) {
         return 0;
     }
+    if (app->diff_cached_total[!!sbs] >= 0) {
+        return app->diff_cached_total[!!sbs];
+    }
     total = (long long)diff_rendered_header_count(app);
     if (app->diff_patch.hunk_count == 0 && app->diff_patch.line_count > 0) {
         total += (long long)app->diff_patch.line_count; /* preview lines */
@@ -2199,6 +2204,7 @@ static long long diff_display_total(App *app, int sbs)
     if (app->diff_patch.unsupported_combined) {
         total++;
     }
+    app->diff_cached_total[!!sbs] = total;
     return total;
 }
 
@@ -2789,24 +2795,22 @@ static void jump_diff_hunk(App *app, int forward)
         return;
     }
     diff_geometry(app, &sidebar_w, &diff_x, &diff_w, &tree_visible, &sbs);
+    long long total = (long long)diff_rendered_header_count(app);
     for (h = 0; h < app->diff_patch.hunk_count; h++) {
-        long long total = (long long)diff_rendered_header_count(app);
-        size_t k;
-        for (k = 0; k < h; k++) {
-            const PgDiffHunk *prev = &app->diff_patch.hunks[k];
-            if (sbs) {
-                total += 1 + (long long)pg_diff_sbs_rows(&app->diff_patch, prev);
-            } else {
-                total += 1 + (long long)prev->line_count;
-            }
-        }
+        const PgDiffHunk *hunk = &app->diff_patch.hunks[h];
+
         if (forward && total > app->diff_scroll) {
             found = total;
             break;
         }
-        if (!forward && total < app->diff_scroll) {
+        if (!forward) {
+            if (total >= app->diff_scroll) {
+                break;
+            }
             found = total;
         }
+        total += 1 + (long long)(sbs ? pg_diff_sbs_rows(&app->diff_patch, hunk)
+                                      : hunk->line_count);
     }
     if (found >= 0) {
         app->diff_focus_file = 0;
@@ -2887,6 +2891,7 @@ static void reset_diff_patch_state(App *app)
     free(app->diff_patch_error);
     app->diff_patch_error = NULL;
     app->diff_patch_loaded = 0;
+    app->diff_cached_total[0] = app->diff_cached_total[1] = -1;
     app->diff_lang = PG_LANG_PLAIN;
 }
 
@@ -4392,7 +4397,7 @@ static void draw_diff_unified(App *app, int pane_x, int pane_w, int visible)
             new_width = nw;
         }
     }
-    for (i = 0; i < app->diff_patch.header_count; i++) {
+    for (i = 0; i < app->diff_patch.header_count && y < visible; i++) {
         if (is_standard_diff_header(app->diff_patch.header_lines[i])) {
             continue;
         }
@@ -4414,7 +4419,7 @@ static void draw_diff_unified(App *app, int pane_x, int pane_w, int visible)
                 app->diff_patch.lines[app->diff_patch.line_count - 1].new_no);
         }
         pg_highlight_init_state(&preview_state);
-        for (i = 0; i < app->diff_patch.line_count; i++) {
+        for (i = 0; i < app->diff_patch.line_count && y < visible; i++) {
             const PgDiffLine *line = &app->diff_patch.lines[i];
             PgLexState before = preview_state;
             lex_advance_discard(app, line->text, &preview_state);
@@ -4449,7 +4454,7 @@ static void draw_diff_unified(App *app, int pane_x, int pane_w, int visible)
             display++;
         }
     }
-    for (i = 0; i < app->diff_patch.hunk_count; i++) {
+    for (i = 0; i < app->diff_patch.hunk_count && y < visible; i++) {
         const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
         PgLexState state;
         size_t j;
@@ -4462,11 +4467,11 @@ static void draw_diff_unified(App *app, int pane_x, int pane_w, int visible)
         }
         display++;
         pg_highlight_init_state(&state);
-        if (hunk_end_display < app->diff_scroll) {
+        if (hunk_end_display <= app->diff_scroll) {
             display += (long long)hunk->line_count;
             continue;
         }
-        for (j = 0; j < hunk->line_count; j++) {
+        for (j = 0; j < hunk->line_count && y < visible; j++) {
             const PgDiffLine *line =
                 &app->diff_patch.lines[hunk->first_line + j];
             int in_view = display >= app->diff_scroll && y < visible;
@@ -4643,7 +4648,7 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w, int visible)
             new_width = nw;
         }
     }
-    for (i = 0; i < app->diff_patch.header_count; i++) {
+    for (i = 0; i < app->diff_patch.header_count && y < visible; i++) {
         if (is_standard_diff_header(app->diff_patch.header_lines[i])) {
             continue;
         }
@@ -4654,7 +4659,7 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w, int visible)
         }
         display++;
     }
-    for (i = 0; i < app->diff_patch.hunk_count; i++) {
+    for (i = 0; i < app->diff_patch.hunk_count && y < visible; i++) {
         const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
         PgLexState old_state;
         PgLexState new_state;
@@ -4684,6 +4689,15 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w, int visible)
             int in_view = screen_y >= app->diff_top_offset && screen_y < visible;
             int bg = diff_bg_for_kind(kind);
 
+            /* A later addition can still align with a visible deletion. */
+            if (screen_y >= visible) {
+                long long limit = app->diff_scroll + visible - app->diff_top_offset;
+                if (display + (long long)layout.old_next >= limit &&
+                    display + (long long)layout.new_next >= limit) {
+                    break;
+                }
+                continue;
+            }
             if (kind == PG_DIFF_LINE_MARKER) {
                 if (in_view && old_end >= pane_x) {
                     draw_segment(screen_y, old_end, pane_x + left_w - old_end,
