@@ -81,6 +81,19 @@ Acceptance criteria:
 - [x] Polish the log view UI: day-grouping header prominence and a readable hardcoded date format (e.g. Dec 15, 2026) independent of locale, graph gutter noise on linear history, selected-row/hash contrast, decoration emphasis, and footer balance between transient status messages and persistent hints, across graph/day-grouped/narrow modes.
 - [ ] Verify responsive layouts, keyboard/mouse parity, light/dark themes, terminal restoration and affected benchmarks; no repository mutation.
 
+## v0.7 — Internal consolidation
+
+Acceptance criteria:
+- [ ] Use C17 atomics for worker cancellation.
+- [ ] Share Git argument construction, revision validation and error formatting.
+- [ ] Report allocation failures when rebuilding status and diff rows.
+- [ ] Share side-by-side layout calculations across navigation, search and rendering.
+- [ ] Avoid repeated hunk scans and unnecessary offscreen highlighting.
+- [ ] Extract scrollbar and theme code.
+- [ ] Isolate patch worker ownership and cleanup.
+- [ ] Separate view rendering from navigation.
+- [ ] Run regression and sanitizer checks and record comparable before/after release benchmarks under benchmarks/.
+
 ## v1.0 — Public release
 
 Acceptance criteria:
