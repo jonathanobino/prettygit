@@ -159,6 +159,10 @@ class PtySession:
         self.set_winsize(cols, lines)
         self.original_termios = termios.tcgetattr(self.slave)
         env = base_env(env_extra)
+        # macOS ncurses needs UTF-8 for glyph assertions. An inherited
+        # LC_ALL=C would override the fixture's LANG.
+        if sys.platform == "darwin" and "LC_ALL" not in (env_extra or {}):
+            env["LC_ALL"] = env["LANG"]
         self.proc = subprocess.Popen(
             [BIN] + list(args),
             cwd=cwd,
