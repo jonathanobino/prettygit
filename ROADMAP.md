@@ -1,0 +1,79 @@
+# PrettyGit — Roadmap
+
+Each milestone is independently usable and verified. Do not implement later milestones until requested. Acceptance criteria are requirements, not completed work. See SPEC.md for detailed behavior and proposed budgets.
+
+## v0.1 — Native log MVP
+
+Deliver a small executable using C17, ncurses, Make and Git CLI. Reproduce the validated Zsh log UX, with two lines per commit and no day grouping. Establish resource measurements before adding more views.
+
+Acceptance criteria:
+- [x] Builds on macOS with existing Apple Command Line Tools and system ncurses; build flags support Linux ncursesw. No additional application dependencies.
+- [x] `prettygit` and `prettygit log` open a two-line history view; graph is off by default. Default history includes all refs, explicit revisions restrict scope.
+- [x] Support `--graph`, `--all`, `-n`, `--no-merges`, `--first-parent`, and documented revision/pathspec handling. Graph mode preserves real connector lines. Unsupported options fail explicitly.
+- [ ] Keyboard and mouse/trackpad scrolling work; resize, selection, clipping and small terminals are handled without display corruption. Verify in Ghostty.
+- [x] `r` refreshes local history; `q` exits and restores terminal state. Empty/unborn repositories and errors have clear states.
+- [x] Load at most the initial 500 commits by default; implement explicit bounded paging for additional history and loaded-metadata search, respecting `-n`.
+- [x] Unit/integration tests cover framing, unusual text, revision scope, subprocess failures and read-only behavior. ASan/UBSan checks pass for exercised paths.
+- [x] Publish baseline release-binary size, RSS, startup and idle CPU measurements on a reproducible fixture. Record any target misses.
+- [ ] Optional day grouping via `--group-by-day`
+  and the `d` key. Render compact local-date headers
+  without changing commit ordering, selection,
+  pagination or memory budgets. Disabled by default.
+
+## v0.2 — Status
+
+Deliver the second read-only view, reusing shared rendering and event handling.
+
+Acceptance criteria:
+- [ ] `prettygit status` displays branch/upstream and staged, unstaged, untracked and conflicted entries, including files in multiple groups.
+- [ ] Parse porcelain v2 NUL output accurately, including rename records and unusual filenames.
+- [ ] Grouped file tree/list, mouse and keyboard navigation, search, responsive layout and manual refresh work.
+- [ ] Handle clean, detached and unborn repositories; no staging, index writes or fetching.
+- [ ] Add focused status parser and integration tests; measure large file-list memory use and report limits.
+- [ ] Status-to-diff navigation is deferred until the shared diff engine is available; do not expose a broken action.
+
+## v0.3 — Diff engine and file browser
+
+Deliver the main alternative to Hunk.
+
+Acceptance criteria:
+- [ ] `prettygit diff`, `diff --staged`, `diff --cached`, revision comparisons and pathspecs produce the corresponding native Git diff scope.
+- [ ] File tree loads independently of patches; selection loads the requested file only. File/hunk navigation works with keyboard and mouse.
+- [ ] Unified and side-by-side views show correct line numbers, hunks and semantic addition/deletion styles; layout responds to resize.
+- [ ] Language syntax highlighting is enabled by default in both diff layouts, with automatic detection and required initial language coverage defined in SPEC.md §7.1. Syntax colors remain distinguishable from addition/deletion styles.
+- [ ] Highlighting is incremental, active-file-only and bounded; multiline context is handled where available. Light/dark palettes, a disable toggle and unsupported-language fallback work.
+- [ ] Focused highlighting tests and release benchmarks with highlighting on/off verify correctness, responsiveness and existing memory budgets. Missing required coverage is a milestone blocker, not an optional omission.
+- [ ] Handle binary, rename, delete, mode-change, no-newline and long-line cases without terminal corruption.
+- [ ] Slow requests are cancellable, stale results are discarded, children are reaped and the UI remains responsive. No busy loop in idle.
+- [ ] Patch caches, model and input buffers have enforced limits with explicit truncated/partial states. Large patch stress tests and repeated navigation do not cause unbounded memory growth.
+- [ ] Status entries open the correct staged/unstaged file diff or bounded read-only untracked preview; conflicts remain read-only.
+- [ ] Tests cover parsing, line alignment, path safety, cancellation and budget enforcement; benchmark large changesets and record results.
+
+## v0.4 — Commit inspector and unified navigation
+
+Acceptance criteria:
+- [ ] Click/Enter in log opens the exact commit via full object ID; `prettygit show <revision>` opens the same inspector.
+- [ ] Show metadata, full message access and changed files. Reuse the existing diff engine and file tree.
+- [ ] Root commits and first-parent merge diffs are correct and clearly labeled.
+- [ ] Esc restores previous selection and scroll position; log/status/diff shortcuts switch views without unnecessary reloads.
+- [ ] Search, refresh and responsive layouts are consistent across implemented views.
+- [ ] Add focused integration tests for transitions, merge/root commits, stale results and resource cleanup. Compare resource measurements against earlier milestones.
+
+## v0.5 — Polish and optional Git integration
+
+Acceptance criteria:
+- [ ] Improve continuous cross-file navigation without preloading all patches.
+- [ ] Refine syntax highlighting coverage and theme readability where justified by feedback and measurements; retain v0.3 highlighting and resource guarantees.
+- [ ] Document direct command usage and exact supported options. Add optional pager or shell integration only with a clear input/context contract; refresh must never guess original Git arguments.
+- [ ] No changes to global Git config without explicit user action; no interference with piped/machine-readable Git commands.
+- [ ] Verify keyboard/mouse parity, theme fallback, terminal restoration and responsive layouts. Fix measured bottlenecks before adding cosmetic features.
+
+## v1.0 — Public release
+
+Acceptance criteria:
+- [ ] CI builds and runs appropriate tests on macOS and Linux; sanitizer checks and representative benchmarks are documented.
+- [ ] Validate Ghostty on macOS and at least one Linux terminal, including Unicode, mouse, resize, error handling and terminal restoration.
+- [ ] Document memory limits, measurements, dependencies, supported Git versions/options and known limitations. Targets are either met or deviations are explicitly accepted.
+- [ ] Publish native release archives and checksums; provide install/uninstall instructions and a Homebrew formula where practical.
+- [ ] Confirm project/executable name availability and copyright holder; add the MIT LICENSE before publication.
+- [ ] No known high-severity memory safety or repository mutation defects in supported workflows.

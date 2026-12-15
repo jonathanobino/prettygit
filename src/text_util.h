@@ -1,0 +1,32 @@
+#ifndef PRETTYGIT_TEXT_UTIL_H
+#define PRETTYGIT_TEXT_UTIL_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <wchar.h>
+
+/* Sanitize a UTF-8 string for display: control characters and invalid
+ * UTF-8 sequences become '?', tabs become a single space.
+ * Returns a newly allocated string ("" for NULL input), or NULL on OOM. */
+char *pg_text_sanitize(const char *input);
+
+/* Display width of a string under the same sanitization rules. */
+size_t pg_text_width(const char *input);
+
+/* Sanitized copy clipped to max_width cells, on code-point boundaries.
+ * Appends an ellipsis when truncated. max_width == 0 yields "". */
+char *pg_text_clip(const char *input, size_t max_width);
+
+/* Convert a (valid UTF-8) string to a wide string, locale independently.
+ * Invalid bytes become L'?'. Returns newly allocated buffer or NULL. */
+wchar_t *pg_text_to_wide(const char *input);
+
+/* Format a commit timestamp relative to now, e.g. "48 minutes ago". */
+void pg_format_relative_time(long long timestamp, long long now,
+                             char *buf, size_t buf_size);
+
+/* ASCII case-insensitive substring test. Empty needle matches. */
+int pg_ascii_case_insensitive_contains(const char *haystack,
+                                       const char *needle);
+
+#endif

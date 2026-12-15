@@ -1,0 +1,347 @@
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+
+#include "git_process.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char **environ;
+
+static const char *const forced_env[] = {
+    "GIT_OPTIONAL_LOCKS=0",
+    "GIT_TERMINAL_PROMPT=0",
+    "GIT_NO_LAZY_FETCH=1",
+    "GIT_PAGER=cat",
+};
+
+static int env_name_matches(const char *entry, const char *name)
+{
+    size_t name_len = strlen(name);
+    return strncmp(entry, name, name_len) == 0 && entry[name_len] == '=';
+}
+
+/* Build an environment array: inherited variables except the forced names,
+ * followed by the forced values. Only the array is allocated. */
+static char **build_child_env(size_t *count_out)
+{
+    static const char *const forced_names[] = {
+        "GIT_OPTIONAL_LOCKS", "GIT_TERMINAL_PROMPT", "GIT_NO_LAZY_FETCH",
+        "GIT_PAGER",
+    };
+    size_t inherited = 0;
+    size_t total;
+    size_t i;
+    size_t out_index = 0;
+    char **env;
+
+    while (environ && environ[inherited]) {
+        inherited++;
+    }
+    total = inherited + (sizeof(forced_env) / sizeof(forced_env[0])) + 1;
+    env = malloc(total * sizeof(char *));
+    if (!env) {
+        return NULL;
+    }
+    for (i = 0; i < inherited; i++) {
+        size_t n;
+        int skip = 0;
+        for (n = 0; n < sizeof(forced_names) / sizeof(forced_names[0]); n++) {
+            if (env_name_matches(environ[i], forced_names[n])) {
+                skip = 1;
+                break;
+            }
+        }
+        if (!skip) {
+            env[out_index++] = environ[i];
+        }
+    }
+    for (i = 0; i < sizeof(forced_env) / sizeof(forced_env[0]); i++) {
+        env[out_index++] = (char *)forced_env[i];
+    }
+    env[out_index] = NULL;
+    *count_out = out_index;
+    return env;
+}
+
+struct capture {
+    char *data;
+    size_t len;
+    size_t cap;
+};
+
+/* Append; returns 0 or -1 on OOM. */
+static int capture_append(struct capture *capture, const char *bytes,
+                          size_t count)
+{
+    if (capture->len + count + 1 > capture->cap) {
+        size_t new_cap = capture->cap ? capture->cap : 256;
+        char *new_data;
+        while (new_cap < capture->len + count + 1) {
+            if (new_cap > (size_t)-1 / 2) {
+                return -1;
+            }
+            new_cap *= 2;
+        }
+        new_data = realloc(capture->data, new_cap);
+        if (!new_data) {
+            return -1;
+        }
+        capture->data = new_data;
+        capture->cap = new_cap;
+    }
+    memcpy(capture->data + capture->len, bytes, count);
+    capture->len += count;
+    capture->data[capture->len] = '\0';
+    return 0;
+}
+
+static void close_fd(int fd)
+{
+    if (fd >= 0) {
+        close(fd);
+    }
+}
+
+void pg_git_result_init(PgGitResult *result)
+{
+    memset(result, 0, sizeof(*result));
+}
+
+void pg_git_result_free(PgGitResult *result)
+{
+    if (!result) {
+        return;
+    }
+    free(result->output);
+    free(result->error_output);
+    pg_git_result_init(result);
+}
+
+int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
+               PgGitResult *result)
+{
+    int output_pipe[2] = {-1, -1};
+    int error_pipe[2] = {-1, -1};
+    posix_spawn_file_actions_t actions;
+    char **child_env = NULL;
+    size_t child_env_count = 0;
+    pid_t pid = 0;
+    int spawn_status;
+    struct capture out_capture;
+    struct capture err_capture;
+    int out_open = 1;
+    int err_open = 1;
+    int too_large = 0;
+    int out_of_memory = 0;
+    int io_error = 0;
+    char chunk[8192];
+
+    pg_git_result_init(result);
+    out_capture.data = NULL;
+    out_capture.len = 0;
+    out_capture.cap = 0;
+    err_capture.data = NULL;
+    err_capture.len = 0;
+    err_capture.cap = 0;
+
+    if (!argv || !argv[0]) {
+        return PG_GIT_SPAWN_FAILED;
+    }
+    if (pipe(output_pipe) != 0 || pipe(error_pipe) != 0) {
+        close_fd(output_pipe[0]);
+        close_fd(output_pipe[1]);
+        close_fd(error_pipe[0]);
+        close_fd(error_pipe[1]);
+        return PG_GIT_SPAWN_FAILED;
+    }
+
+    child_env = build_child_env(&child_env_count);
+    if (!child_env) {
+        close_fd(output_pipe[0]);
+        close_fd(output_pipe[1]);
+        close_fd(error_pipe[0]);
+        close_fd(error_pipe[1]);
+        return PG_GIT_OUT_OF_MEMORY;
+    }
+
+    if (posix_spawn_file_actions_init(&actions) != 0) {
+        free(child_env);
+        close_fd(output_pipe[0]);
+        close_fd(output_pipe[1]);
+        close_fd(error_pipe[0]);
+        close_fd(error_pipe[1]);
+        return PG_GIT_SPAWN_FAILED;
+    }
+    posix_spawn_file_actions_adddup2(&actions, output_pipe[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, error_pipe[1], STDERR_FILENO);
+    if (output_pipe[0] > STDERR_FILENO) {
+        posix_spawn_file_actions_addclose(&actions, output_pipe[0]);
+    }
+    if (output_pipe[1] > STDERR_FILENO) {
+        posix_spawn_file_actions_addclose(&actions, output_pipe[1]);
+    }
+    if (error_pipe[0] > STDERR_FILENO) {
+        posix_spawn_file_actions_addclose(&actions, error_pipe[0]);
+    }
+    if (error_pipe[1] > STDERR_FILENO) {
+        posix_spawn_file_actions_addclose(&actions, error_pipe[1]);
+    }
+    spawn_status = posix_spawnp(&pid, argv[0], &actions, NULL, argv, child_env);
+    posix_spawn_file_actions_destroy(&actions);
+    free(child_env);
+    close_fd(output_pipe[1]);
+    close_fd(error_pipe[1]);
+    if (spawn_status != 0) {
+        close_fd(output_pipe[0]);
+        close_fd(error_pipe[0]);
+        return PG_GIT_SPAWN_FAILED;
+    }
+
+    while (out_open || err_open) {
+        struct pollfd fds[2];
+        nfds_t nfds = 0;
+        size_t out_index = 0;
+        size_t err_index = 0;
+        int poll_status;
+
+        if (out_open) {
+            out_index = nfds;
+            fds[nfds].fd = output_pipe[0];
+            fds[nfds].events = POLLIN;
+            fds[nfds].revents = 0;
+            nfds++;
+        }
+        if (err_open) {
+            err_index = nfds;
+            fds[nfds].fd = error_pipe[0];
+            fds[nfds].events = POLLIN;
+            fds[nfds].revents = 0;
+            nfds++;
+        }
+        poll_status = poll(fds, nfds, -1);
+        if (poll_status < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            io_error = 1;
+            kill(pid, SIGKILL);
+            break;
+        }
+        if (out_open && (fds[out_index].revents & (POLLIN | POLLHUP | POLLERR))) {
+            ssize_t count = read(output_pipe[0], chunk, sizeof(chunk));
+            if (count > 0) {
+                if (!too_large && !out_of_memory) {
+                    if (out_capture.len + (size_t)count > max_output) {
+                        too_large = 1;
+                        kill(pid, SIGKILL);
+                    } else if (capture_append(&out_capture, chunk,
+                                               (size_t)count) != 0) {
+                        out_of_memory = 1;
+                        kill(pid, SIGKILL);
+                    }
+                }
+            } else if (count == 0) {
+                out_open = 0;
+                close_fd(output_pipe[0]);
+                output_pipe[0] = -1;
+            } else if (errno != EINTR) {
+                out_open = 0;
+                close_fd(output_pipe[0]);
+                output_pipe[0] = -1;
+                io_error = 1;
+            }
+        }
+        if (err_open && (fds[err_index].revents & (POLLIN | POLLHUP | POLLERR))) {
+            ssize_t count = read(error_pipe[0], chunk, sizeof(chunk));
+            if (count > 0) {
+                if (!out_of_memory && err_capture.len < max_error) {
+                    size_t room = max_error - err_capture.len;
+                    size_t take = (size_t)count < room ? (size_t)count : room;
+                    if (capture_append(&err_capture, chunk, take) != 0) {
+                        out_of_memory = 1;
+                        kill(pid, SIGKILL);
+                    }
+                    if ((size_t)count > room) {
+                        result->error_truncated = 1;
+                    }
+                } else {
+                    result->error_truncated = 1;
+                }
+            } else if (count == 0) {
+                err_open = 0;
+                close_fd(error_pipe[0]);
+                error_pipe[0] = -1;
+            } else if (errno != EINTR) {
+                err_open = 0;
+                close_fd(error_pipe[0]);
+                error_pipe[0] = -1;
+                io_error = 1;
+            }
+        }
+    }
+    close_fd(output_pipe[0]);
+    close_fd(error_pipe[0]);
+
+    {
+        int status = 0;
+        pid_t waited;
+        do {
+            waited = waitpid(pid, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+        if (waited == pid) {
+            if (WIFEXITED(status)) {
+                result->exit_code = WEXITSTATUS(status);
+                result->exit_code_valid = 1;
+            } else if (WIFSIGNALED(status)) {
+                result->signal_number = WTERMSIG(status);
+            }
+        }
+    }
+
+    /* Guarantee NUL-terminated captures even when nothing was read. */
+    if (!out_capture.data) {
+        out_capture.data = malloc(1);
+        if (out_capture.data) {
+            out_capture.data[0] = '\0';
+        } else if (!too_large) {
+            out_of_memory = 1;
+        }
+    }
+    if (!err_capture.data) {
+        err_capture.data = malloc(1);
+        if (err_capture.data) {
+            err_capture.data[0] = '\0';
+        } else if (!too_large) {
+            out_of_memory = 1;
+        }
+    }
+    result->output = too_large ? NULL : out_capture.data;
+    if (too_large) {
+        free(out_capture.data);
+        result->output_len = 0;
+    } else {
+        result->output_len = out_capture.len;
+    }
+    result->error_output = err_capture.data;
+    result->error_len = err_capture.len;
+
+    if (out_of_memory) {
+        return PG_GIT_OUT_OF_MEMORY;
+    }
+    if (too_large) {
+        return PG_GIT_OUTPUT_TOO_LARGE;
+    }
+    if (io_error && !result->exit_code_valid && !result->signal_number) {
+        return PG_GIT_SPAWN_FAILED;
+    }
+    return PG_GIT_OK;
+}

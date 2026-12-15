@@ -1,0 +1,195 @@
+# PrettyGit — Specification
+
+Status: proposed implementation contract. See ROADMAP.md for delivery order.
+
+## 1. Product and scope
+
+PrettyGit is an interactive terminal Git viewer for large repositories. It unifies log, status, diff and commit inspection in one native executable. Read-only behavior, low resource usage and a minimal responsive UI are first-class requirements.
+
+Non-goals: staging, commits, checkout, fetch/pull/push, merge/rebase, conflict resolution, repository management, AI integration, desktop/web UI, background services, and full Git CLI emulation. No GitHub account or network access is required.
+
+## 2. Platform and build
+
+- C17 with POSIX APIs; Apple Clang and GCC/Clang on Linux.
+- System ncurses with wide-character APIs. Detect the appropriate library (`ncurses` or `ncursesw`) at build time or support explicit overrides. Do not assume the same link flags on all systems.
+- Makefile compatible with GNU Make 3.81. No mandatory third-party package manager, framework, or runtime beyond Git and ncurses.
+- Use locale-aware wide-character rendering (`setlocale`, wide ncurses APIs). Handle emoji and combining characters safely; exact grapheme width may depend on the terminal and system libraries.
+- Support common UTF-8 terminals, primarily Ghostty on macOS, and standard Linux terminals. Respect TERM and terminal color capabilities. Restore terminal state on exit, errors and handled interrupts.
+- Build targets: `make`, `make run`, `make test`, `make sanitize`, `make bench`, `make release`, `make clean`, `make install`. Support CC, CFLAGS, CPPFLAGS, LDFLAGS, PREFIX and DESTDIR overrides where applicable.
+
+## 3. CLI contract
+
+| Command | Behavior |
+| --- | --- |
+| `prettygit` / `prettygit log` | History across refs by default, graph off |
+| `prettygit log HEAD` | History for an explicit revision; do not implicitly add `--all` |
+| `prettygit log --all` | History across refs |
+| `prettygit log --graph` | Show commit topology |
+| `prettygit log --group-by-day` | Group commits by local calendar day |
+| `prettygit log -n 100` | At most 100 commits |
+| `prettygit log --no-merges` | Exclude merge commits |
+| `prettygit log --first-parent` | Follow first parents |
+| `prettygit status` | Index and working tree state |
+| `prettygit diff` | Unstaged tracked changes |
+| `prettygit diff --staged` / `--cached` | Staged changes |
+| `prettygit diff main...HEAD` | Native Git three-dot diff semantics |
+| `prettygit diff A B` / `A..B` | Native Git two-endpoint diff semantics |
+| `prettygit show HEAD` | Inspect the given commit |
+| `prettygit --help` / `--version` | Plain output; no TUI |
+
+Support `--` pathspec separation for log and diff. Initially accept only explicitly implemented options and reject unsupported ones with a useful error rather than silently ignoring them. Document supported flags. Never pass arbitrary flags through to Git: options such as output-file, external diff or configuration overrides could defeat read-only behavior or parser assumptions.
+
+Use the current repository/worktree from Git discovery, including invocation from subdirectories. Preserve Git revision/range semantics. No interactive UI when there is no usable terminal: exit cleanly with an explanation (pager mode may define a separate non-interactive fallback). Return nonzero on errors. Empty repositories should have a useful empty state.
+
+## 4. Shared interaction and layout
+
+| Input | Action |
+| --- | --- |
+| Up/Down, k/j | Navigate or scroll focused pane |
+| Mouse wheel / trackpad | Scroll pane under pointer |
+| Click | Select/open relevant item, depending on view |
+| Enter | Open selected commit or file |
+| PageUp/PageDown, b/Space | Page navigation |
+| Home/End | First/last item |
+| r | Refresh current view from local Git state; no fetch |
+| / | Search current view |
+| n/N | Next/previous match |
+| 1/2/3 | Switch log/status/diff |
+| Tab / Shift-Tab | Cycle pane focus |
+| g | Toggle graph in log |
+| d | Toggle day grouping in log |
+| t | Toggle file tree in diff/inspector |
+| s | Toggle unified/side-by-side in diff |
+| Esc | Back, close overlay or cancel search |
+| ? | Context-aware help |
+| q | Exit |
+
+Keep the visible selection and scroll position stable across resize and refresh when the item still exists. Do not refresh unrelated views on every action. Use keyboard equivalents for all mouse actions; handle terminal mouse support differences gracefully. Footer shows relevant shortcuts, errors and loading states without covering content.
+
+Use terminal-default background, limited semantic colors (add/delete/selection/metadata), and readable monochrome fallbacks. No mandatory borders or decorative panels. Do not emit untrusted terminal control sequences from repository content. Sanitize control characters before rendering, without altering paths passed to Git.
+
+Responsive defaults (columns): below 80, one pane with a toggleable tree; 80–139, sidebar plus unified diff; 140 or more, sidebar plus side-by-side diff. Respect manual layout overrides when viable; fall back gracefully when space is insufficient. Support very small terminals without crashes or negative dimensions.
+
+## 5. Log
+
+Default: graph off, all refs, newest-first Git history, first 500 commits at most. Fetch further history on demand only when not constrained by an explicit `-n` limit. Do not promise constant memory if retaining all previously loaded pages; use a bounded page window or evict old pages. Graph mode may use native Git graph output with a separate bounded representation that retains connector lines and commit association. Clearly distinguish graph rows from commit rows. Preserve revision ordering and consistent pagination for the selected mode.
+
+Each commit uses exactly two content lines, with an optional blank separator.
+
+Day grouping is disabled by default and can be enabled via `--group-by-day` or toggled with `d`. Render compact, non-selectable date headers whenever the local calendar day changes, using the commit's committer timestamp. Preserve Git ordering, selection, search, pagination and scroll position across toggles and resize. Support grouping with and without graph mode. Include header rows in viewport calculations without introducing additional Git queries or exceeding existing memory budgets.
+
+```text
+feat(core): add responsive layout                         cb1c41f3
+  Alex · 48 minutes ago · (HEAD -> feature/layout)
+
+fix(ui): handle resize                                    00d6ed05
+  Alex · 1 hour ago
+```
+
+First line: subject and short hash (right aligned when space allows). Second line: author, relative date and ref decorations. Truncate safely with an ellipsis where needed; prioritize subject readability. Keep the full object ID internally for selection, refresh and inspection. No wrap by default. Highlight the selected commit subtly.
+
+Click or Enter opens the commit inspector. Back restores the log position. Search initially operates on loaded metadata (subject, author, hash, refs), with scope indicated in the UI. Do not imply repository-wide search if it is not implemented.
+
+## 6. Status
+
+Show branch (including detached/unborn HEAD), upstream and ahead/behind counts when available. Group entries as staged, unstaged, untracked and conflicted. A file may appear in multiple groups if index and worktree changes differ. Display adds, modifications, deletions, renames, copies and conflicts accurately; ignored files are excluded by default.
+
+Provide a navigable, collapsible file tree or grouped file list. Selecting a staged entry opens the staged diff for that file; selecting an unstaged entry opens its worktree diff. Untracked files may be previewed as bounded read-only text, clearly labeled as untracked. Binary files show metadata, not raw content. Conflicts show an explicit status and available read-only detail; never resolve them. Refresh must not stage anything or write the index.
+
+## 7. Diff and commit inspector
+
+Use one shared diff engine for unstaged, staged, revision comparisons and commit inspection. File list/tree is populated before loading patch content. Support file selection by click or keyboard, collapsible directories, status markers, change counts when available, and navigation to previous/next file or hunk. Load only selected/requested patches. Continuous navigation across files is desirable, but do not preload every patch to achieve it.
+
+Unified view: old/new line numbers, hunk headers, context, additions and deletions. Side-by-side view: align old/new change blocks with empty placeholders as needed; line pairing is visual, not a semantic code-matching guarantee. Support horizontal scrolling or safe clipping of long lines, configurable wrapping only if implemented correctly, and visible binary/rename/mode-change/no-newline markers.
+
+Commit inspector header: full subject, author, date, hash and refs; full message accessible separately if long. Show parent(s) and changed files. For merges, compare against first parent by default and label this explicitly; parent selection may be added later. For root commits, compare against the empty tree using Git's root handling, not a hardcoded SHA-1-only tree ID. Use the same diff engine as standalone diff.
+
+### 7.1 Language syntax highlighting (required)
+
+Language-aware syntax highlighting is a core requirement of the diff engine, enabled by default from v0.3 and shared by the commit inspector. Coloring additions and deletions alone is not sufficient.
+
+- Automatically detect language using the file path/extension and, where useful, a bounded content sample. Initial required coverage: TypeScript, TSX, JavaScript, JSX, JSON, HTML, CSS/SCSS, C/C++, Python, shell, YAML and Markdown. Document supported languages and lexical limitations; full semantic parsing is not required.
+- Highlight keywords, strings, comments, numbers, and other relevant token classes. Preserve distinct syntax foregrounds and semantic addition/deletion indicators in both unified and side-by-side layouts. Support readable light/dark terminal palettes and reduced-color fallbacks.
+- Use lightweight incremental lexical highlighting, not a full AST or repository-wide indexing. Keep lexer state separately for old/new content where necessary. Handle multiline tokens when sufficient context is available; use a bounded context strategy and degrade gracefully when omitted hunk context prevents reliable classification.
+- Highlight only the active file on demand, prioritizing visible lines. Bound work per update, token storage, lexer checkpoints and caches; cancel or discard superseded requests. Count highlighting allocations within the existing diff memory budget, not as an additional unbounded cache. Never preload or tokenize every changed file.
+- Provide a user-controlled toggle to disable language highlighting; preserve semantic diff colors and line numbers. Unsupported languages fall back to semantic diff coloring without errors.
+- Keep C17/system ncurses/Git as the approved stack. No additional libraries, executables or runtimes without approval. If the required coverage or performance cannot be achieved with the approved stack, report the blocker and propose a measured alternative rather than silently dropping the feature.
+- Verify representative language fixtures, multiline state, both diff layouts, unknown languages, long lines, terminal safety and bounded resource use. Benchmark highlighting enabled versus disabled; report actual results against section 10. Highlighting must not block input or compromise read-only behavior.
+
+## 8. Architecture
+
+Suggested module boundaries (adjust only when justified):
+
+```text
+src/
+  main.c              # CLI, setup and shutdown
+  app.c               # Application state and view navigation
+  event.c             # Input, resize and worker notifications
+  git/
+    process.c         # Safe Git subprocess lifecycle
+    repository.c      # Repository discovery
+    log.c             # History queries and parsing
+    status.c          # Status queries and parsing
+    diff.c            # File metadata and patch queries
+  model/              # Owned commit, file, hunk and page data
+  ui/
+    layout.c          # Shared responsive layout
+    log_view.c
+    status_view.c
+    diff_view.c       # Shared with commit inspector
+    highlight.c       # Bounded language-aware token styling (module placement may vary)
+    file_tree.c
+    theme.c
+    text.c            # Unicode-safe clipping and sanitization
+  util/               # Small reusable allocation/buffer helpers
+include/              # Public module interfaces if useful
+tests/
+benchmarks/
+Makefile
+```
+
+Keep Git process/parsing code independent of ncurses. Keep rendering free of blocking Git calls. View state and resource ownership must be explicit. Avoid a general-purpose UI framework or speculative abstraction layers.
+
+## 9. Git backend and correctness
+
+- Execute Git with argv-based `posix_spawnp` or `fork`/`exec`; never use `system`, `popen` with assembled shell strings, or shell interpolation. Use explicit supported arguments and validated revisions/pathspec boundaries; protect against option injection.
+- Use `git --no-pager`, disable optional locking (`GIT_OPTIONAL_LOCKS=0`) and prevent interactive prompts. Use `--no-ext-diff`, `--no-textconv` and explicit color/format options where applicable. Do not run external helpers for previews. No network-triggering operations; consider partial-clone missing-object behavior and disable lazy fetch where supported. Fail visibly when required data is unavailable locally.
+- Read structured machine output: explicit log format with robust field framing, `status --porcelain=v2 -z --branch`, and NUL-delimited name/status or numstat output. Parse rename/copy multi-path records correctly. Do not parse human-oriented status text or assume paths have no spaces, newlines or leading dashes.
+- Handle SHA-1 and SHA-256 IDs without fixed full-hash length assumptions. Use full IDs for commit identity. Do not trust ref names, messages, file paths or escape sequences.
+- Handle root/merge commits, empty repositories, shallow clones, detached HEAD, worktrees, submodules, missing objects, permission failures and Git subprocess failures. Use explicit empty/error states instead of misleading output.
+- Drain stdout/stderr without deadlock; limit captured errors; handle partial reads and interrupted syscalls. Cancel obsolete jobs and reap child processes. If using threads, keep ncurses on the UI thread, use bounded queues, and discard stale results by request ID.
+- Do not change repo files, index, refs, config or remote state. No hooks, external diff commands or textconv filters for data retrieval. Test repository integrity before/after representative viewer operations. This is a product behavior contract, not a sandbox against malicious Git installations/configurations.
+
+## 10. Resource budgets and responsiveness
+
+Memory usage must be bounded by explicit limits for retained commit pages, file metadata, patch chunks, caches and worker buffers. Do not load entire repository history, all patches, or giant files into RAM. Use viewport-only rendering, a bounded cache with byte accounting, and incremental reads. If metadata or a patch exceeds budget, show a clear partial/truncated state and offer bounded navigation where supported. Never silently omit data or grow memory without limit.
+
+Initial proposed defaults: 500 commits per initial log page, 16 MiB total patch cache, 64 KiB maximum rendered input line (clip/report larger lines), and a bounded file metadata model. Document actual limits and eviction behavior. Very large single-file patches may use bounded windows with re-read or controlled temporary backing storage outside the repository; do not imply all patches are fully resident.
+
+Use a blocking event loop while idle; no recurring polling or background fetch. Render only on state changes. Slow Git queries must not freeze input once asynchronous loading is introduced. Refresh and navigation cancel superseded work. Do not cache working-tree results across refresh without invalidation.
+
+Initial engineering targets, not guarantees:
+
+| Metric | Target |
+| --- | --- |
+| Release executable, stripped | < 1 MiB on macOS arm64 |
+| Log viewer RSS, 500 commits | < 10 MiB |
+| Typical diff viewer RSS | < 30 MiB |
+| First usable log frame, warm fixture | < 100 ms |
+| Interactive redraw, typical terminal | < 16 ms |
+| Idle CPU | Near 0% |
+| Sanitizer findings and definite leaks | 0 in exercised paths |
+
+Measure viewer and Git subprocess RSS separately, and process-tree peak memory where possible. Record platform, compiler/build mode, Git version, fixture, terminal size, cache state and measurement method. Do not compare sanitizer memory usage with release targets. Treat targets as hypotheses until measured; report misses and investigate rather than changing budgets silently.
+
+## 11. Testing and distribution
+
+Use small deterministic unit tests for parsers, layout math, bounded buffers and ownership-sensitive code. Use temporary Git repositories for integration tests (never a user's repository). Cover representative normal and edge cases, no mutation, cancellation, and terminal restoration. Use ASan/UBSan for memory-sensitive paths. Add regression tests for confirmed defects, not redundant implementation-detail tests.
+
+Use reproducible synthetic benchmarks from the first milestone: small repo, 500+ commits, large file count, large patch, pathological long line, and repeated navigation/refresh as appropriate to the implemented scope. Use release builds and report actual measurements. Validate terminal behavior in Ghostty and at least one Linux terminal before stable release.
+
+Later: GitHub Actions for macOS/Linux builds and checks, release archives with checksums, and a Homebrew formula. MIT is proposed; copyright holder and name availability must be confirmed before publishing.
+
+## 12. Native pager integration (later)
+
+Direct commands are the primary interface. An optional pager mode may integrate with `git log`, `git diff` and `git show`, but piped output does not reliably communicate original arguments, selected revision ranges or pathspecs. Do not infer the original query from formatted text. A stream-only pager may display/refresh only what it can faithfully support; repository-aware refresh and navigation require explicit context, e.g. a wrapper or documented direct invocation. `git status` should use the dedicated command or optional alias. Never silently install global Git configuration, intercept machine-readable Git output, or recurse into PrettyGit when invoking Git internally.
