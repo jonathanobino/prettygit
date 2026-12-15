@@ -84,15 +84,21 @@ Acceptance criteria:
 ## v0.7 — Internal consolidation
 
 Acceptance criteria:
-- [ ] Use C17 atomics for worker cancellation.
-- [ ] Share Git argument construction, revision validation and error formatting.
-- [ ] Report allocation failures when rebuilding status and diff rows.
-- [ ] Share side-by-side layout calculations across navigation, search and rendering.
-- [ ] Avoid repeated hunk scans and unnecessary offscreen highlighting.
-- [ ] Extract scrollbar and theme code.
-- [ ] Isolate patch worker ownership and cleanup.
-- [ ] Separate view rendering from navigation.
-- [ ] Run regression and sanitizer checks and record comparable before/after release benchmarks under benchmarks/.
+- [x] Use C17 atomics for worker cancellation.
+- [x] Share Git argument construction, revision validation and error formatting.
+- [x] Report allocation failures when rebuilding status and diff rows.
+- [x] Share side-by-side layout calculations across navigation, search and rendering.
+- [x] Avoid repeated hunk scans and unnecessary offscreen highlighting.
+- [x] Extract scrollbar and theme code.
+- [x] Isolate patch worker ownership and cleanup.
+- [x] Separate view rendering from navigation.
+- [x] Run regression and sanitizer checks and record comparable before/after release benchmarks under benchmarks/.
+
+Release measurements on macOS arm64 are in the [baseline](benchmarks/v0.7-before.txt)
+and [final run](benchmarks/v0.7-after.txt). On the 1,000-hunk fixture, median
+PageUp latency near the end of the patch fell from 22.29 ms to 1.66 ms.
+Idle log RSS rose from 2.17 to 2.22 MiB. These are single runs of each
+benchmark, with seven samples for both metrics.
 
 ## v1.0 — Public release
 

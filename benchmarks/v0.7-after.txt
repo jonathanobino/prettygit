@@ -1,0 +1,38 @@
+a91858bdac04486814f1fded140e0bf72a3ad641
+Darwin 23.6.0 arm64
+Apple clang version 16.0.0 (clang-1600.0.26.6)
+Target: arm64-apple-darwin23.6.0
+Thread model: posix
+InstalledDir: /Library/Developer/CommandLineTools/usr/bin
+git version 2.39.5 (Apple Git-154)
+make release (C17 -O2 stripped), warm PTY xterm-256color, benchmarks/bench.py
+fixture: 620 commits at /var/folders/tl/ty_rm9fd36lcs1szbwdpjmb9_gbsb2/T/prettygit-bench-cfytspg8/repo
+binary: /Users/jonathan.obino/Documents/Experiments/prettygit/prettygit
+binary size: 156824 bytes (0.150 MiB)  target < 1 MiB: PASS
+git: git version 2.39.5 (Apple Git-154)
+platform: darwin
+first frame (spawn->newest commit, 7 runs): median 92.6 ms, min 73.6 ms, max 95.9 ms  target < 100 ms: PASS
+viewer RSS idle on first page (ps): median 2.22 MiB  target < 10 MiB: PASS
+idle CPU (2 s, ps times): 0.00%  target near 0%: PASS
+key->output latency via pty (j redraw only, 7 samples): median 0.7 ms, min 0.6 ms  (includes harness scheduling)
+key->output latency via pty (r refresh incl. Git query, 7 samples): median 64.7 ms, min 60.2 ms  (includes harness scheduling)
+git subprocess RSS (equivalent first-page query): 5.50 MiB [macOS /usr/bin/time -l (max resident)]
+status viewer RSS (5,000 untracked entries, ps): median 2.09 MiB, first frame median 43.4 ms
+diff first frame (highlighted, median of 3): 51.2 ms
+diff first frame (no-highlight, median of 3): 51.8 ms
+inspector first frame (show HEAD, median of 3): 56.6 ms, RSS median 1.70 MiB
+note: viewer and git RSS are measured separately; a sampled
+process-tree peak was not captured (git child exits before
+the first frame is rendered).
+160x30 PTY, 1000 hunks, highlighted TS, PageUp near end, key to first output median of 7: 1.66 ms
+
+Reproduction for both snapshots
+  make -s -B release
+  python3 benchmarks/bench.py ./prettygit
+  python3 -B benchmarks/hunks.py ./prettygit
+
+Use the same hunks.py from commit 29a7258 with both binaries.
+The standard run uses an 80x24 PTY. The hunk run uses a loaded 12,000-line
+TypeScript file with one edit every 12 lines. Both measure time to terminal
+output, including scheduling. Small timing and RSS changes may be noise.
+The viewer and Git RSS values are separate samples.
