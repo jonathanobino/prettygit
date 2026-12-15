@@ -215,7 +215,10 @@ class PtySession:
         deadline = time.time() + seconds
         start = len(self.output)
         while time.time() < deadline:
-            r, _, _ = select.select([self.master], [], [], 0.1)
+            try:
+                r, _, _ = select.select([self.master], [], [], 0.1)
+            except (OSError, ValueError):
+                break
             if r:
                 try:
                     data = os.read(self.master, 65536)
@@ -332,6 +335,20 @@ def test_plain_cli(repo):
     result = plain_run(["show", "--help"], repo)
     check(result.returncode == 0 and b"show" in result.stdout,
           "show --help exits 0")
+
+    # No TUI command may write to a pipe or touch global git config.
+    for args in (["log"], ["status"], ["diff"], ["show", "HEAD"]):
+        result = plain_run(args, repo)
+        check(result.returncode != 0 and result.stdout == b"",
+              "piped %s fails cleanly with no stdout" % args[0])
+    tmp_home = tempfile.mkdtemp(prefix="prettygit-home-")
+    try:
+        plain_run(["--version"], repo, env_extra={"HOME": tmp_home})
+        plain_run(["status"], repo, env_extra={"HOME": tmp_home})
+        check(not os.path.exists(os.path.join(tmp_home, ".gitconfig")),
+              "no global git config is created or modified")
+    finally:
+        shutil.rmtree(tmp_home, ignore_errors=True)
 
     result = plain_run(["diff", "--untracked", "--staged"], repo)
     check(result.returncode != 0 and b"--untracked only applies" in result.stderr,
@@ -1292,6 +1309,91 @@ def test_inspector(root):
         session.close()
 
 
+def test_continuous_nav(root):
+    repo = make_diff_repo(os.path.join(root, "continuous-repo"))
+    session = PtySession(["diff"], repo, cols=100, lines=24)
+    try:
+        check(session.read_until("Files (7)"), "continuous session loads")
+        session.drain(0.6)
+        session.send("\t")  # focus the diff pane (bin.dat patch is short)
+        session.drain(0.4)
+        session.send("j")  # at the bottom already: cross to code.ts
+        check(session.read_until("v0 ="),
+              "scrolling past the end moves to the next file")
+        session.output = b""
+        session.send("\x1b[F")  # End: last file, bottom
+        check(session.read_until("nested changed"),
+              "End goes to the bottom of the last file")
+        session.output = b""
+        session.send("\x1b[H")  # Home: first file, top
+        check(session.read_until("Binary files"),
+              "Home goes to the top of the first file")
+        session.output = b""
+        session.send("k")  # at the top of the first file: stays
+        session.drain(0.5)
+        check(session.proc.poll() is None,
+              "scrolling up at the very top stays put")
+        rc = session.quit()
+        check(rc == 0, "continuous navigation session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_responsive_matrix(root):
+    repo = make_diff_repo(os.path.join(root, "responsive-repo"))
+    for cols, lines in [(40, 10), (80, 24), (120, 30), (160, 40), (200, 50)]:
+        session = PtySession(["diff", "--", "code.ts"], repo,
+                             cols=cols, lines=lines)
+        try:
+            check(session.read_until("changed", timeout=10),
+                  "diff renders at %dx%d" % (cols, lines))
+            rc = session.quit()
+            check(rc == 0, "diff exits cleanly at %dx%d" % (cols, lines))
+        finally:
+            session.close()
+
+    # Theme selection via COLORFGBG: light palette vs dark palette, as
+    # emitted in the init_color (OSC 4) sequences at startup.
+    for fgbg, expected, label in [
+        ("0;15", b"]4;16;rgb:ba/e5/ba", "light theme palette"),
+        ("15;0", b"]4;16;rgb:23/5b/23", "dark theme palette"),
+    ]:
+        session = PtySession(["diff", "--", "code.ts"], repo,
+                             env_extra={"COLORFGBG": fgbg})
+        try:
+            check(session.read_until("changed", timeout=10),
+                  "diff loads with COLORFGBG=%s" % fgbg)
+            session.drain(0.4)
+            check(expected in session.output.lower(),
+                  "theme detection selects the %s" % label)
+            session.quit()
+        finally:
+            session.close()
+
+
+def test_terminal_restoration(root):
+    repo = make_repo(os.path.join(root, "restore-repo"))
+    session = PtySession(["log"], repo)
+    try:
+        check(session.read_until("other branch secret"), "restore session loads")
+        os.kill(session.proc.pid, signal.SIGTERM)
+        rc = session.wait_exit(timeout=6)
+        check(rc == 0, "SIGTERM exits cleanly")
+        check(b"1049l" in session.output,
+              "SIGTERM restores the alternate screen")
+    finally:
+        session.close()
+
+    session = PtySession(["log"], repo)
+    try:
+        check(session.read_until("other branch secret"), "EOF session loads")
+        session.close()  # closing the pty master gives the app stdin EOF
+        rc = session.wait_exit(timeout=6)
+        check(rc == 0, "stdin EOF exits cleanly")
+    finally:
+        session.close()
+
+
 def test_search(repo):
     session = PtySession([], repo)
     try:
@@ -1516,6 +1618,9 @@ def main():
             test_resize_layout(root)
             test_status_to_diff(root)
             test_inspector(root)
+            test_continuous_nav(root)
+            test_responsive_matrix(root)
+            test_terminal_restoration(root)
             test_search(repo)
             test_refresh_and_readonly(repo)
             test_resize_and_small(repo)

@@ -96,7 +96,9 @@ toggles the file list, `s` toggles
 unified/side-by-side (below 80 columns one pane shows at a time, 80–139
 sidebar + unified, ≥140 sidebar + side-by-side, unless overridden), and
 `H` (or `h`) toggles syntax highlighting, and Left/Right arrows scroll
-long lines horizontally in the diff pane. In the file list, directory
+long lines horizontally in the diff pane. Scrolling past either end of a
+file's patch moves to the adjacent file (only the selected file's patch is
+loaded at a time). In the file list, directory
 parts of paths are dimmed with bold basenames, and `+`/`-` resize the
 file-list pane.
 
@@ -137,10 +139,10 @@ make clean
 `NCURSES_CFLAGS` and `NCURSES_LIBS` overrides are supported.
 
 Measured baseline (macOS arm64, 620-commit fixture): stripped binary
-0.149 MiB, log first frame median 89 ms, log viewer RSS median 2.36 MiB,
-idle CPU 0%; status with 5,000 untracked entries: RSS median 2.30 MiB;
+0.149 MiB, log first frame median 95 ms, log viewer RSS median 2.34 MiB,
+idle CPU 0%; status with 5,000 untracked entries: RSS median 2.08 MiB;
 diff first frame (highlighted / no-highlight): 52 ms / 51 ms medians;
-inspector first frame: 57 ms, RSS 1.86 MiB.
+inspector first frame: 56 ms, RSS 1.91 MiB.
 See [BENCHMARKS.md](BENCHMARKS.md) for method and caveats.
 
 Added/deleted diff lines also get tinted line backgrounds, chosen from the

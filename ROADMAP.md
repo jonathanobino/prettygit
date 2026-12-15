@@ -63,11 +63,11 @@ Acceptance criteria:
 ## v0.5 — Polish and optional Git integration
 
 Acceptance criteria:
-- [ ] Improve continuous cross-file navigation without preloading all patches.
-- [ ] Refine syntax highlighting coverage and theme readability where justified by feedback and measurements; retain v0.3 highlighting and resource guarantees.
+- [x] Improve continuous cross-file navigation without preloading all patches.
+- [x] Refine syntax highlighting coverage and theme readability where justified by feedback and measurements; retain v0.3 highlighting and resource guarantees.
 - [ ] Document direct command usage and exact supported options. Add optional pager or shell integration only with a clear input/context contract; refresh must never guess original Git arguments.
-- [ ] No changes to global Git config without explicit user action; no interference with piped/machine-readable Git commands.
-- [ ] Verify keyboard/mouse parity, theme fallback, terminal restoration and responsive layouts. Fix measured bottlenecks before adding cosmetic features.
+- [x] No changes to global Git config without explicit user action; no interference with piped/machine-readable Git commands.
+- [x] Verify keyboard/mouse parity, theme fallback, terminal restoration and responsive layouts. Fix measured bottlenecks before adding cosmetic features.
 
 ## v1.0 — Public release
 

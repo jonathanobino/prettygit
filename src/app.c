@@ -187,6 +187,7 @@ typedef struct App_s {
     unsigned long long diff_request_seq;
     unsigned long long diff_loading_id;
     int diff_loading;
+    int diff_pending_bottom;
     DiffMatch *diff_matches;
     size_t diff_match_count;
     size_t diff_match_cap;
@@ -206,6 +207,7 @@ static int load_diff_metadata(App *app, const char *select_path);
 static int open_diff_for_status_entry(App *app, const PgStatusEntry *entry);
 static void cancel_and_join_diff_worker(App *app);
 static void clamp_diff_scrolls(App *app);
+static long long diff_max_scroll(App *app);
 static void search_confirm_diff(App *app);
 static void search_jump_diff(App *app, int forward);
 static void show_diff_search_status(App *app);
@@ -1950,6 +1952,11 @@ static void install_diff_job(App *app, DiffJob *job)
             (size_t)app->diff_hscroll > app->diff_max_line_width) {
             app->diff_hscroll = (long long)app->diff_max_line_width;
         }
+        if (app->diff_pending_bottom) {
+            app->diff_pending_bottom = 0;
+            app->diff_scroll = (long long)1 << 40;
+            clamp_diff_scrolls(app);
+        }
     } else if (job->result != 1) {
         app->diff_patch_path = job->path ? strdup(job->path) : NULL;
         app->diff_patch_error = job->error;
@@ -2406,7 +2413,72 @@ static void select_diff_entry(App *app, size_t index)
     if (changed) {
         app->diff_scroll = 0;
         app->diff_hscroll = 0;
+        app->diff_pending_bottom = 0;
         start_diff_load_for_selected(app);
+    }
+}
+
+static long long diff_max_scroll(App *app)
+{
+    int sidebar_w;
+    int diff_x;
+    int diff_w;
+    int tree_visible;
+    int sbs;
+    long long maximum;
+
+    if (!app->diff_loaded) {
+        return 0;
+    }
+    diff_geometry(app, &sidebar_w, &diff_x, &diff_w, &tree_visible, &sbs);
+    maximum = diff_display_total(app, sbs) -
+              (content_height() - app->diff_top_offset);
+    return maximum < 0 ? 0 : maximum;
+}
+
+static void diff_cross_to_next_file(App *app)
+{
+    if (app->diff_has_selection &&
+        app->diff_selected + 1 < app->diff_meta.count) {
+        select_diff_entry(app, app->diff_selected + 1);
+        app->diff_pending_bottom = 0;
+    }
+}
+
+static void diff_cross_to_prev_file(App *app)
+{
+    if (app->diff_has_selection && app->diff_selected > 0) {
+        select_diff_entry(app, app->diff_selected - 1);
+        app->diff_pending_bottom = 1;
+    }
+}
+
+static void diff_go_to_last_file(App *app)
+{
+    clear_status(app);
+    if (app->diff_meta.count == 0) {
+        return;
+    }
+    if (!app->diff_has_selection ||
+        app->diff_selected + 1 < app->diff_meta.count) {
+        select_diff_entry(app, app->diff_meta.count - 1);
+        app->diff_pending_bottom = 1;
+    } else {
+        app->diff_scroll = (long long)1 << 40;
+        clamp_diff_scrolls(app);
+    }
+}
+
+static void diff_go_to_first_file(App *app)
+{
+    clear_status(app);
+    if (app->diff_meta.count == 0) {
+        return;
+    }
+    if (!app->diff_has_selection || app->diff_selected > 0) {
+        select_diff_entry(app, 0);
+    } else {
+        app->diff_scroll = 0;
     }
 }
 
@@ -2470,6 +2542,12 @@ static void jump_diff_hunk(App *app, int forward)
         app->diff_focus_file = 0;
         app->diff_scroll = found;
         clamp_diff_scrolls(app);
+    } else if (forward && app->diff_has_selection &&
+               app->diff_selected + 1 < app->diff_meta.count) {
+        diff_cross_to_next_file(app);
+    } else if (!forward && app->diff_has_selection &&
+               app->diff_selected > 0) {
+        diff_cross_to_prev_file(app);
     } else {
         set_status(app, forward ? "No more hunks" : "No previous hunk");
     }
@@ -3151,6 +3229,7 @@ static const char *const help_lines_diff[] = {
     "  [ / ]                   Previous / next hunk",
     "  Home / End              Top / bottom",
     "  Left / Right            Scroll long lines horizontally",
+    "  Scroll past either end  Move to the adjacent file",
     "  b / Space               Page up / down",
     "",
     "File list",
@@ -4903,7 +4982,19 @@ static void diff_move_file_by(App *app, long long delta)
 static void diff_scroll_lines_by(App *app, long long delta)
 {
     clear_status(app);
-    app->diff_scroll += delta;
+    if (delta > 0) {
+        if (app->diff_scroll >= diff_max_scroll(app)) {
+            diff_cross_to_next_file(app);
+            return;
+        }
+        app->diff_scroll += delta;
+    } else if (delta < 0) {
+        if (app->diff_scroll == 0) {
+            diff_cross_to_prev_file(app);
+            return;
+        }
+        app->diff_scroll += delta;
+    }
     clamp_diff_scrolls(app);
 }
 
@@ -5069,9 +5160,7 @@ static int handle_diff_char(App *app, uint32_t cp)
         diff_scroll_lines_by(app, page_lines);
         break;
     case 'G':
-        clear_status(app);
-        app->diff_scroll = (long long)1 << 40;
-        clamp_diff_scrolls(app);
+        diff_go_to_last_file(app);
         break;
     case '[':
         clear_status(app);
@@ -5160,13 +5249,10 @@ static void handle_diff_special(App *app, PgSpecialKey special)
         jump_diff_hunk(app, 1);
         break;
     case PG_SPECIAL_HOME:
-        clear_status(app);
-        app->diff_scroll = 0;
+        diff_go_to_first_file(app);
         break;
     case PG_SPECIAL_END:
-        clear_status(app);
-        app->diff_scroll = (long long)1 << 40;
-        clamp_diff_scrolls(app);
+        diff_go_to_last_file(app);
         break;
     default:
         break;
@@ -5191,10 +5277,10 @@ static void handle_diff_mouse(App *app, const PgInputEvent *event)
         clear_status(app);
         if (in_file_pane) {
             app->diff_file_scroll += event->mouse_wheel > 0 ? 3 : -3;
+            clamp_diff_scrolls(app);
         } else {
-            app->diff_scroll += event->mouse_wheel > 0 ? 3 : -3;
+            diff_scroll_lines_by(app, event->mouse_wheel > 0 ? 3 : -3);
         }
-        clamp_diff_scrolls(app);
         return;
     }
     if (event->mouse_pressed && event->mouse_button == 1 &&

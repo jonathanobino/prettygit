@@ -37,24 +37,24 @@ files in its root.
 - Key latency: pty write to first output byte. `j` is redraw-only;
   `r` additionally re-runs the Git query, so it is not a redraw measure.
 
-## Log view results (v0.1 baseline, re-measured for v0.4)
+## Log view results (v0.1 baseline, re-measured for v0.5)
 
 | Metric | Target (SPEC §10) | Measured | Verdict |
 | --- | --- | --- | --- |
 | Stripped binary | < 1 MiB | 155,944 bytes (0.149 MiB) | PASS |
-| First usable frame | < 100 ms | median 89.3 ms (min 56.6, max 91.4; 7 runs) | PASS |
-| Viewer RSS, 500 commits | < 10 MiB | median 2.36 MiB | PASS |
-| Git subprocess RSS (first page) | measured separately | 5.36 MiB (`time -l` max resident) | reported |
-| Redraw (`j` key-to-output via pty) | < 16 ms | median 1.0 ms (7 samples, incl. harness) | PASS |
-| Refresh (`r` key-to-output via pty) | — (includes Git) | median 64.0 ms (7 samples) | reported |
+| First usable frame | < 100 ms | median 94.8 ms (min 78.8, max 98.8; 7 runs) | PASS |
+| Viewer RSS, 500 commits | < 10 MiB | median 2.34 MiB | PASS |
+| Git subprocess RSS (first page) | measured separately | 5.48 MiB (`time -l` max resident) | reported |
+| Redraw (`j` key-to-output via pty) | < 16 ms | median 1.1 ms (7 samples, incl. harness) | PASS |
+| Refresh (`r` key-to-output via pty) | — (includes Git) | median 69.2 ms (7 samples) | reported |
 | Idle CPU | near 0% | 0.00% over 2 s | PASS |
 
 ## Status view results (v0.2)
 
 | Metric | Measured |
 | --- | --- |
-| Viewer RSS, 5,000 untracked entries (`ps`, median of 3) | 2.30 MiB |
-| Status first frame (spawn to first entry, median of 3) | 47.3 ms |
+| Viewer RSS, 5,000 untracked entries (`ps`, median of 3) | 2.08 MiB |
+| Status first frame (spawn to first entry, median of 3) | 43.1 ms |
 
 ## Diff view results (v0.3)
 
@@ -64,8 +64,8 @@ changed (200 changed lines), measured spawn-to-first-changed-line in a pty
 
 | Mode | First frame (median) |
 | --- | --- |
-| Highlighted (default) | 52.0 ms |
-| `--no-highlight` | 51.2 ms |
+| Highlighted (default) | 52.2 ms |
+| `--no-highlight` | 51.1 ms |
 
 The difference is within run-to-run noise on this machine; highlighting
 costs no measurable first-frame time at this fixture size. Only the
@@ -79,12 +79,15 @@ HEAD is the `bench src` commit), medians of 3 runs:
 
 | Metric | Measured |
 | --- | --- |
-| Inspector first frame (spawn to header subject) | 57.0 ms |
-| Inspector viewer RSS (`ps`) | 1.86 MiB |
+| Inspector first frame (spawn to header subject) | 56.0 ms |
+| Inspector viewer RSS (`ps`) | 1.91 MiB |
 
 Compared with earlier milestones the viewer RSS stays in the same
-~2 MiB band (log 2.36 MiB, status 2.30 MiB, inspector 1.86 MiB); no
+~2 MiB band (log 2.34 MiB, status 2.08 MiB, inspector 1.91 MiB); no
 memory regression from reusing the diff engine for the inspector.
+Redraw at the bottom of a 60k-line single hunk (30k lines replaced)
+measured 2.2 ms median per keypress in a separate pty probe, well
+under the 16 ms redraw target, so no lexer-state caching was needed.
 Startups measured through the pty harness include up to 30 ms of
 OSC 11 theme-detection timeout when the harness does not answer the
 terminal background query (real terminals answer immediately or
