@@ -895,9 +895,8 @@ def test_diff(root):
               "footer initially shows the file-list focus")
         check(b"\x1b[0;2msub/" in session.output,
               "file-list directory parts are dimmed")
-        check(any(m in session.output
-                  for m in (b"100m", b"101m", b"42m", b"41m", b"48;")),
-              "file-list counts use the diff line tints")
+        check(b"32m" in session.output and b"31m" in session.output,
+              "file-list counts use foreground colours only")
         session.send("j")  # bin.dat -> code.ts
         check(session.read_until("changed"),
               "selecting a file loads only its patch")
@@ -1394,6 +1393,351 @@ def test_terminal_restoration(root):
         session.close()
 
 
+def test_scrollbars(root):
+    thumb = "│".encode("utf-8")  # bold thumb over a dim track, same glyph
+    track = thumb
+
+    def sb_press(session, x, y):
+        session.send("\x1b[<0;%d;%dM" % (x, y))
+        session.send("\x1b[<0;%d;%dm" % (x, y))
+
+    def sb_drag(session, x, y_from, y_to):
+        session.send("\x1b[<0;%d;%dM" % (x, y_from))
+        session.send("\x1b[<32;%d;%dM" % (x, y_to))
+        session.send("\x1b[<0;%d;%dm" % (x, y_to))
+
+    def make_large_repo(path):
+        os.makedirs(path)
+        git(path, "init", "-q", "-b", "main", ".")
+        with open(os.path.join(path, "many.txt"), "w") as h:
+            h.write("\n".join("line %03d" % i for i in range(120)) + "\n")
+        git(path, "add", ".")
+        git(path, "commit", "-q", "-m", "many lines base")
+        t0 = 1700000000
+        for i in range(1, 29):
+            commit(path, "scroll commit %02d" % i, t0 + i)
+        with open(os.path.join(path, "many.txt"), "w") as h:
+            h.write("\n".join("head %03d" % i for i in range(120)) + "\n")
+        git(path, "add", "many.txt")
+        body_lines = ["body %03d" % i for i in range(1, 40)]
+        body_lines.append("finalbodyline")
+        message = "long message commit\n\n" + "\n".join(body_lines)
+        commit(path, message, t0 + 100)
+        with open(os.path.join(path, "many.txt"), "w") as h:
+            h.write("\n".join("changed %03d" % i for i in range(120)) + "\n")
+        for i in range(29):
+            with open(os.path.join(path, "untracked%02d.txt" % i), "w") as h:
+                h.write("new\n")
+        with open(os.path.join(path, "zzfinal.txt"), "w") as h:
+            h.write("new\n")
+        return path
+
+    def make_tiny_repo(path):
+        os.makedirs(path)
+        git(path, "init", "-q", "-b", "main", ".")
+        t0 = 1700000000
+        commit(path, "tiny one", t0)
+        commit(path, "tiny two", t0 + 1)
+        with open(os.path.join(path, "small.txt"), "w") as h:
+            h.write("before\n")
+        git(path, "add", "small.txt")
+        git(path, "commit", "-q", "-m", "add small")
+        with open(os.path.join(path, "small.txt"), "w") as h:
+            h.write("after\n")
+        return path
+
+    tiny = make_tiny_repo(os.path.join(root, "scrollbar-tiny-repo"))
+    session = PtySession(["log"], tiny, cols=80, lines=24)
+    try:
+        check(session.read_until("tiny two"), "tiny log loads")
+        session.drain(0.5)
+        check(thumb not in session.output and track not in session.output,
+              "no log scrollbar when content fits the viewport")
+        rc = session.quit()
+        check(rc == 0, "tiny log scrollbar session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["diff"], tiny, cols=80, lines=24)
+    try:
+        check(session.read_until("after"), "tiny diff loads")
+        session.drain(0.5)
+        check(thumb not in session.output,
+              "no diff scrollbar when the patch fits the viewport")
+        rc = session.quit()
+        check(rc == 0, "tiny diff scrollbar session exits cleanly")
+    finally:
+        session.close()
+
+    repo = make_large_repo(os.path.join(root, "scrollbar-large-repo"))
+
+    session = PtySession(["log"], repo, cols=40, lines=24)
+    try:
+        check(session.read_until("scroll commit 28"), "scroll log loads")
+        session.drain(0.5)
+        check(thumb in session.output,
+              "log scrollbar appears when content exceeds the viewport")
+        session.output = b""
+        sb_press(session, 40, 23)  # track below the thumb: page down
+        check(session.read_until("scroll commit 07"),
+              "log scrollbar track click pages down")
+        rc = session.quit()
+        check(rc == 0, "log scrollbar session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["log"], repo, cols=40, lines=24)
+    try:
+        check(session.read_until("scroll commit 28"), "drag log loads")
+        session.drain(0.4)
+        session.output = b""
+        sb_drag(session, 40, 1, 23)
+        check(session.read_until("many lines base"),
+              "log scrollbar drag reaches the bottom")
+        rc = session.quit()
+        check(rc == 0, "log scrollbar drag session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["status"], repo, cols=80, lines=12)
+    try:
+        check(session.read_until("Untracked files (30)"),
+              "scroll status loads")
+        session.drain(0.5)
+        check(thumb in session.output,
+              "status scrollbar appears when rows exceed the viewport")
+        session.output = b""
+        sb_drag(session, 80, 2, 11)
+        check(session.read_until("zzfinal.txt"),
+              "status scrollbar drag reaches the last entry")
+        rc = session.quit()
+        check(rc == 0, "status scrollbar session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["diff"], repo, cols=80, lines=12)
+    try:
+        check(session.read_until("Files (1)"), "scroll diff loads")
+        check(session.read_until("head 000"), "large patch loads")
+        session.drain(0.6)
+        check(thumb in session.output,
+              "diff patch scrollbar appears for a long patch")
+        session.output = b""
+        sb_drag(session, 80, 1, 11)
+        check(session.read_until("changed 119"),
+              "diff patch scrollbar drag reaches the last line")
+        rc = session.quit()
+        check(rc == 0, "diff scrollbar session exits cleanly")
+    finally:
+        session.close()
+
+    diff_repo = make_diff_repo(os.path.join(root, "scrollbar-filelist-repo"))
+    session = PtySession(["diff"], diff_repo, cols=100, lines=8)
+    try:
+        check(session.read_until("Files (7)"), "file-list scrollbar loads")
+        session.drain(0.5)
+        check(thumb in session.output,
+              "file-list scrollbar appears when files exceed the viewport")
+        session.output = b""
+        sb_press(session, 24, 7)  # file-list track below the thumb
+        check(session.read_until("nested.txt"),
+              "file-list scrollbar track click pages the list")
+        rc = session.quit()
+        check(rc == 0, "file-list scrollbar session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["log"], tiny, cols=80, lines=10)
+    try:
+        check(session.read_until("tiny two"), "help scrollbar log loads")
+        session.send("?")
+        check(session.read_until("PrettyGit 0.5.0 - log view"),
+              "help opens for scrollbar test")
+        session.drain(0.4)
+        check(thumb in session.output,
+              "help scrollbar appears when help exceeds the viewport")
+        session.output = b""
+        sb_drag(session, 80, 1, 9)
+        check(session.read_until("never writes repository files"),
+              "help scrollbar drag reaches the last line")
+        rc = session.quit()
+        check(rc == 0, "help scrollbar session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["show", "HEAD"], repo, cols=80, lines=12)
+    try:
+        check(session.read_until("long message commit"),
+              "inspector message scrollbar loads")
+        session.send("m")
+        check(session.read_until("body 001"), "inspector message shown")
+        session.drain(0.4)
+        check(thumb in session.output,
+              "inspector message scrollbar appears for a long message")
+        session.output = b""
+        sb_drag(session, 80, 4, 11)
+        check(session.read_until("finalbodyline"),
+              "inspector message scrollbar drag reaches the last line")
+        rc = session.quit()
+        check(rc == 0, "inspector message scrollbar session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_diff_affordances(root):
+    repo = make_diff_repo(os.path.join(root, "affordance-repo"))
+
+    session = PtySession(["diff"], repo, cols=160, lines=24)
+    try:
+        check(session.read_until("Files (7)"), "affordance diff loads")
+        session.send("j")  # bin.dat -> code.ts
+        check(session.read_until("changed"), "affordance patch loads")
+        session.drain(0.5)
+        check("│".encode("utf-8") in session.output,
+              "side-by-side center separator is drawn")
+        session.output = b""
+        session.send("s")  # unified: separator must disappear
+        session.drain(0.5)
+        check("│".encode("utf-8") not in session.output,
+              "unified layout has no center separator")
+        rc = session.quit()
+        check(rc == 0, "affordance SBS session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["diff"], repo, cols=80, lines=24)
+    try:
+        check(session.read_until("Files (7)"), "hscroll diff loads")
+        session.send("jjj")  # -> longline.txt
+        session.drain(0.8)
+        check("─".encode("utf-8") not in session.output,
+              "no horizontal scrollbar is drawn for a long line")
+        session.output = b""
+        for _ in range(40):
+            session.send("\x1b[C")  # Right arrow
+        check(session.read_until("ENDMARKER"),
+              "Right arrows scroll the long line to its end")
+        rc = session.quit()
+        check(rc == 0, "hscroll session exits cleanly")
+    finally:
+        session.close()
+
+    narrow = os.path.join(root, "narrow-basename-repo")
+    os.makedirs(narrow)
+    git(narrow, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(narrow, "averyverylongname.txt"), "w") as h:
+        h.write("one\n")
+    with open(os.path.join(narrow, "big.txt"), "w") as h:
+        h.write("base\n")
+    git(narrow, "add", ".")
+    git(narrow, "commit", "-q", "-m", "base")
+    with open(os.path.join(narrow, "averyverylongname.txt"), "w") as h:
+        h.write("two\n")
+    with open(os.path.join(narrow, "big.txt"), "a") as h:
+        for i in range(150):
+            h.write("added %d\n" % i)
+    session = PtySession(["diff"], narrow, cols=80, lines=24)
+    try:
+        check(session.read_until("Files (2)"), "narrow file list loads")
+        session.drain(0.5)
+        check(b"averyverylongname.txt" in session.output,
+              "long basename is not hidden by counts at narrow width")
+        rc = session.quit()
+        check(rc == 0, "narrow file list session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_focus_selection(root):
+    def sgr_before(output, needle):
+        idx = output.rfind(needle)
+        if idx < 0:
+            return []
+        prefix = output[max(0, idx - 200):idx]
+        codes = []
+        for seq in re.findall(rb"\x1b\[([0-9;]*)m", prefix)[-2:]:
+            codes += seq.decode("ascii", "replace").split(";")
+        return codes
+
+    repo = make_status_repo(os.path.join(root, "focus-status-repo"))
+    session = PtySession(["status"], repo, cols=80, lines=24)
+    try:
+        check(session.read_until("conflict.txt"), "focus status loads")
+        session.drain(0.4)
+        session.output = b""
+        session.send("j")  # select the conflicted entry (code U, red)
+        session.drain(0.5)
+        codes = sgr_before(session.output, b"U")
+        check("7" in codes and "31" in codes,
+              "selected status letter keeps its semantic colour (U red/reverse)")
+        rc = session.quit()
+        check(rc == 0, "focus status session exits cleanly")
+    finally:
+        session.close()
+
+    repo = make_diff_repo(os.path.join(root, "focus-diff-repo"))
+    session = PtySession(["diff"], repo, cols=100, lines=24)
+    try:
+        check(session.read_until("Files (7)"), "focus diff loads")
+        session.drain(0.4)
+        session.send("\t")  # focus the diff pane
+        session.drain(0.4)
+        session.output = b""
+        session.send("G")  # cross-file jump: selects nested.txt
+        session.drain(0.6)
+        codes = sgr_before(session.output, b"nested.txt")
+        check("1" in codes and "4" in codes,
+              "selected file underlines its basename when diff pane focused")
+        rc = session.quit()
+        check(rc == 0, "focus diff session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_diff_dir_collapse(root):
+    repo = make_diff_repo(os.path.join(root, "dir-collapse-repo"))
+    session = PtySession(["diff"], repo, cols=100, lines=24)
+    try:
+        check(session.read_until("Files (7)"), "dir-collapse diff loads")
+        check(session.read_until("sub (1)"),
+              "directory header is shown in the file list")
+        check(session.read_until("nested.txt"),
+              "nested entry is visible before collapsing")
+        session.drain(0.4)
+        session.output = b""
+        # Rows (0-based): 0 Files, 1 root header, 2..7 entries,
+        # 8 sub header, 9 nested.txt. Click the sub header (SGR y=9).
+        session.send("\x1b[<0;5;9M")
+        session.send("\x1b[<0;5;9m")
+        session.drain(0.6)
+        check("nested.txt" not in session.output.decode("utf-8", "replace"),
+              "clicking a directory header collapses its group")
+        check("▸" in session.output.decode("utf-8", "replace"),
+              "collapsed directory shows the collapsed marker")
+        session.output = b""
+        session.send("/nested\r")  # search must expand + select the match
+        check(session.read_until("nested.txt"),
+              "search expands the matching file's directory")
+        session.drain(0.4)
+        session.output = b""
+        session.send("k")  # cursor up to the sub directory header
+        session.drain(0.4)
+        session.output = b""
+        session.send("\r")  # collapse it from the keyboard
+        session.drain(0.5)
+        check("nested.txt" not in
+              session.output.decode("utf-8", "replace"),
+              "Enter on a directory header collapses it")
+        session.output = b""
+        session.send("\r")  # cursor stayed on the header: reopen it
+        check(session.read_until("nested.txt"),
+              "Enter on the collapsed header reopens it")
+        rc = session.quit()
+        check(rc == 0, "dir-collapse session exits cleanly")
+    finally:
+        session.close()
+
+
 def test_search(repo):
     session = PtySession([], repo)
     try:
@@ -1621,6 +1965,10 @@ def main():
             test_continuous_nav(root)
             test_responsive_matrix(root)
             test_terminal_restoration(root)
+            test_scrollbars(root)
+            test_diff_affordances(root)
+            test_focus_selection(root)
+            test_diff_dir_collapse(root)
             test_search(repo)
             test_refresh_and_readonly(repo)
             test_resize_and_small(repo)

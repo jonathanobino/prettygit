@@ -85,6 +85,17 @@ typedef struct {
     size_t index; /* entry index, or patch line index */
 } DiffMatch;
 
+/* One row of the diff file list: a directory header or a file entry.
+ * dir/dir_len point into the first entry path of the run (owned by
+ * diff_meta); entry_index is valid when !is_header. */
+typedef struct {
+    int is_header;
+    size_t entry_index;
+    const char *dir;
+    size_t dir_len;
+    size_t group_count;
+} PgDiffListRow;
+
 /* One asynchronous patch-load job, owned by the worker until posted to
  * the app mailbox, then by the main thread. */
 typedef struct DiffJob {
@@ -99,6 +110,16 @@ typedef struct DiffJob {
     int result;
     struct App_s *owner;
 } DiffJob;
+
+typedef enum {
+    PG_SB_NONE = 0,
+    PG_SB_LOG,
+    PG_SB_STATUS,
+    PG_SB_FILE_LIST,
+    PG_SB_PATCH,
+    PG_SB_MESSAGE,
+    PG_SB_HELP
+} PgScrollbarTarget;
 
 typedef struct App_s {
     PgLogOptions options; /* shallow copy; arrays borrowed from caller */
@@ -158,6 +179,14 @@ typedef struct App_s {
     int diff_loaded;
     int diff_has_selection;
     size_t diff_selected;
+    long long diff_cursor_row;
+    PgDiffListRow *diff_rows;
+    size_t diff_row_count;
+    size_t diff_row_cap;
+    int diff_show_headers;
+    char **diff_collapsed_dirs;
+    size_t diff_collapsed_count;
+    size_t diff_collapsed_cap;
     long long diff_file_scroll;
     long long diff_scroll;
     long long diff_hscroll;
@@ -198,6 +227,11 @@ typedef struct App_s {
 
     int help_mode;
     long long help_scroll;
+    PgScrollbarTarget scrollbar_drag;
+    int scrollbar_grab_offset;
+    long long log_total_rows;
+    long long diff_total_rows;
+    long long message_total_rows;
 
     int colors_ready;
     int quit;
@@ -215,6 +249,8 @@ static void handle_diff_mouse(App *app, const PgInputEvent *event);
 static void refresh_diff(App *app);
 static int handle_diff_char(App *app, uint32_t cp);
 static void handle_diff_special(App *app, PgSpecialKey special);
+static void select_diff_entry(App *app, size_t index);
+static int number_width(long long value);
 
 static volatile sig_atomic_t stop_requested = 0;
 static volatile sig_atomic_t resize_requested = 0;
@@ -458,6 +494,8 @@ static void clamp_scroll(App *app)
 {
     long long total = window_display_lines(app);
     long long maximum = total - content_height();
+
+    app->log_total_rows = total;
 
     if (maximum < 0) {
         maximum = 0;
@@ -2180,6 +2218,208 @@ static long long diff_display_total(App *app, int sbs)
     return total;
 }
 
+static const char *diff_entry_parent(const PgDiffFileEntry *entry,
+                                     size_t *len)
+{
+    const char *slash = strrchr(entry->path, '/');
+
+    if (!slash) {
+        *len = 0;
+        return entry->path;
+    }
+    *len = (size_t)(slash - entry->path);
+    return entry->path;
+}
+
+static int diff_dir_is_collapsed(App *app, const char *dir, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < app->diff_collapsed_count; i++) {
+        const char *name = app->diff_collapsed_dirs[i];
+
+        if (strlen(name) == len && memcmp(name, dir, len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void diff_dir_set_collapsed(App *app, const char *dir, size_t len,
+                                   int collapsed)
+{
+    size_t i;
+
+    for (i = 0; i < app->diff_collapsed_count; i++) {
+        const char *name = app->diff_collapsed_dirs[i];
+
+        if (strlen(name) == len && memcmp(name, dir, len) == 0) {
+            if (!collapsed) {
+                free(app->diff_collapsed_dirs[i]);
+                if (i + 1 < app->diff_collapsed_count) {
+                    memmove(&app->diff_collapsed_dirs[i],
+                            &app->diff_collapsed_dirs[i + 1],
+                            (app->diff_collapsed_count - i - 1) *
+                                sizeof(char *));
+                }
+                app->diff_collapsed_count--;
+            }
+            return;
+        }
+    }
+    if (collapsed) {
+        char *copy;
+
+        if (app->diff_collapsed_count == app->diff_collapsed_cap) {
+            size_t new_cap = app->diff_collapsed_cap
+                                 ? app->diff_collapsed_cap * 2
+                                 : 8;
+            char **new_data = realloc(app->diff_collapsed_dirs,
+                                      new_cap * sizeof(char *));
+
+            if (!new_data) {
+                return;
+            }
+            app->diff_collapsed_dirs = new_data;
+            app->diff_collapsed_cap = new_cap;
+        }
+        copy = malloc(len + 1);
+        if (!copy) {
+            return;
+        }
+        memcpy(copy, dir, len);
+        copy[len] = '\0';
+        app->diff_collapsed_dirs[app->diff_collapsed_count++] = copy;
+    }
+}
+
+static int diff_append_row(App *app, PgDiffListRow row)
+{
+    if (app->diff_row_count == app->diff_row_cap) {
+        size_t new_cap = app->diff_row_cap ? app->diff_row_cap * 2 : 64;
+        PgDiffListRow *new_data =
+            realloc(app->diff_rows, new_cap * sizeof(PgDiffListRow));
+
+        if (!new_data) {
+            return 0;
+        }
+        app->diff_rows = new_data;
+        app->diff_row_cap = new_cap;
+    }
+    app->diff_rows[app->diff_row_count++] = row;
+    return 1;
+}
+
+static void diff_rebuild_rows(App *app)
+{
+    size_t runs = 0;
+    size_t i = 0;
+
+    free(app->diff_rows);
+    app->diff_rows = NULL;
+    app->diff_row_count = 0;
+    app->diff_row_cap = 0;
+    app->diff_show_headers = 0;
+    if (!app->diff_loaded || app->diff_meta.count == 0) {
+        return;
+    }
+    {
+        const char *prev_dir = NULL;
+        size_t prev_len = 0;
+
+        for (i = 0; i < app->diff_meta.count; i++) {
+            size_t len;
+            const char *dir =
+                diff_entry_parent(&app->diff_meta.files[i], &len);
+
+            if (i == 0 || len != prev_len || memcmp(dir, prev_dir, len) != 0) {
+                runs++;
+                prev_dir = dir;
+                prev_len = len;
+            }
+        }
+    }
+    app->diff_show_headers = runs > 1;
+    i = 0;
+    while (i < app->diff_meta.count) {
+        size_t len;
+        const char *dir = diff_entry_parent(&app->diff_meta.files[i], &len);
+        size_t j = i + 1;
+        size_t k;
+        int collapsed = app->diff_show_headers &&
+                        diff_dir_is_collapsed(app, dir, len);
+
+        while (j < app->diff_meta.count) {
+            size_t other_len;
+            const char *other =
+                diff_entry_parent(&app->diff_meta.files[j], &other_len);
+
+            if (other_len != len || memcmp(other, dir, len) != 0) {
+                break;
+            }
+            j++;
+        }
+        if (app->diff_show_headers) {
+            PgDiffListRow row;
+
+            memset(&row, 0, sizeof(row));
+            row.is_header = 1;
+            row.entry_index = i;
+            row.dir = dir;
+            row.dir_len = len;
+            row.group_count = j - i;
+            if (!diff_append_row(app, row)) {
+                return;
+            }
+        }
+        if (!collapsed) {
+            for (k = i; k < j; k++) {
+                PgDiffListRow row;
+
+                memset(&row, 0, sizeof(row));
+                row.entry_index = k;
+                row.dir = dir;
+                row.dir_len = len;
+                row.group_count = j - i;
+                if (!diff_append_row(app, row)) {
+                    return;
+                }
+            }
+        }
+        i = j;
+    }
+}
+
+static long long diff_row_for_entry(App *app, size_t entry)
+{
+    size_t i;
+
+    for (i = 0; i < app->diff_row_count; i++) {
+        if (!app->diff_rows[i].is_header &&
+            app->diff_rows[i].entry_index == entry) {
+            return (long long)i;
+        }
+    }
+    return -1;
+}
+
+static int diff_expand_entry_group(App *app, size_t entry)
+{
+    size_t len;
+    const char *dir;
+
+    if (entry >= app->diff_meta.count) {
+        return 0;
+    }
+    dir = diff_entry_parent(&app->diff_meta.files[entry], &len);
+    if (!diff_dir_is_collapsed(app, dir, len)) {
+        return 0;
+    }
+    diff_dir_set_collapsed(app, dir, len, 0);
+    diff_rebuild_rows(app);
+    return 1;
+}
+
 static void clamp_diff_scrolls(App *app)
 {
     int sidebar_w;
@@ -2198,7 +2438,10 @@ static void clamp_diff_scrolls(App *app)
     if (visible < 0) {
         visible = 0;
     }
-    maximum = (long long)app->diff_meta.count - visible;
+    maximum = (long long)(app->diff_row_count > 0
+                              ? app->diff_row_count
+                              : app->diff_meta.count) -
+              visible;
     if (maximum < 0) {
         maximum = 0;
     }
@@ -2208,7 +2451,8 @@ static void clamp_diff_scrolls(App *app)
     if (app->diff_file_scroll < 0) {
         app->diff_file_scroll = 0;
     }
-    maximum = diff_display_total(app, sbs) -
+    app->diff_total_rows = diff_display_total(app, sbs);
+    maximum = app->diff_total_rows -
               (content_height() - app->diff_top_offset);
     if (maximum < 0) {
         maximum = 0;
@@ -2230,18 +2474,107 @@ static void clamp_diff_scrolls(App *app)
 static void ensure_diff_file_visible(App *app)
 {
     long long visible = content_height() - app->diff_top_offset - 1;
+    long long row;
 
     if (!app->diff_has_selection || visible <= 0) {
         clamp_diff_scrolls(app);
         return;
     }
-    if ((long long)app->diff_selected < app->diff_file_scroll) {
-        app->diff_file_scroll = (long long)app->diff_selected;
-    } else if ((long long)app->diff_selected >=
-               app->diff_file_scroll + visible) {
-        app->diff_file_scroll = (long long)app->diff_selected - visible + 1;
+    /* Landing on a file (search, status, cross-file navigation, refresh)
+     * expands its directory group so the selection is visible. */
+    (void)diff_expand_entry_group(app, app->diff_selected);
+    row = diff_row_for_entry(app, app->diff_selected);
+    if (row < 0) {
+        clamp_diff_scrolls(app);
+        return;
+    }
+    if (row < app->diff_file_scroll) {
+        app->diff_file_scroll = row;
+    } else if (row >= app->diff_file_scroll + visible) {
+        app->diff_file_scroll = row - visible + 1;
     }
     clamp_diff_scrolls(app);
+}
+
+static void diff_ensure_cursor_visible(App *app)
+{
+    long long visible = content_height() - app->diff_top_offset - 1;
+
+    if (visible <= 0) {
+        clamp_diff_scrolls(app);
+        return;
+    }
+    if (app->diff_cursor_row < 0) {
+        app->diff_cursor_row =
+            app->diff_has_selection
+                ? diff_row_for_entry(app, app->diff_selected)
+                : 0;
+    }
+    if (app->diff_cursor_row < app->diff_file_scroll) {
+        app->diff_file_scroll = app->diff_cursor_row;
+    } else if (app->diff_cursor_row >=
+               app->diff_file_scroll + visible) {
+        app->diff_file_scroll =
+            app->diff_cursor_row - visible + 1;
+    }
+    clamp_diff_scrolls(app);
+}
+
+static void diff_toggle_directory(App *app, const char *dir, size_t len)
+{
+    int was_collapsed = diff_dir_is_collapsed(app, dir, len);
+    long long cursor_before = app->diff_cursor_row;
+    int cursor_on_header =
+        cursor_before >= 0 &&
+        cursor_before < (long long)app->diff_row_count &&
+        app->diff_rows[cursor_before].is_header &&
+        app->diff_rows[cursor_before].dir_len == len &&
+        memcmp(app->diff_rows[cursor_before].dir, dir, len) == 0;
+    size_t i;
+    size_t fallback = (size_t)-1;
+    size_t previous = (size_t)-1;
+
+    diff_dir_set_collapsed(app, dir, len, !was_collapsed);
+    diff_rebuild_rows(app);
+    if (!was_collapsed && app->diff_has_selection &&
+        diff_row_for_entry(app, app->diff_selected) < 0) {
+        for (i = 0; i < app->diff_row_count; i++) {
+            size_t entry;
+
+            if (app->diff_rows[i].is_header) {
+                continue;
+            }
+            entry = app->diff_rows[i].entry_index;
+            if (entry > app->diff_selected && fallback == (size_t)-1) {
+                fallback = entry;
+            }
+            if (entry < app->diff_selected) {
+                previous = entry;
+            }
+        }
+        if (fallback == (size_t)-1) {
+            fallback = previous;
+        }
+        if (fallback != (size_t)-1 &&
+            fallback != app->diff_selected) {
+            select_diff_entry(app, fallback);
+            if (cursor_on_header) {
+                app->diff_cursor_row = cursor_before;
+                diff_ensure_cursor_visible(app);
+            }
+            return;
+        }
+    }
+    if (cursor_on_header) {
+        app->diff_cursor_row = cursor_before;
+        diff_ensure_cursor_visible(app);
+    } else if (app->diff_has_selection) {
+        ensure_diff_file_visible(app);
+        app->diff_cursor_row =
+            diff_row_for_entry(app, app->diff_selected);
+    } else {
+        clamp_diff_scrolls(app);
+    }
 }
 
 static void recompute_diff_matches(App *app)
@@ -2410,6 +2743,7 @@ static void select_diff_entry(App *app, size_t index)
     app->diff_selected = index;
     app->diff_has_selection = 1;
     ensure_diff_file_visible(app);
+    app->diff_cursor_row = diff_row_for_entry(app, index);
     if (changed) {
         app->diff_scroll = 0;
         app->diff_hscroll = 0;
@@ -2631,9 +2965,14 @@ static int load_diff_metadata(App *app, const char *select_path)
         set_status_error_owned(app, error);
         return 0;
     }
+    free(app->diff_rows);
+    app->diff_rows = NULL;
+    app->diff_row_count = 0;
+    app->diff_row_cap = 0;
     pg_diff_meta_free(&app->diff_meta);
     app->diff_meta = fresh;
     app->diff_loaded = 1;
+    diff_rebuild_rows(app);
     app->diff_selected = 0;
     app->diff_has_selection = app->diff_meta.count > 0;
     if (select_path && app->diff_has_selection) {
@@ -2650,6 +2989,10 @@ static int load_diff_metadata(App *app, const char *select_path)
     app->diff_focus_file = COLS >= 80;
     reset_diff_patch_state(app);
     ensure_diff_file_visible(app);
+    app->diff_cursor_row =
+        app->diff_has_selection
+            ? diff_row_for_entry(app, app->diff_selected)
+            : -1;
     recompute_diff_matches(app);
     if (app->diff_has_selection) {
         start_diff_load_for_selected(app);
@@ -2820,7 +3163,10 @@ static long long inspector_message_line_count(const App *app)
 static void clamp_message_scroll(App *app)
 {
     long long visible = content_height() - app->diff_top_offset;
-    long long maximum = inspector_message_line_count(app) - visible;
+    long long maximum;
+
+    app->message_total_rows = inspector_message_line_count(app);
+    maximum = app->message_total_rows - visible;
 
     if (maximum < 0) {
         maximum = 0;
@@ -3020,6 +3366,71 @@ static void fill_line(int y, int width, attr_t attr)
     fill_span(y, 0, width, attr);
 }
 
+/* One-column scrollbar metrics. Returns 1 only when the content exceeds
+ * the viewport; totals are the values already computed for scrolling. */
+static int scrollbar_metrics(long long total, long long visible,
+                             long long scroll, int *thumb_start,
+                             int *thumb_len)
+{
+    long long track;
+    long long len;
+    long long max_scroll;
+    long long start;
+
+    if (total <= visible || visible <= 0) {
+        return 0;
+    }
+    track = visible;
+    len = (visible * visible) / total;
+    if (len < 1) {
+        len = 1;
+    }
+    if (len > track) {
+        len = track;
+    }
+    max_scroll = total - visible;
+    start = 0;
+    if (scroll > 0 && max_scroll > 0 && track > len) {
+        start = (scroll * (track - len)) / max_scroll;
+    }
+    if (start < 0) {
+        start = 0;
+    }
+    if (start > track - len) {
+        start = track - len;
+    }
+    if (thumb_start != NULL) {
+        *thumb_start = (int)start;
+    }
+    if (thumb_len != NULL) {
+        *thumb_len = (int)len;
+    }
+    return 1;
+}
+
+static void draw_scrollbar_at(int x, int y0, int rows, long long total,
+                              long long visible, long long scroll)
+{
+    int start;
+    int len;
+    int i;
+
+    if (COLS <= 1 || x < 0 || x >= COLS || y0 < 0 || rows <= 0) {
+        return;
+    }
+    if (!scrollbar_metrics(total, visible, scroll, &start, &len)) {
+        return;
+    }
+    if (rows != (int)visible) {
+        rows = (int)visible;
+    }
+    for (i = 0; i < rows; i++) {
+        int in_thumb = i >= start && i < start + len;
+        draw_segment(y0 + i, x, 1, "\xE2\x94\x82",
+                     in_thumb ? (attr_t)A_BOLD : (attr_t)A_DIM);
+    }
+}
+
 /* Graph prefix for a commit's second line: '*' becomes '|', transient
  * edge characters become spaces, verticals are preserved. */
 static char *graph_continuation(const char *graph)
@@ -3046,7 +3457,7 @@ static char *graph_continuation(const char *graph)
 }
 
 static void draw_commit_line1(App *app, int y, const PgCommit *commit,
-                             const char *graph, int selected)
+                             const char *graph, int selected, int right)
 {
     int x = 0;
     attr_t base = selected ? (attr_t)A_REVERSE : 0;
@@ -3055,24 +3466,24 @@ static void draw_commit_line1(App *app, int y, const PgCommit *commit,
     int subject_budget;
 
     if (selected) {
-        fill_line(y, COLS, base);
+        fill_line(y, right, base);
     }
     if (graph && graph[0] != '\0') {
-        x = draw_segment(y, x, COLS - x, graph,
+        x = draw_segment(y, x, right - x, graph,
                          base | pair_attr(app, PG_PAIR_GRAPH));
-        if (x < COLS) {
-            x = draw_segment(y, x, COLS - x, " ",
+        if (x < right) {
+            x = draw_segment(y, x, right - x, " ",
                              base | pair_attr(app, PG_PAIR_GRAPH));
         }
     }
-    remaining = COLS - x;
+    remaining = right - x;
     if (remaining <= 0) {
         return;
     }
     subject_budget = remaining - (int)hash_width - 2;
     if (subject_budget >= 8) {
         draw_segment(y, x, subject_budget, commit->subject, base);
-        draw_segment(y, COLS - (int)hash_width, (int)hash_width,
+        draw_segment(y, right - (int)hash_width, (int)hash_width,
                      commit->short_hash,
                      base | pair_attr(app, PG_PAIR_HASH));
     } else {
@@ -3081,7 +3492,7 @@ static void draw_commit_line1(App *app, int y, const PgCommit *commit,
 }
 
 static void draw_commit_line2(App *app, int y, const PgCommit *commit,
-                             const char *graph, int selected)
+                             const char *graph, int selected, int right)
 {
     int x = 0;
     attr_t base = selected ? (attr_t)A_REVERSE : 0;
@@ -3089,47 +3500,47 @@ static void draw_commit_line2(App *app, int y, const PgCommit *commit,
     char relative[64];
 
     if (selected) {
-        fill_line(y, COLS, base);
+        fill_line(y, right, base);
     }
     if (graph && graph[0] != '\0') {
         char *continuation = graph_continuation(graph);
-        x = draw_segment(y, x, COLS - x, continuation,
+        x = draw_segment(y, x, right - x, continuation,
                          base | pair_attr(app, PG_PAIR_GRAPH));
         free(continuation);
-        if (x < COLS) {
-            x = draw_segment(y, x, COLS - x, " ",
+        if (x < right) {
+            x = draw_segment(y, x, right - x, " ",
                              base | pair_attr(app, PG_PAIR_GRAPH));
         }
     } else {
-        x = draw_segment(y, x, COLS - x, "  ", meta);
+        x = draw_segment(y, x, right - x, "  ", meta);
     }
-    if (x >= COLS) {
+    if (x >= right) {
         return;
     }
-    x = draw_segment(y, x, COLS - x, commit->author, meta);
-    if (x >= COLS) {
+    x = draw_segment(y, x, right - x, commit->author, meta);
+    if (x >= right) {
         return;
     }
-    x = draw_segment(y, x, COLS - x, " · ", meta);
-    if (x >= COLS) {
+    x = draw_segment(y, x, right - x, " · ", meta);
+    if (x >= right) {
         return;
     }
     pg_format_relative_time(commit->timestamp, (long long)time(NULL),
                             relative, sizeof(relative));
-    x = draw_segment(y, x, COLS - x, relative, meta);
-    if (x >= COLS) {
+    x = draw_segment(y, x, right - x, relative, meta);
+    if (x >= right) {
         return;
     }
     if (commit->decorations && commit->decorations[0] != '\0') {
-        x = draw_segment(y, x, COLS - x, " · (", meta);
-        if (x >= COLS) {
+        x = draw_segment(y, x, right - x, " · (", meta);
+        if (x >= right) {
             return;
         }
-        x = draw_segment(y, x, COLS - x, commit->decorations, meta);
-        if (x >= COLS) {
+        x = draw_segment(y, x, right - x, commit->decorations, meta);
+        if (x >= right) {
             return;
         }
-        draw_segment(y, x, COLS - x, ")", meta);
+        draw_segment(y, x, right - x, ")", meta);
     }
 }
 
@@ -3220,7 +3631,7 @@ static const char *const help_lines_diff[] = {
     "  t                       Show or hide the file list",
     "  + / -                   Widen / narrow the file list",
     "  s                       Toggle unified / side-by-side",
-    "  Mouse click             Select a file, or focus a pane",
+    "  Mouse click             Select a file, toggle a group, or focus",
     "  Mouse wheel             Scroll the pane under the pointer",
     "",
     "Diff pane",
@@ -3233,9 +3644,10 @@ static const char *const help_lines_diff[] = {
     "  b / Space               Page up / down",
     "",
     "File list",
-    "  j / k, Up / Down        Previous / next file (loads its diff)",
+    "  j / k, Up / Down        Previous / next row (header or file)",
     "  PgUp / PgDn, b / Space  Page up / down",
     "  Home / End, G           First / last file",
+    "  Enter / o               Toggle group (header) / focus diff (file)",
     "",
     "Common",
     "  H / h                   Toggle syntax highlighting",
@@ -3402,6 +3814,21 @@ static void draw_empty(App *app)
     }
 }
 
+static size_t help_line_count(const App *app)
+{
+    if (app->view == PG_VIEW_STATUS) {
+        return sizeof(help_lines_status) / sizeof(help_lines_status[0]);
+    }
+    if (app->view == PG_VIEW_DIFF) {
+        return sizeof(help_lines_diff) / sizeof(help_lines_diff[0]);
+    }
+    if (app->view == PG_VIEW_INSPECTOR) {
+        return sizeof(help_lines_inspector) /
+               sizeof(help_lines_inspector[0]);
+    }
+    return sizeof(help_lines_log) / sizeof(help_lines_log[0]);
+}
+
 static void draw_help(App *app)
 {
     int visible = content_height();
@@ -3413,18 +3840,9 @@ static void draw_help(App *app)
                                          : app->view == PG_VIEW_INSPECTOR
                                                ? help_lines_inspector
                                                : help_lines_log;
-    size_t count = app->view == PG_VIEW_STATUS
-                       ? sizeof(help_lines_status) /
-                             sizeof(help_lines_status[0])
-                       : app->view == PG_VIEW_DIFF
-                             ? sizeof(help_lines_diff) /
-                                   sizeof(help_lines_diff[0])
-                             : app->view == PG_VIEW_INSPECTOR
-                                   ? sizeof(help_lines_inspector) /
-                                         sizeof(help_lines_inspector[0])
-                                   : sizeof(help_lines_log) /
-                                         sizeof(help_lines_log[0]);
+    size_t count = help_line_count(app);
     long long index;
+    int right = COLS;
 
     maximum = (long long)count - visible;
     if (maximum < 0) {
@@ -3436,6 +3854,11 @@ static void draw_help(App *app)
     if (app->help_scroll < 0) {
         app->help_scroll = 0;
     }
+    if (COLS > 1 &&
+        scrollbar_metrics((long long)count, visible, app->help_scroll,
+                          NULL, NULL)) {
+        right = COLS - 1;
+    }
     for (index = 0; index < visible; index++) {
         long long line_index = app->help_scroll + index;
         attr_t attr = 0;
@@ -3445,16 +3868,18 @@ static void draw_help(App *app)
         if (line_index == 0) {
             attr = (attr_t)A_BOLD;
         }
-        draw_segment((int)index, 0, COLS, lines[line_index], attr);
+        draw_segment((int)index, 0, right, lines[line_index], attr);
     }
+    draw_scrollbar_at(right, 0, visible, (long long)count, visible,
+                      app->help_scroll);
 }
 
-static void draw_day_header(int y, const PgCommit *commit)
+static void draw_day_header(int y, const PgCommit *commit, int right)
 {
     char date[32];
 
     pg_format_local_date(commit->timestamp, date, sizeof(date));
-    draw_segment(y, 0, COLS, date, (attr_t)A_BOLD);
+    draw_segment(y, 0, right, date, (attr_t)A_BOLD);
 }
 
 static void draw_log(App *app)
@@ -3466,14 +3891,21 @@ static void draw_log(App *app)
     size_t p;
     size_t r;
     const PgCommit *previous = NULL;
+    int right;
 
     clamp_scroll(app);
+    right = COLS;
+    if (COLS > 1 &&
+        scrollbar_metrics(app->log_total_rows, visible, app->scroll_line,
+                          NULL, NULL)) {
+        right = COLS - 1;
+    }
     for (p = 0; p < app->page_count; p++) {
         for (r = 0; r < app->pages[p].row_count; r++) {
             PgLogRow *row = &app->pages[p].rows[r];
             if (!row->is_commit) {
                 if (line >= app->scroll_line && y < visible) {
-                    draw_segment(y, 0, COLS, row->graph,
+                    draw_segment(y, 0, right, row->graph,
                                  pair_attr(app, PG_PAIR_GRAPH));
                     y++;
                 }
@@ -3486,61 +3918,76 @@ static void draw_log(App *app)
                 int selected = app->has_selection && global == app->selected;
                 if (commit_starts_day_group(app, commit, previous)) {
                     if (line >= app->scroll_line && y < visible) {
-                        draw_day_header(y, commit);
+                        draw_day_header(y, commit, right);
                         y++;
                     }
                     line++;
                 }
                 if (line >= app->scroll_line && y < visible) {
-                    draw_commit_line1(app, y, commit, row->graph, selected);
+                    draw_commit_line1(app, y, commit, row->graph, selected,
+                                      right);
                     y++;
                 }
                 line++;
                 if (line >= app->scroll_line && y < visible) {
-                    draw_commit_line2(app, y, commit, row->graph, selected);
+                    draw_commit_line2(app, y, commit, row->graph, selected,
+                                      right);
                     y++;
                 }
                 line++;
                 previous = commit;
                 global++;
                 if (y >= visible) {
+                    draw_scrollbar_at(right, 0, visible,
+                                      app->log_total_rows, visible,
+                                      app->scroll_line);
                     return;
                 }
             }
         }
     }
+    draw_scrollbar_at(right, 0, visible, app->log_total_rows, visible,
+                      app->scroll_line);
 }
 
 static attr_t status_code_attr(const App *app, char code, int selected)
 {
-    attr_t base = selected ? (attr_t)A_REVERSE : 0;
+    attr_t semantic;
 
-    if (selected) {
-        return base;
-    }
     switch (code) {
     case 'A':
-        return base | pair_attr(app, PG_PAIR_ADD);
+        semantic = pair_attr(app, PG_PAIR_ADD);
+        break;
     case 'D':
     case 'U':
-        return base | pair_attr(app, PG_PAIR_ERROR);
+        semantic = pair_attr(app, PG_PAIR_ERROR);
+        break;
     case 'R':
     case 'C':
-        return base | pair_attr(app, PG_PAIR_GRAPH);
+        semantic = pair_attr(app, PG_PAIR_GRAPH);
+        break;
     case 'M':
     case 'T':
-        return base | pair_attr(app, PG_PAIR_WARN);
+        semantic = pair_attr(app, PG_PAIR_WARN);
+        break;
     case '?':
-        return base | (attr_t)A_DIM;
+        semantic = (attr_t)A_DIM;
+        break;
     default:
-        return base;
+        return selected ? (attr_t)A_REVERSE : 0;
     }
+    /* On a selected row the semantic colour is kept as a chip by
+     * reversing it (coloured background, default foreground) instead
+     * of dropping it to plain reverse. */
+    return selected ? (semantic | (attr_t)A_REVERSE) : semantic;
 }
 
 static void draw_status(App *app)
 {
     int visible = content_height();
     int top = status_top_lines(app);
+    int rows_visible = status_visible_rows(app);
+    int right = COLS;
     int y = 0;
     char *line = NULL;
     size_t row_index;
@@ -3548,6 +3995,11 @@ static void draw_status(App *app)
     clamp_status_scroll(app);
     if (visible <= 0) {
         return;
+    }
+    if (COLS > 1 &&
+        scrollbar_metrics((long long)app->status_row_count, rows_visible,
+                          app->status_scroll, NULL, NULL)) {
+        right = COLS - 1;
     }
     /* Branch line. */
     if (app->status.detached) {
@@ -3614,9 +4066,9 @@ static void draw_status(App *app)
                                       status_group_name(row->group),
                                       row->group_count);
             if (selected) {
-                fill_line(y, COLS, (attr_t)A_REVERSE);
+                fill_line(y, right, (attr_t)A_REVERSE);
             }
-            draw_segment(y, 0, COLS, header,
+            draw_segment(y, 0, right, header,
                          (selected ? (attr_t)A_REVERSE : (attr_t)A_BOLD));
             free(header);
         } else {
@@ -3627,14 +4079,14 @@ static void draw_status(App *app)
             char *display_path = NULL;
 
             if (selected) {
-                fill_line(y, COLS, base);
+                fill_line(y, right, base);
             }
-            x = draw_segment(y, x, COLS - x, "  ", base);
-            if (x < COLS) {
+            x = draw_segment(y, x, right - x, "  ", base);
+            if (x < right) {
                 char code_text[2];
                 code_text[0] = entry->code;
                 code_text[1] = '\0';
-                x = draw_segment(y, x, COLS - x, code_text,
+                x = draw_segment(y, x, right - x, code_text,
                                  status_code_attr(app, entry->code,
                                                   selected));
             }
@@ -3642,12 +4094,19 @@ static void draw_status(App *app)
                 display_path = dup_printf("%s -> %s", entry->orig_path,
                                           entry->path);
             }
-            if (x < COLS) {
-                x = draw_segment(y, x, COLS - x, "  ", base);
+            if (x < right) {
+                x = draw_segment(y, x, right - x, "  ", base);
             }
-            if (x < COLS) {
-                draw_segment(y, x, COLS - x,
-                             display_path ? display_path : entry->path,
+            if (x < right) {
+                const char *text =
+                    display_path ? display_path : entry->path;
+
+                if ((long long)pg_text_width(text) >
+                    (long long)(right - x)) {
+                    const char *slash = strrchr(entry->path, '/');
+                    text = slash ? slash + 1 : entry->path;
+                }
+                draw_segment(y, x, right - x, text,
                              base | (entry->group == PG_STATUS_GROUP_UNTRACKED
                                          ? (attr_t)A_DIM
                                          : 0));
@@ -3656,6 +4115,9 @@ static void draw_status(App *app)
         }
         y++;
     }
+    draw_scrollbar_at(COLS - 1, top, rows_visible,
+                      (long long)app->status_row_count, rows_visible,
+                      app->status_scroll);
 }
 
 static char *dup_range_app(const char *start, size_t len)
@@ -3745,6 +4207,29 @@ static int diff_bg_for_kind(char kind)
     return PG_DIFF_BG_NORMAL;
 }
 
+/* Effective horizontal offset for one line: only lines wider than the
+ * text viewport scroll, and only far enough to reach their own end.
+ * Short lines stay put instead of being blanked by a global offset
+ * chosen for the longest line in the patch. */
+static size_t diff_line_hscroll_offset(App *app, const char *text,
+                                       int budget)
+{
+    size_t width;
+    size_t max_offset;
+    size_t offset;
+
+    if (app->diff_hscroll <= 0 || budget <= 0 || !text) {
+        return 0;
+    }
+    width = pg_text_width(text);
+    if (width <= (size_t)budget) {
+        return 0;
+    }
+    max_offset = width - (size_t)budget;
+    offset = (size_t)app->diff_hscroll;
+    return offset > max_offset ? max_offset : offset;
+}
+
 /* Draw one line's text with syntax tokens over plain segments. `text` is
  * the full stored line; drawing is clipped to `budget` cells. */
 static int draw_highlighted_text(App *app, int y, int x, int budget,
@@ -3752,7 +4237,7 @@ static int draw_highlighted_text(App *app, int y, int x, int budget,
                                  attr_t plain_attr, int bg)
 {
     char *clipped = pg_text_clip_offset(
-        text, app->diff_hscroll > 0 ? (size_t)app->diff_hscroll : 0,
+        text, diff_line_hscroll_offset(app, text, budget),
         budget > 0 ? (size_t)budget : 0);
     PgToken tokens[PG_HIGHLIGHT_MAX_TOKENS_PER_LINE];
     PgLexState state_copy = *state_before;
@@ -3830,9 +4315,8 @@ static int diff_highlight_active(App *app)
            app->diff_patch_loaded;
 }
 
-static void draw_diff_unified(App *app, int pane_x, int pane_w)
+static void draw_diff_unified(App *app, int pane_x, int pane_w, int visible)
 {
-    int visible = content_height();
     long long display = 0;
     int y = app->diff_top_offset;
     size_t i;
@@ -3904,7 +4388,8 @@ static void draw_diff_unified(App *app, int pane_x, int pane_w)
                 } else {
                     draw_segment_offset(
                         y, x, text_budget, line->text, 0,
-                        app->diff_hscroll > 0 ? (size_t)app->diff_hscroll : 0);
+                        diff_line_hscroll_offset(app, line->text,
+                                                 text_budget));
                 }
                 y++;
             }
@@ -3996,7 +4481,8 @@ static void draw_diff_unified(App *app, int pane_x, int pane_w)
                 } else {
                     draw_segment_offset(
                         y, x, text_budget, line->text, text_plain,
-                        app->diff_hscroll > 0 ? (size_t)app->diff_hscroll : 0);
+                        diff_line_hscroll_offset(app, line->text,
+                                                 text_budget));
                 }
                 y++;
             }
@@ -4070,15 +4556,14 @@ static int draw_sbs_side(App *app, int y, int x, int width,
         } else {
             cur_x = draw_segment_offset(
                 y, cur_x, text_budget, line->text, text_plain,
-                app->diff_hscroll > 0 ? (size_t)app->diff_hscroll : 0);
+                diff_line_hscroll_offset(app, line->text, text_budget));
         }
     }
     return cur_x;
 }
 
-static void draw_diff_sbs(App *app, int pane_x, int pane_w)
+static void draw_diff_sbs(App *app, int pane_x, int pane_w, int visible)
 {
-    int visible = content_height();
     long long display = 0;
     int y = app->diff_top_offset;
     size_t i;
@@ -4163,6 +4648,8 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w)
                         diff_highlight_active(app) ? &new_before : NULL, 0,
                         PG_DIFF_BG_NORMAL);
                     last_new_y = y;
+                    draw_segment(y, pane_x + left_w, 1, "\xE2\x94\x82",
+                                 (attr_t)A_DIM);
                     y++;
                 }
                 last_old_display = display;
@@ -4260,6 +4747,8 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w)
                                     pair_attr(app, PG_PAIR_ERROR),
                                     PG_DIFF_BG_DELETE);
                                 last_old_y = row_y;
+                                draw_segment(row_y, pane_x + left_w, 1,
+                                             "\xE2\x94\x82", (attr_t)A_DIM);
                             }
                         }
                     } else if (kind == PG_DIFF_LINE_ADD) {
@@ -4288,6 +4777,8 @@ static void draw_diff_sbs(App *app, int pane_x, int pane_w)
                                     pair_attr(app, PG_PAIR_ADD),
                                     PG_DIFF_BG_ADD);
                                 last_new_y = row_y;
+                                draw_segment(row_y, pane_x + left_w, 1,
+                                             "\xE2\x94\x82", (attr_t)A_DIM);
                             }
                         }
                     }
@@ -4343,22 +4834,49 @@ static void draw_diff_file_list(App *app, int area_w)
     char *header;
     int adds_digits = 1;
     int dels_digits = 1;
+    int rows_visible;
+    int eff_w;
+    int drop_counts = 0;
 
     if (area_w <= 0 || visible <= 0) {
         return;
     }
+    if (app->diff_row_count == 0 && app->diff_meta.count > 0) {
+        diff_rebuild_rows(app);
+    }
+    rows_visible = visible - app->diff_top_offset - 1;
+    if (rows_visible < 0) {
+        rows_visible = 0;
+    }
+    eff_w = area_w;
+    if (area_w > 1 &&
+        scrollbar_metrics((long long)(app->diff_row_count > 0
+                                          ? app->diff_row_count
+                                          : app->diff_meta.count),
+                          rows_visible, app->diff_file_scroll, NULL,
+                          NULL)) {
+        eff_w = area_w - 1;
+    }
     header = dup_printf("Files (%zu)", app->diff_meta.count);
     {
         int header_x = draw_segment(
-            y, 0, area_w, header ? header : "Files",
+            y, 0, eff_w, header ? header : "Files",
             app->diff_focus_file ? (attr_t)A_BOLD : (attr_t)A_DIM);
         long long total_adds = 0;
         long long total_dels = 0;
         int has_totals = 0;
         size_t entry_i;
+        size_t max_basename_w = 0;
 
         for (entry_i = 0; entry_i < app->diff_meta.count; entry_i++) {
             const PgDiffFileEntry *entry = &app->diff_meta.files[entry_i];
+            const char *slash = strrchr(entry->path, '/');
+            size_t basename_w =
+                pg_text_width(slash ? slash + 1 : entry->path);
+
+            if (basename_w > max_basename_w) {
+                max_basename_w = basename_w;
+            }
             if (entry->has_counts && !entry->binary_counts) {
                 int aw = number_width(entry->adds);
                 int dw = number_width(entry->dels);
@@ -4373,7 +4891,16 @@ static void draw_diff_file_list(App *app, int area_w)
                 }
             }
         }
-        if (has_totals && header_x < area_w) {
+        {
+            long long budget_with_counts = (long long)eff_w - 2 -
+                                           (adds_digits + dels_digits + 5);
+
+            if (budget_with_counts < 0 ||
+                max_basename_w > (size_t)budget_with_counts) {
+                drop_counts = 1;
+            }
+        }
+        if (has_totals && header_x < eff_w) {
             char adds_text[32];
             char dels_text[32];
             int total_w;
@@ -4382,20 +4909,18 @@ static void draw_diff_file_list(App *app, int area_w)
             snprintf(dels_text, sizeof(dels_text), " -%lld", total_dels);
             total_w = (int)pg_text_width(adds_text) +
                       (int)pg_text_width(dels_text);
-            start_x = area_w - total_w;
+            start_x = eff_w - total_w;
             if (start_x < header_x + 1) {
                 start_x = header_x;
             }
             header_x = draw_segment(
-                y, start_x, area_w - start_x, adds_text,
-                diff_bg_plain_attr(app, PG_DIFF_BG_ADD,
-                                   pair_attr(app, PG_PAIR_ADD)) |
+                y, start_x, eff_w - start_x, adds_text,
+                pair_attr(app, PG_PAIR_ADD) |
                     (app->diff_focus_file ? (attr_t)A_BOLD
                                           : (attr_t)A_DIM));
-            if (header_x < area_w) {
-                draw_segment(y, header_x, area_w - header_x, dels_text,
-                             diff_bg_plain_attr(app, PG_DIFF_BG_DELETE,
-                                                pair_attr(app, PG_PAIR_ERROR)) |
+            if (header_x < eff_w) {
+                draw_segment(y, header_x, eff_w - header_x, dels_text,
+                             pair_attr(app, PG_PAIR_ERROR) |
                                  (app->diff_focus_file ? (attr_t)A_BOLD
                                                        : (attr_t)A_DIM));
             }
@@ -4404,29 +4929,89 @@ static void draw_diff_file_list(App *app, int area_w)
     free(header);
     y++;
     for (row = app->diff_file_scroll;
-         row < (long long)app->diff_meta.count && y < visible; row++) {
-        const PgDiffFileEntry *entry = &app->diff_meta.files[row];
-        int selected = app->diff_has_selection &&
-                       (size_t)row == app->diff_selected;
-        attr_t base = selected ? (attr_t)A_REVERSE : 0;
+         row < (long long)app->diff_row_count && y < visible; row++) {
+        const PgDiffListRow *lrow = &app->diff_rows[row];
+        const PgDiffFileEntry *entry;
+        int selected;
+
+        if (lrow->is_header) {
+            int collapsed =
+                diff_dir_is_collapsed(app, lrow->dir, lrow->dir_len);
+            char *dir_text =
+                lrow->dir_len ? dup_range_app(lrow->dir, lrow->dir_len)
+                              : strdup(".");
+            char *gheader = dup_printf(
+                "%s %s (%zu)", collapsed ? "\xE2\x96\xB8" : "\xE2\x96\xBE",
+                dir_text ? dir_text : "?", lrow->group_count);
+
+            {
+                int hind = 0;
+                size_t hi;
+                int hx = 0;
+
+                for (hi = 0; hi < lrow->dir_len; hi++) {
+                    if (lrow->dir[hi] == '/') {
+                        hind++;
+                    }
+                }
+                if (hind > 8) {
+                    hind = 8;
+                }
+                for (hi = 0; hi < (size_t)hind; hi++) {
+                    hx = draw_segment(y, hx, eff_w - hx, " ", 0);
+                }
+                draw_segment(y, hx, eff_w - hx, gheader ? gheader : "?",
+                             app->diff_focus_file &&
+                                     row == app->diff_cursor_row
+                                 ? (attr_t)(A_BOLD | A_UNDERLINE)
+                                 : (attr_t)A_BOLD);
+            }
+            free(dir_text);
+            free(gheader);
+            y++;
+            continue;
+        }
+        entry = &app->diff_meta.files[lrow->entry_index];
+        selected = app->diff_has_selection &&
+                   lrow->entry_index == app->diff_selected;
+        /* The keyboard cursor (header or entry) is underlined whenever
+         * the file pane has focus; the patch-selected entry keeps a
+         * reversed basename when the cursor is on a header. */
+        int cursor = app->diff_focus_file && row == app->diff_cursor_row;
+        attr_t base = cursor ? (attr_t)A_UNDERLINE : 0;
         int x = 0;
         char code_text[2];
         char adds_text[32] = "";
         char dels_text[32] = "";
         int suffix_w = 0;
-        int show_counts = entry->has_counts;
+        int show_counts = entry->has_counts && !drop_counts;
         int path_budget;
 
-        if (selected) {
-            fill_line(y, area_w, base);
+        {
+            /* One space of indent per path level below the header. */
+            int indent = 0;
+            const char *p;
+
+            for (p = entry->path; *p; p++) {
+                if (*p == '/') {
+                    indent++;
+                }
+            }
+            if (indent > 8) {
+                indent = 8;
+            }
+            while (indent-- > 0) {
+                x = draw_segment(y, x, eff_w - x, " ", base);
+            }
         }
         code_text[0] = entry->code;
         code_text[1] = '\0';
         {
             /* Status letter chips share the diff line tints for A/D. */
             attr_t code_attr;
-            if (selected) {
-                code_attr = status_code_attr(app, entry->code, 1);
+            if (cursor) {
+                code_attr = status_code_attr(app, entry->code, 0) |
+                            (attr_t)A_UNDERLINE;
             } else if (entry->code == 'A') {
                 code_attr = diff_bg_plain_attr(
                     app, PG_DIFF_BG_ADD, pair_attr(app, PG_PAIR_ADD));
@@ -4436,9 +5021,9 @@ static void draw_diff_file_list(App *app, int area_w)
             } else {
                 code_attr = status_code_attr(app, entry->code, 0);
             }
-            x = draw_segment(y, x, area_w - x, code_text, code_attr);
+            x = draw_segment(y, x, eff_w - x, code_text, code_attr);
         }
-        x = draw_segment(y, x, area_w - x, " ", base);
+        x = draw_segment(y, x, eff_w - x, " ", base);
         if (entry->binary_counts) {
             suffix_w = (int)pg_text_width(" binary");
         } else if (show_counts) {
@@ -4449,16 +5034,36 @@ static void draw_diff_file_list(App *app, int area_w)
                      entry->dels);
             suffix_w = adds_digits + dels_digits + 4;
         }
-        path_budget = area_w - x - (show_counts ? suffix_w + 1 : 0);
+        path_budget = eff_w - x - (show_counts ? suffix_w + 1 : 0);
         if (path_budget < 1) {
-            path_budget = area_w - x;
+            path_budget = eff_w - x;
             show_counts = 0;
         }
         if (path_budget > 0) {
             /* Two-tone path: directory part dim, basename emphasized. */
             int path_end = x + path_budget;
-            attr_t name_attr = base | (selected ? 0 : (attr_t)A_BOLD);
-            if (entry->orig_path) {
+            attr_t name_attr;
+            if (cursor) {
+                name_attr = (attr_t)(A_BOLD | A_UNDERLINE);
+            } else if (selected && !app->diff_focus_file) {
+                name_attr = (attr_t)(A_BOLD | A_UNDERLINE);
+            } else {
+                name_attr = (attr_t)A_BOLD;
+            }
+            long long full_w =
+                entry->orig_path
+                    ? (long long)pg_text_width(entry->orig_path) + 4 +
+                          (long long)pg_text_width(entry->path)
+                    : (long long)pg_text_width(entry->path);
+
+            if (full_w > (long long)path_budget) {
+                /* Narrow pane: prioritize the target basename over the
+                 * directory and any rename origin. */
+                const char *slash = strrchr(entry->path, '/');
+
+                x = draw_segment(y, x, path_budget,
+                                 slash ? slash + 1 : entry->path, name_attr);
+            } else if (entry->orig_path) {
                 x = draw_segment(y, x, path_end - x, entry->orig_path,
                                  base | (attr_t)A_DIM);
                 if (x < path_end) {
@@ -4489,36 +5094,37 @@ static void draw_diff_file_list(App *app, int area_w)
                 }
             }
         }
-        if (show_counts && x < area_w) {
-            int counts_x = area_w - suffix_w;
+        if (show_counts && x < eff_w) {
+            int counts_x = eff_w - suffix_w;
             if (counts_x < x) {
                 counts_x = x;
             }
             if (entry->binary_counts) {
-                draw_segment(y, counts_x, area_w - counts_x, " binary",
+                draw_segment(y, counts_x, eff_w - counts_x, " binary",
                              base | pair_attr(app, PG_PAIR_WARN));
             } else {
-                /* Counts use the same tints as add/delete diff lines;
-                 * on the selected (reversed) row they keep the reversed
-                 * semantic foreground for contrast. */
+                /* Counts are foreground-only semantic colours (no
+                 * tinted backgrounds); the cursor row underlines them. */
                 attr_t adds_attr =
-                    selected ? (base | pair_attr(app, PG_PAIR_ADD))
-                             : diff_bg_plain_attr(app, PG_DIFF_BG_ADD,
-                                                  pair_attr(app, PG_PAIR_ADD));
+                    pair_attr(app, PG_PAIR_ADD) |
+                    (cursor ? (attr_t)A_UNDERLINE : 0);
                 attr_t dels_attr =
-                    selected
-                        ? (base | pair_attr(app, PG_PAIR_ERROR))
-                        : diff_bg_plain_attr(app, PG_DIFF_BG_DELETE,
-                                             pair_attr(app, PG_PAIR_ERROR));
-                x = draw_segment(y, counts_x, area_w - counts_x, adds_text,
+                    pair_attr(app, PG_PAIR_ERROR) |
+                    (cursor ? (attr_t)A_UNDERLINE : 0);
+                x = draw_segment(y, counts_x, eff_w - counts_x, adds_text,
                                  adds_attr);
-                if (x < area_w) {
-                    draw_segment(y, x, area_w - x, dels_text, dels_attr);
+                if (x < eff_w) {
+                    draw_segment(y, x, eff_w - x, dels_text, dels_attr);
                 }
             }
         }
         y++;
     }
+    draw_scrollbar_at(area_w - 1, app->diff_top_offset + 1, rows_visible,
+                      (long long)(app->diff_row_count > 0
+                                      ? app->diff_row_count
+                                      : app->diff_meta.count),
+                      rows_visible, app->diff_file_scroll);
 }
 
 static void draw_diff(App *app)
@@ -4530,6 +5136,8 @@ static void draw_diff(App *app)
     int sbs;
     const char *detail;
     int area_w;
+    int eff_diff_w;
+    int patch_visible;
 
     clamp_diff_scrolls(app);
     if (!app->diff_loaded) {
@@ -4579,6 +5187,16 @@ static void draw_diff(App *app)
     if (diff_x >= COLS) {
         return;
     }
+    patch_visible = content_height() - app->diff_top_offset;
+    if (patch_visible < 0) {
+        patch_visible = 0;
+    }
+    eff_diff_w = diff_w;
+    if (diff_w > 1 &&
+        scrollbar_metrics(app->diff_total_rows, patch_visible,
+                          app->diff_scroll, NULL, NULL)) {
+        eff_diff_w = diff_w - 1;
+    }
     if (app->diff_loading && app->diff_has_selection &&
         (!app->diff_patch_loaded || !app->diff_patch_path ||
          strcmp(app->diff_patch_path,
@@ -4586,16 +5204,16 @@ static void draw_diff(App *app)
         char *loading = dup_printf(
             "Loading diff for %s...",
             app->diff_meta.files[app->diff_selected].path);
-        draw_segment(app->diff_top_offset, diff_x, diff_w, loading,
+        draw_segment(app->diff_top_offset, diff_x, eff_diff_w, loading,
                      (attr_t)A_DIM);
         free(loading);
         return;
     }
     if (!app->diff_patch_loaded && app->diff_patch_error) {
-        draw_segment(app->diff_top_offset, diff_x, diff_w,
+        draw_segment(app->diff_top_offset, diff_x, eff_diff_w,
                      "Could not load diff", (attr_t)A_BOLD);
         if (content_height() > app->diff_top_offset + 1) {
-            draw_segment(app->diff_top_offset + 1, diff_x, diff_w,
+            draw_segment(app->diff_top_offset + 1, diff_x, eff_diff_w,
                          app->diff_patch_error,
                          pair_attr(app, PG_PAIR_ERROR));
         }
@@ -4605,10 +5223,14 @@ static void draw_diff(App *app)
         return;
     }
     if (sbs && app->diff_patch.hunk_count > 0) {
-        draw_diff_sbs(app, diff_x, diff_w);
+        draw_diff_sbs(app, diff_x, eff_diff_w,
+                      app->diff_top_offset + patch_visible);
     } else {
-        draw_diff_unified(app, diff_x, diff_w);
+        draw_diff_unified(app, diff_x, eff_diff_w,
+                          app->diff_top_offset + patch_visible);
     }
+    draw_scrollbar_at(COLS - 1, app->diff_top_offset, patch_visible,
+                      app->diff_total_rows, patch_visible, app->diff_scroll);
 }
 
 static void draw_inspector_header(App *app)
@@ -4683,8 +5305,18 @@ static void draw_inspector_message(App *app)
     size_t pos = 0;
     long long line_index = 0;
     int y = app->diff_top_offset;
+    int visible = content_height() - app->diff_top_offset;
+    int right = COLS;
 
     clamp_message_scroll(app);
+    if (visible < 0) {
+        visible = 0;
+    }
+    if (COLS > 1 &&
+        scrollbar_metrics(app->message_total_rows, visible,
+                          app->message_scroll, NULL, NULL)) {
+        right = COLS - 1;
+    }
     while (pos < len && y < content_height()) {
         const char *newline = memchr(message + pos, '\n', len - pos);
         size_t line_len =
@@ -4695,13 +5327,15 @@ static void draw_inspector_message(App *app)
         }
         if (line_index >= app->message_scroll) {
             char *segment = dup_range_app(message + pos, stored_len);
-            draw_segment(y, 0, COLS, segment, 0);
+            draw_segment(y, 0, right, segment, 0);
             free(segment);
             y++;
         }
         line_index++;
         pos += line_len + (newline ? 1 : 0);
     }
+    draw_scrollbar_at(right, app->diff_top_offset, visible,
+                      app->message_total_rows, visible, app->message_scroll);
 }
 
 static void draw_frame(App *app)
@@ -4734,6 +5368,220 @@ static void draw_frame(App *app)
 /* ------------------------------------------------------------------ */
 /* Event handling                                                      */
 /* ------------------------------------------------------------------ */
+
+typedef struct {
+    int x;
+    int y0;
+    int rows;
+    long long total;
+    long long visible;
+    long long scroll;
+} PgScrollbarPane;
+
+static int scrollbar_pane(App *app, PgScrollbarTarget target,
+                          PgScrollbarPane *pane)
+{
+    int sidebar_w;
+    int diff_x;
+    int diff_w;
+    int tree_visible;
+    int sbs;
+    int area_w;
+
+    memset(pane, 0, sizeof(*pane));
+    switch (target) {
+    case PG_SB_LOG:
+        pane->x = COLS - 1;
+        pane->y0 = 0;
+        pane->rows = content_height();
+        pane->total = app->log_total_rows;
+        if (pane->total == 0) {
+            pane->total = window_display_lines(app);
+        }
+        pane->visible = pane->rows;
+        pane->scroll = app->scroll_line;
+        break;
+    case PG_SB_STATUS:
+        pane->x = COLS - 1;
+        pane->y0 = status_top_lines(app);
+        pane->rows = status_visible_rows(app);
+        pane->total = (long long)app->status_row_count;
+        pane->visible = pane->rows;
+        pane->scroll = app->status_scroll;
+        break;
+    case PG_SB_FILE_LIST:
+        if (!app->diff_loaded) {
+            return 0;
+        }
+        diff_geometry(app, &sidebar_w, &diff_x, &diff_w, &tree_visible,
+                      &sbs);
+        if (!tree_visible) {
+            return 0;
+        }
+        area_w = diff_x < COLS ? sidebar_w - 1 : sidebar_w;
+        if (area_w < 2) {
+            return 0;
+        }
+        pane->x = area_w - 1;
+        pane->y0 = app->diff_top_offset + 1;
+        pane->rows = content_height() - pane->y0;
+        pane->total = (long long)(app->diff_row_count > 0
+                                      ? app->diff_row_count
+                                      : app->diff_meta.count);
+        pane->visible = pane->rows;
+        pane->scroll = app->diff_file_scroll;
+        break;
+    case PG_SB_PATCH:
+        if (!app->diff_loaded || !app->diff_patch_loaded) {
+            return 0;
+        }
+        diff_geometry(app, &sidebar_w, &diff_x, &diff_w, &tree_visible,
+                      &sbs);
+        if (diff_x >= COLS || diff_w < 2) {
+            return 0;
+        }
+        pane->x = COLS - 1;
+        pane->y0 = app->diff_top_offset;
+        pane->rows = content_height() - pane->y0;
+        pane->total = app->diff_total_rows;
+        if (pane->total == 0) {
+            pane->total = diff_display_total(app, sbs);
+        }
+        pane->visible = pane->rows;
+        pane->scroll = app->diff_scroll;
+        break;
+    case PG_SB_MESSAGE:
+        if (app->view != PG_VIEW_INSPECTOR || !app->message_mode) {
+            return 0;
+        }
+        pane->x = COLS - 1;
+        pane->y0 = app->diff_top_offset;
+        pane->rows = content_height() - pane->y0;
+        pane->total = app->message_total_rows;
+        if (pane->total == 0) {
+            pane->total = inspector_message_line_count(app);
+        }
+        pane->visible = pane->rows;
+        pane->scroll = app->message_scroll;
+        break;
+    case PG_SB_HELP:
+        pane->x = COLS - 1;
+        pane->y0 = 0;
+        pane->rows = content_height();
+        pane->total = (long long)help_line_count(app);
+        pane->visible = pane->rows;
+        pane->scroll = app->help_scroll;
+        break;
+    default:
+        return 0;
+    }
+    if (pane->rows <= 0 || pane->visible <= 0 ||
+        pane->total <= pane->visible) {
+        return 0;
+    }
+    return 1;
+}
+
+static void scrollbar_set_scroll(App *app, PgScrollbarTarget target,
+                                 long long scroll)
+{
+    switch (target) {
+    case PG_SB_LOG:
+        app->scroll_line = scroll;
+        clamp_scroll(app);
+        break;
+    case PG_SB_STATUS:
+        app->status_scroll = scroll;
+        clamp_status_scroll(app);
+        break;
+    case PG_SB_FILE_LIST:
+        app->diff_file_scroll = scroll;
+        clamp_diff_scrolls(app);
+        break;
+    case PG_SB_PATCH:
+        app->diff_scroll = scroll;
+        clamp_diff_scrolls(app);
+        break;
+    case PG_SB_MESSAGE:
+        app->message_scroll = scroll;
+        clamp_message_scroll(app);
+        break;
+    case PG_SB_HELP:
+        app->help_scroll = scroll < 0 ? 0 : scroll;
+        break;
+    default:
+        break;
+    }
+}
+
+static int handle_scrollbar_mouse(App *app, const PgInputEvent *event,
+                                  PgScrollbarTarget target)
+{
+    PgScrollbarPane pane;
+    int start;
+    int len;
+
+    if (event->type != PG_INPUT_MOUSE || event->mouse_wheel != 0) {
+        return 0;
+    }
+    if (!scrollbar_pane(app, target, &pane)) {
+        if (app->scrollbar_drag == target) {
+            app->scrollbar_drag = PG_SB_NONE;
+        }
+        return 0;
+    }
+    if (!event->mouse_pressed) {
+        if (event->mouse_button == 1 &&
+            app->scrollbar_drag == target) {
+            app->scrollbar_drag = PG_SB_NONE;
+            return 1;
+        }
+        return 0;
+    }
+    if (event->mouse_button != 1) {
+        return 0;
+    }
+    if (!scrollbar_metrics(pane.total, pane.visible, pane.scroll, &start,
+                           &len)) {
+        return 0;
+    }
+    if (app->scrollbar_drag == target) {
+        long long track = pane.rows;
+        long long max_scroll = pane.total - pane.visible;
+        long long pos = (long long)event->mouse_y - pane.y0 -
+                        app->scrollbar_grab_offset;
+        long long scroll = 0;
+
+        if (pos < 0) {
+            pos = 0;
+        }
+        if (pos > track - len) {
+            pos = track - len;
+        }
+        if (track > len && max_scroll > 0) {
+            scroll = (pos * max_scroll) / (track - len);
+        }
+        scrollbar_set_scroll(app, target, scroll);
+        clear_status(app);
+        return 1;
+    }
+    if (event->mouse_x != pane.x || event->mouse_y < pane.y0 ||
+        event->mouse_y >= pane.y0 + pane.rows) {
+        return 0;
+    }
+    clear_status(app);
+    if (event->mouse_y >= pane.y0 + start &&
+        event->mouse_y < pane.y0 + start + len) {
+        app->scrollbar_drag = target;
+        app->scrollbar_grab_offset = event->mouse_y - (pane.y0 + start);
+        return 1;
+    }
+    scrollbar_set_scroll(app, target,
+                         pane.scroll + (event->mouse_y < pane.y0 + start
+                                            ? -pane.visible
+                                            : pane.visible));
+    return 1;
+}
 
 static void handle_help_scroll(App *app, long long delta)
 {
@@ -4823,10 +5671,32 @@ static int handle_search_char(App *app, uint32_t cp)
 static void handle_mouse(App *app, const PgInputEvent *event)
 {
     if (app->help_mode) {
+        if (handle_scrollbar_mouse(app, event, PG_SB_HELP)) {
+            return;
+        }
         if (event->mouse_wheel != 0) {
             handle_help_scroll(app, event->mouse_wheel > 0 ? 3 : -3);
         }
         return;
+    }
+    if (!app->search_editing) {
+        if (app->view == PG_VIEW_STATUS) {
+            if (handle_scrollbar_mouse(app, event, PG_SB_STATUS)) {
+                return;
+            }
+        } else if (app->view == PG_VIEW_INSPECTOR && app->message_mode) {
+            if (handle_scrollbar_mouse(app, event, PG_SB_MESSAGE)) {
+                return;
+            }
+        } else if (app->view == PG_VIEW_DIFF ||
+                   app->view == PG_VIEW_INSPECTOR) {
+            if (handle_scrollbar_mouse(app, event, PG_SB_FILE_LIST) ||
+                handle_scrollbar_mouse(app, event, PG_SB_PATCH)) {
+                return;
+            }
+        } else if (handle_scrollbar_mouse(app, event, PG_SB_LOG)) {
+            return;
+        }
     }
     if (app->view == PG_VIEW_STATUS) {
         handle_status_mouse(app, event);
@@ -4957,26 +5827,36 @@ static void toggle_diff_focus(App *app)
     clamp_diff_scrolls(app);
 }
 
-static void diff_move_file_by(App *app, long long delta)
+static void diff_move_cursor_by(App *app, long long delta)
 {
     long long target;
 
     clear_status(app);
-    if (app->diff_meta.count == 0) {
+    if (app->diff_row_count == 0) {
         return;
     }
-    if (!app->diff_has_selection) {
-        select_diff_entry(app, 0);
-        return;
+    if (app->diff_cursor_row < 0) {
+        app->diff_cursor_row =
+            app->diff_has_selection
+                ? diff_row_for_entry(app, app->diff_selected)
+                : 0;
+        if (app->diff_cursor_row < 0) {
+            app->diff_cursor_row = 0;
+        }
     }
-    target = (long long)app->diff_selected + delta;
+    target = app->diff_cursor_row + delta;
     if (target < 0) {
         target = 0;
     }
-    if (target >= (long long)app->diff_meta.count) {
-        target = (long long)app->diff_meta.count - 1;
+    if (target >= (long long)app->diff_row_count) {
+        target = (long long)app->diff_row_count - 1;
     }
-    select_diff_entry(app, (size_t)target);
+    app->diff_cursor_row = target;
+    if (!app->diff_rows[target].is_header) {
+        select_diff_entry(app, app->diff_rows[target].entry_index);
+    } else {
+        diff_ensure_cursor_visible(app);
+    }
 }
 
 static void diff_scroll_lines_by(App *app, long long delta)
@@ -5107,16 +5987,16 @@ static int handle_diff_char(App *app, uint32_t cp)
     if (app->diff_focus_file) {
         switch (cp) {
         case 'j':
-            diff_move_file_by(app, 1);
+            diff_move_cursor_by(app, 1);
             break;
         case 'k':
-            diff_move_file_by(app, -1);
+            diff_move_cursor_by(app, -1);
             break;
         case 'b':
-            diff_move_file_by(app, -page_lines);
+            diff_move_cursor_by(app, -page_lines);
             break;
         case ' ':
-            diff_move_file_by(app, page_lines);
+            diff_move_cursor_by(app, page_lines);
             break;
         case 'G':
             clear_status(app);
@@ -5124,11 +6004,29 @@ static int handle_diff_char(App *app, uint32_t cp)
                 select_diff_entry(app, app->diff_meta.count - 1);
             }
             break;
+        case 'o':
+            clear_status(app);
+            if (app->diff_cursor_row >= 0 &&
+                app->diff_cursor_row < (long long)app->diff_row_count &&
+                app->diff_rows[app->diff_cursor_row].is_header) {
+                const PgDiffListRow *lrow =
+                    &app->diff_rows[app->diff_cursor_row];
+
+                diff_toggle_directory(app, lrow->dir, lrow->dir_len);
+            } else if (app->diff_has_selection &&
+                       app->diff_selected < app->diff_meta.count) {
+                size_t len;
+                const char *dir = diff_entry_parent(
+                    &app->diff_meta.files[app->diff_selected], &len);
+
+                diff_toggle_directory(app, dir, len);
+            }
+            break;
         case '[':
-            diff_move_file_by(app, -1);
+            diff_move_cursor_by(app, -1);
             break;
         case ']':
-            diff_move_file_by(app, 1);
+            diff_move_cursor_by(app, 1);
             break;
         case 'n':
             search_jump_current(app, 1);
@@ -5138,8 +6036,18 @@ static int handle_diff_char(App *app, uint32_t cp)
             break;
         case '\r':
         case '\n':
-            app->diff_focus_file = 0;
-            clear_status(app);
+            if (app->diff_cursor_row >= 0 &&
+                app->diff_cursor_row < (long long)app->diff_row_count &&
+                app->diff_rows[app->diff_cursor_row].is_header) {
+                const PgDiffListRow *lrow =
+                    &app->diff_rows[app->diff_cursor_row];
+
+                clear_status(app);
+                diff_toggle_directory(app, lrow->dir, lrow->dir_len);
+            } else {
+                app->diff_focus_file = 0;
+                clear_status(app);
+            }
             break;
         default:
             break;
@@ -5205,16 +6113,16 @@ static void handle_diff_special(App *app, PgSpecialKey special)
     if (app->diff_focus_file) {
         switch (special) {
         case PG_SPECIAL_UP:
-            diff_move_file_by(app, -1);
+            diff_move_cursor_by(app, -1);
             break;
         case PG_SPECIAL_DOWN:
-            diff_move_file_by(app, 1);
+            diff_move_cursor_by(app, 1);
             break;
         case PG_SPECIAL_PAGE_UP:
-            diff_move_file_by(app, -page_lines);
+            diff_move_cursor_by(app, -page_lines);
             break;
         case PG_SPECIAL_PAGE_DOWN:
-            diff_move_file_by(app, page_lines);
+            diff_move_cursor_by(app, page_lines);
             break;
         case PG_SPECIAL_HOME:
             clear_status(app);
@@ -5290,11 +6198,22 @@ static void handle_diff_mouse(App *app, const PgInputEvent *event)
         if (in_file_pane) {
             app->diff_focus_file = 1;
             if (event->mouse_y >= app->diff_top_offset + 1) {
-                long long index = app->diff_file_scroll +
-                                  (event->mouse_y - app->diff_top_offset - 1);
-                if (index >= 0 &&
-                    index < (long long)app->diff_meta.count) {
-                    select_diff_entry(app, (size_t)index);
+                long long row_index = app->diff_file_scroll +
+                                      (event->mouse_y -
+                                       app->diff_top_offset - 1);
+
+                if (row_index >= 0 &&
+                    row_index < (long long)app->diff_row_count) {
+                    const PgDiffListRow *lrow =
+                        &app->diff_rows[row_index];
+
+                    if (lrow->is_header) {
+                        app->diff_cursor_row = row_index;
+                        diff_toggle_directory(app, lrow->dir,
+                                              lrow->dir_len);
+                    } else {
+                        select_diff_entry(app, lrow->entry_index);
+                    }
                 }
             }
         } else {
@@ -5637,6 +6556,15 @@ static void app_free(App *app)
     pg_status_free(&app->status);
     free(app->status_rows);
     free(app->status_matches);
+    free(app->diff_rows);
+    {
+        size_t i;
+
+        for (i = 0; i < app->diff_collapsed_count; i++) {
+            free(app->diff_collapsed_dirs[i]);
+        }
+    }
+    free(app->diff_collapsed_dirs);
     pg_diff_meta_free(&app->diff_meta);
     pg_diff_patch_free(&app->diff_patch);
     free(app->diff_patch_path);
@@ -5675,6 +6603,7 @@ int pg_app_run(const PgAppConfig *config)
         app.diff_pipe[1] = -1;
     }
     app.diff_search_cursor = -1;
+    app.diff_cursor_row = -1;
     if (config && config->log_options) {
         app.options = *config->log_options;
     } else {
@@ -5730,6 +6659,8 @@ int pg_app_run(const PgAppConfig *config)
         app.diff_loaded = 1;
         app.diff_has_selection = app.diff_meta.count > 0;
         app.diff_selected = 0;
+        diff_rebuild_rows(&app);
+        app.diff_cursor_row = diff_row_for_entry(&app, 0);
     }
     /* Take ownership of the initial inspector info, if any. */
     if (config && config->initial_inspector) {

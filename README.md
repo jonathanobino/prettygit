@@ -136,14 +136,34 @@ file's patch loads on demand (cancellable; stale results are discarded).
 Below 80 columns one pane shows at a time, 80–139 shows sidebar + unified,
 and ≥140 shows sidebar + side-by-side, unless overridden with `t`/`s`. In
 the file list, directory parts of paths are dimmed with bold basenames.
+When files span more than one directory, collapsible directory headers
+group the list: click a header, or move onto it with `j`/`k` and press
+Enter/`o`, to collapse/expand it — a collapsed folder can always be
+reopened from the keyboard; collapsed groups stay collapsed across
+refresh, and search or cross-file navigation expands the group it lands in.
 Scrolling past either end of a file's patch moves to the adjacent file;
-only the selected file's patch is loaded at a time. Press `?` in the TUI
-for the full, view-specific key list.
+only the selected file's patch is loaded at a time. Side-by-side adds a dim center separator between the two
+halves. Left/Right scrolls only lines wider than the viewport (shorter
+lines stay put). At narrow
+sidebar widths, basenames take precedence over per-row +/- counts: counts
+are dropped (header totals remain) before a basename is truncated. Press
+`?` in the TUI for the full, view-specific key list.
 
 Search scope is deliberately local and the footer says so: in the log it
 covers only the retained/loaded commits (subject, author, hash and ref
 decorations), in status only loaded paths, and in diff/inspector only the
 loaded file list plus the current file's patch.
+
+Selection follows pane focus: in the file list the row cursor (header or
+file) is underlined when Files has focus, and the patch-selected file's
+basename is bold/underlined when the diff pane has focus. Status letters
+keep their semantic colour on selected rows, and file-list +/- counts are
+foreground-only (green/red text, no tinted backgrounds).
+
+When a pane's content is taller than its viewport, a one-column scrollbar
+appears at the pane's right edge (only then is that column reserved);
+click the track to page or drag the thumb. When everything fits, no
+scrollbar column is reserved.
 
 ## Stack
 
