@@ -57,5 +57,6 @@ attr_t pair_attr(const PgTheme *theme, int pair);
 attr_t diff_bg_plain_attr(const PgTheme *theme, int bg, attr_t fallback);
 attr_t syntax_token_attr(const PgTheme *theme, PgTokenKind kind,
                          attr_t plain_attr, int bg);
+attr_t status_code_attr(const PgTheme *theme, char code, int selected);
 
 #endif

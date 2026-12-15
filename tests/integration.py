@@ -1029,6 +1029,16 @@ def test_diff(root):
     finally:
         session.close()
 
+    session = PtySession(["diff", "--", "nonl.txt"], repo, cols=160)
+    try:
+        check(session.read_until("two changed"),
+              "side-by-side keeps additions after a no-newline marker")
+        check(b"No newline at end of file" in session.output,
+              "side-by-side annotates the old line")
+        session.quit()
+    finally:
+        session.close()
+
     # Opt-in untracked inclusion (unstaged only).
     session = PtySession(["diff", "--untracked"], repo)
     try:

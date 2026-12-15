@@ -299,3 +299,35 @@ void pg_theme_init(PgTheme *theme)
         }
     }
 }
+
+attr_t status_code_attr(const PgTheme *theme, char code, int selected)
+{
+    attr_t semantic;
+
+    switch (code) {
+    case 'A':
+        semantic = pair_attr(theme, PG_PAIR_ADD);
+        break;
+    case 'D':
+    case 'U':
+        semantic = pair_attr(theme, PG_PAIR_ERROR);
+        break;
+    case 'R':
+    case 'C':
+        semantic = pair_attr(theme, PG_PAIR_GRAPH);
+        break;
+    case 'M':
+    case 'T':
+        semantic = pair_attr(theme, PG_PAIR_WARN);
+        break;
+    case '?':
+        semantic = (attr_t)A_DIM;
+        break;
+    default:
+        return selected ? (attr_t)A_REVERSE : 0;
+    }
+    /* On a selected row the semantic colour is kept as a chip by
+     * reversing it (coloured background, default foreground) instead
+     * of dropping it to plain reverse. */
+    return selected ? (semantic | (attr_t)A_REVERSE) : semantic;
+}
