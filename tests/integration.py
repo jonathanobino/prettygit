@@ -515,11 +515,11 @@ def test_graph(repo):
         session.close()
 
 
-DATE_RE = re.compile(rb"\d{4}-\d{2}-\d{2}")
+DATE_RE = re.compile(rb"[A-Z][a-z]{2} \d{2}, \d{4}")
 
 
 def local_date(ts):
-    return time.strftime("%Y-%m-%d", time.localtime(ts))
+    return time.strftime("%b %d, %Y", time.localtime(ts))
 
 
 def test_day_grouping(repo):
@@ -539,6 +539,10 @@ def test_day_grouping(repo):
         session.send("d")
         check(session.read_until(newest_date),
               "d toggles day grouping on (local-date header)")
+        session.drain(0.4)
+        check(b"Day grouping on" in session.output and
+              b"? help" in session.output,
+              "footer keeps hints beside transient status")
         session.output = b""
         session.send("d")
         chunk = session.drain(0.7)
@@ -588,6 +592,11 @@ def test_day_grouping(repo):
     try:
         check(session.read_until(local_date(committer_ts)),
               "header uses committer local date")
+        check(b"Today" in session.output,
+              "today's header carries the Today label")
+        session.drain(0.4)
+        check("─".encode("utf-8") in session.output,
+              "day header rule is drawn")
         session.drain(0.6)
         check(local_date(author_ts).encode() not in session.output,
               "header does not use author local date")
@@ -1708,8 +1717,8 @@ def test_focus_selection(root):
         session.send("j")  # select the conflicted entry (code U, red)
         session.drain(0.5)
         codes = sgr_before(session.output, b"U")
-        check("7" in codes and "31" in codes,
-              "selected status letter keeps its semantic colour (U red/reverse)")
+        check("4" in codes and "31" in codes,
+              "selected status letter keeps its semantic colour (U red/underlined)")
         rc = session.quit()
         check(rc == 0, "focus status session exits cleanly")
     finally:

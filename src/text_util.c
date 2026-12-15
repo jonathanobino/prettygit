@@ -85,8 +85,7 @@ static int code_point_width(uint32_t cp)
         {0x1100, 0x115F}, {0x2329, 0x232A}, {0x2E80, 0x303E},
         {0x3041, 0xA4CF}, {0xAC00, 0xD7A3}, {0xF900, 0xFAFF},
         {0xFE10, 0xFE19}, {0xFE30, 0xFE6F}, {0xFF00, 0xFF60},
-        {0xFFE0, 0xFFE6}, {0x1F300, 0x1F64F}, {0x1F680, 0x1F6FF},
-        {0x1F900, 0x1F9FF}, {0x1FA70, 0x1FAFF}, {0x20000, 0x3FFFD},
+        {0xFFE0, 0xFFE6}, {0x1F000, 0x1FAFF}, {0x20000, 0x3FFFD},
     };
     size_t i;
 
@@ -104,6 +103,78 @@ static int code_point_width(uint32_t cp)
         }
     }
     return 1;
+}
+
+/* Grapheme-cluster adjustments on top of per-code-point widths: ZWJ
+ * sequences, skin-tone modifiers, regional-indicator flag pairs, the
+ * VS16 emoji presentation widening, and keycap sequences each render
+ * as a single glyph, so their extra code points must not add cells. */
+typedef struct {
+    int after_zwj;
+    int ri_pending;
+    int prev_width;
+    uint32_t prev_cp;
+} PgWidthState;
+
+static int display_width_step(PgWidthState *state, uint32_t cp)
+{
+    int w;
+
+    if (cp == 0x200D) {
+        state->after_zwj = 1;
+        state->ri_pending = 0;
+        state->prev_cp = cp;
+        state->prev_width = 0;
+        return 0;
+    }
+    w = code_point_width(cp);
+    if (state->after_zwj) {
+        state->after_zwj = 0;
+        state->ri_pending = 0;
+        state->prev_cp = cp;
+        state->prev_width = 0;
+        return 0;
+    }
+    if (cp >= 0x1F3FB && cp <= 0x1F3FF) {
+        state->prev_cp = cp;
+        state->prev_width = 0;
+        return 0;
+    }
+    if (cp >= 0x1F1E6 && cp <= 0x1F1FF) {
+        if (state->ri_pending) {
+            state->ri_pending = 0;
+            state->prev_cp = cp;
+            state->prev_width = 0;
+            return 0;
+        }
+        state->ri_pending = 1;
+        state->prev_cp = cp;
+        state->prev_width = 2;
+        return 2;
+    }
+    state->ri_pending = 0;
+    if (cp == 0xFE0F) {
+        int adj = state->prev_width == 1;
+
+        state->prev_cp = cp;
+        if (adj) {
+            state->prev_width = 2;
+        }
+        return adj;
+    }
+    if (cp == 0x20E3) {
+        int adj = state->prev_cp == '#' || state->prev_cp == '*' ||
+                  (state->prev_cp >= '0' && state->prev_cp <= '9');
+
+        state->prev_cp = cp;
+        if (adj) {
+            state->prev_width = 2;
+        }
+        return adj;
+    }
+    state->prev_cp = cp;
+    state->prev_width = w;
+    return w;
 }
 
 static int is_display_control(uint32_t cp)
@@ -211,17 +282,25 @@ size_t pg_text_width(const char *input)
     }
     s = (const unsigned char *)input;
     remaining = strlen(input);
-    while (remaining > 0) {
-        uint32_t cp = 0;
-        int consumed = decode_utf8(s, remaining, &cp);
-        if (consumed < 0) {
-            width += 1;
-            s++;
-            remaining--;
-        } else {
-            width += (size_t)code_point_width(cp);
-            s += consumed;
-            remaining -= (size_t)consumed;
+    {
+        PgWidthState state = {0, 0, 0, 0};
+
+        while (remaining > 0) {
+            uint32_t cp = 0;
+            int consumed = decode_utf8(s, remaining, &cp);
+            if (consumed < 0) {
+                width += 1;
+                state.after_zwj = 0;
+                state.ri_pending = 0;
+                state.prev_cp = 0;
+                state.prev_width = 1;
+                s++;
+                remaining--;
+            } else {
+                width += (size_t)display_width_step(&state, cp);
+                s += consumed;
+                remaining -= (size_t)consumed;
+            }
         }
     }
     return width;
@@ -232,16 +311,21 @@ size_t pg_text_width(const char *input)
 static size_t remaining_display_width(const unsigned char *s, size_t remaining)
 {
     size_t width = 0;
+    PgWidthState state = {0, 0, 0, 0};
 
     while (remaining > 0) {
         uint32_t cp = 0;
         int consumed = decode_utf8(s, remaining, &cp);
         if (consumed < 0) {
             width += 1;
+            state.after_zwj = 0;
+            state.ri_pending = 0;
+            state.prev_cp = 0;
+            state.prev_width = 1;
             s++;
             remaining--;
         } else {
-            width += (size_t)code_point_width(cp);
+            width += (size_t)display_width_step(&state, cp);
             s += consumed;
             remaining -= (size_t)consumed;
         }
@@ -277,15 +361,22 @@ static char *clip_impl(const char *input, size_t offset_width,
     budget = max_width - 1; /* reserve one cell for the ellipsis */
     s = (const unsigned char *)input;
     remaining = strlen(input);
-    while (remaining > 0) {
-        uint32_t cp = 0;
-        int consumed = decode_utf8(s, remaining, &cp);
-        size_t cp_width;
-        if (consumed < 0) {
-            cp_width = 1;
-        } else {
-            cp_width = (size_t)code_point_width(cp);
-        }
+    {
+        PgWidthState state = {0, 0, 0, 0};
+
+        while (remaining > 0) {
+            uint32_t cp = 0;
+            int consumed = decode_utf8(s, remaining, &cp);
+            size_t cp_width;
+            if (consumed < 0) {
+                cp_width = 1;
+                state.after_zwj = 0;
+                state.ri_pending = 0;
+                state.prev_cp = 0;
+                state.prev_width = 1;
+            } else {
+                cp_width = (size_t)display_width_step(&state, cp);
+            }
         if (skipped < offset_width) {
             if (skipped + cp_width <= offset_width) {
                 skipped += cp_width;
@@ -341,6 +432,7 @@ static char *clip_impl(const char *input, size_t offset_width,
         width += cp_width;
         /* A zero-width code point never truncates by itself, but anything
          * printable after the budget is spent does (handled above). */
+        }
     }
     if (truncated && buffer_append(&buf, ellipsis, 3) != 0) {
         goto oom;
@@ -441,8 +533,16 @@ void pg_format_local_date(long long timestamp, char *buf, size_t buf_size)
         snprintf(buf, buf_size, "Unknown date");
         return;
     }
-    snprintf(buf, buf_size, "%04d-%02d-%02d", broken.tm_year + 1900,
-             broken.tm_mon + 1, broken.tm_mday);
+    {
+        static const char *const months[] = {
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+
+        /* Readable hardcoded English format (e.g. Dec 15, 2026),
+         * independent of the process locale. */
+        snprintf(buf, buf_size, "%s %02d, %04d", months[broken.tm_mon],
+                 broken.tm_mday, broken.tm_year + 1900);
+    }
 }
 
 static void format_span(long long value, const char *word, char *buf,

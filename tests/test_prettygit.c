@@ -337,11 +337,21 @@ static void test_text(void)
     CHECK_STREQ(result, "abc\xE2\x80\xA6");
     free(result);
 
-    /* Local ISO dates (TZ pinned to UTC in main). */
+    /* Grapheme clusters occupy one glyph's cells, not one per code point. */
+    CHECK(pg_text_width("👨‍👩‍👧") == 2);
+    CHECK(pg_text_width("👋🏽") == 2);
+    CHECK(pg_text_width("🇮🇹") == 2);
+    CHECK(pg_text_width("1️⃣") == 2);
+    CHECK(pg_text_width("☀️") == 2);
+    result = pg_text_clip("👨‍👩‍👧abc", 4);
+    CHECK_STREQ(result, "👨‍👩‍👧a\xE2\x80\xA6");
+    free(result);
+
+    /* Local readable dates (TZ pinned to UTC in main). */
     pg_format_local_date(1700000000LL, buffer_ok, sizeof(buffer_ok));
-    CHECK_STREQ(buffer_ok, "2023-11-14");
+    CHECK_STREQ(buffer_ok, "Nov 14, 2023");
     pg_format_local_date(-3600LL, buffer_ok, sizeof(buffer_ok));
-    CHECK_STREQ(buffer_ok, "1969-12-31");
+    CHECK_STREQ(buffer_ok, "Dec 31, 1969");
 
     /* Case-insensitive contains. */
     CHECK(pg_ascii_case_insensitive_contains("Hello World", "world"));

@@ -78,6 +78,7 @@ Acceptance criteria:
 - [x] Add a subtle side-by-side center separator in the diff pane.
 - [x] Prioritize the target path/basename for long paths and renames in status and the diff file list so truncation does not hide the new path; at narrow sidebar widths, drop per-row +/- counts before truncating basenames.
 - [x] Add collapsible directory grouping in the diff file list while preserving selection, search, refresh and keyboard/mouse parity.
+- [x] Polish the log view UI: day-grouping header prominence and a readable hardcoded date format (e.g. Dec 15, 2026) independent of locale, graph gutter noise on linear history, selected-row/hash contrast, decoration emphasis, and footer balance between transient status messages and persistent hints, across graph/day-grouped/narrow modes.
 - [ ] Verify responsive layouts, keyboard/mouse parity, light/dark themes, terminal restoration and affected benchmarks; no repository mutation.
 
 ## v1.0 — Public release

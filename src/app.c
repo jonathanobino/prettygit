@@ -59,6 +59,15 @@
 #define PG_COLOR_FG_STRING 20
 #define PG_COLOR_FG_TYPE 21
 #define PG_COLOR_FG_NUMBER 22
+#define PG_PAIR_SELECTED 20
+#define PG_PAIR_SELECTED_META 21
+#define PG_PAIR_SELECTED_HASH 22
+#define PG_PAIR_GRAPH_LOG 23
+#define PG_COLOR_HASH_FG 23
+#define PG_COLOR_SELECT_BG 24
+#define PG_COLOR_SELECT_FG 25
+#define PG_COLOR_SELECT_META 26
+#define PG_COLOR_GRAPH_LOG 27
 #define PG_DIFF_BG_NORMAL 0
 #define PG_DIFF_BG_ADD 1
 #define PG_DIFF_BG_DELETE 2
@@ -199,6 +208,7 @@ typedef struct App_s {
     int diff_layout_manual;
     int diff_highlight;
     int diff_bg_custom;
+    int selection_custom;
     int diff_light_theme;
     PgDiffPatch diff_patch;
     int diff_patch_loaded;
@@ -3460,20 +3470,31 @@ static void draw_commit_line1(App *app, int y, const PgCommit *commit,
                              const char *graph, int selected, int right)
 {
     int x = 0;
-    attr_t base = selected ? (attr_t)A_REVERSE : 0;
+    attr_t base = selected ? (app->selection_custom
+                                ? pair_attr(app, PG_PAIR_SELECTED)
+                                : (attr_t)A_REVERSE)
+                           : 0;
     size_t hash_width = pg_text_width(commit->short_hash);
     int remaining;
     int subject_budget;
 
-    if (selected) {
-        fill_line(y, right, base);
-    }
-    if (graph && graph[0] != '\0') {
-        x = draw_segment(y, x, right - x, graph,
-                         base | pair_attr(app, PG_PAIR_GRAPH));
-        if (x < right) {
-            x = draw_segment(y, x, right - x, " ",
-                             base | pair_attr(app, PG_PAIR_GRAPH));
+    {
+        int graph_w =
+            (graph && graph[0] != '\0') ? (int)pg_text_width(graph) + 1 : 0;
+        attr_t graph_attr =
+            app->selection_custom
+                ? pair_attr(app, PG_PAIR_GRAPH_LOG)
+                : (pair_attr(app, PG_PAIR_GRAPH) | (attr_t)A_DIM);
+
+        if (selected && graph_w < right) {
+            /* Keep the graph gutter outside the selected band. */
+            fill_span(y, graph_w, right - graph_w, base);
+        }
+        if (graph && graph[0] != '\0') {
+            x = draw_segment(y, x, right - x, graph, graph_attr);
+            if (x < right) {
+                x = draw_segment(y, x, right - x, " ", graph_attr);
+            }
         }
     }
     remaining = right - x;
@@ -3485,7 +3506,12 @@ static void draw_commit_line1(App *app, int y, const PgCommit *commit,
         draw_segment(y, x, subject_budget, commit->subject, base);
         draw_segment(y, right - (int)hash_width, (int)hash_width,
                      commit->short_hash,
-                     base | pair_attr(app, PG_PAIR_HASH));
+                     selected ? (app->selection_custom
+                                     ? (pair_attr(app, PG_PAIR_SELECTED_HASH) |
+                                        (attr_t)A_BOLD)
+                                     : (base | pair_attr(app, PG_PAIR_HASH) |
+                                        (attr_t)A_BOLD))
+                              : pair_attr(app, PG_PAIR_HASH));
     } else {
         draw_segment(y, x, remaining, commit->subject, base);
     }
@@ -3495,21 +3521,34 @@ static void draw_commit_line2(App *app, int y, const PgCommit *commit,
                              const char *graph, int selected, int right)
 {
     int x = 0;
-    attr_t base = selected ? (attr_t)A_REVERSE : 0;
-    attr_t meta = base | (attr_t)A_DIM;
+    attr_t base = selected ? (app->selection_custom
+                                ? pair_attr(app, PG_PAIR_SELECTED)
+                                : (attr_t)A_REVERSE)
+                           : 0;
+    attr_t meta = selected ? (app->selection_custom
+                                  ? pair_attr(app, PG_PAIR_SELECTED_META)
+                                  : base)
+                           : (attr_t)A_DIM;
+    attr_t graph_attr =
+        app->selection_custom
+            ? pair_attr(app, PG_PAIR_GRAPH_LOG)
+            : (pair_attr(app, PG_PAIR_GRAPH) | (attr_t)A_DIM);
     char relative[64];
 
-    if (selected) {
-        fill_line(y, right, base);
+    {
+        int graph_w =
+            (graph && graph[0] != '\0') ? (int)pg_text_width(graph) + 1 : 0;
+
+        if (selected && graph_w < right) {
+            fill_span(y, graph_w, right - graph_w, base);
+        }
     }
     if (graph && graph[0] != '\0') {
         char *continuation = graph_continuation(graph);
-        x = draw_segment(y, x, right - x, continuation,
-                         base | pair_attr(app, PG_PAIR_GRAPH));
+        x = draw_segment(y, x, right - x, continuation, graph_attr);
         free(continuation);
         if (x < right) {
-            x = draw_segment(y, x, right - x, " ",
-                             base | pair_attr(app, PG_PAIR_GRAPH));
+            x = draw_segment(y, x, right - x, " ", graph_attr);
         }
     } else {
         x = draw_segment(y, x, right - x, "  ", meta);
@@ -3536,7 +3575,16 @@ static void draw_commit_line2(App *app, int y, const PgCommit *commit,
         if (x >= right) {
             return;
         }
-        x = draw_segment(y, x, right - x, commit->decorations, meta);
+        x = draw_segment(y, x, right - x, commit->decorations,
+                         selected ? (app->selection_custom
+                                         ? (pair_attr(app,
+                                                    PG_PAIR_SELECTED_HASH) |
+                                            (attr_t)A_BOLD)
+                                         : (base |
+                                            pair_attr(app, PG_PAIR_HASH) |
+                                            (attr_t)A_BOLD))
+                                  : (pair_attr(app, PG_PAIR_HASH) |
+                                     (attr_t)A_BOLD));
         if (x >= right) {
             return;
         }
@@ -3731,7 +3779,17 @@ static void draw_footer(App *app)
         draw_segment(y, 0, COLS, "Help - j/k scroll - Esc back - q quit",
                      attr);
     } else if (app->status_message) {
-        draw_segment(y, 0, COLS, app->status_message, attr);
+        if (app->status_is_error) {
+            draw_segment(y, 0, COLS, app->status_message, attr);
+        } else {
+            /* Transient info stays visible without hiding the
+             * persistent help/quit hints. */
+            int x = draw_segment(y, 0, COLS, app->status_message, attr);
+
+            if (x < COLS) {
+                draw_segment(y, x, COLS - x, " · ? help · q quit", attr);
+            }
+        }
     } else if (app->confirmed_query) {
         char *footer;
         if (app->view == PG_VIEW_DIFF || app->view == PG_VIEW_INSPECTOR) {
@@ -3891,10 +3949,65 @@ static void draw_help(App *app)
 
 static void draw_day_header(int y, const PgCommit *commit, int right)
 {
-    char date[32];
+    char date[64];
+    char text[96];
+    const char *rel = NULL;
+    struct tm commit_tm;
+    struct tm now_tm;
+    time_t commit_t = (time_t)commit->timestamp;
+    time_t now_t = time(NULL);
+    int x;
 
     pg_format_local_date(commit->timestamp, date, sizeof(date));
-    draw_segment(y, 0, right, date, (attr_t)A_BOLD);
+    if (localtime_r(&commit_t, &commit_tm) &&
+        localtime_r(&now_t, &now_tm)) {
+        if (commit_tm.tm_year == now_tm.tm_year &&
+            commit_tm.tm_mon == now_tm.tm_mon &&
+            commit_tm.tm_mday == now_tm.tm_mday) {
+            rel = "Today";
+        } else {
+            struct tm rel_tm = now_tm;
+            struct tm yesterday_tm;
+            time_t yesterday_t;
+
+            rel_tm.tm_hour = 12;
+            rel_tm.tm_min = 0;
+            rel_tm.tm_sec = 0;
+            rel_tm.tm_mday--;
+            yesterday_t = mktime(&rel_tm);
+            if (yesterday_t != (time_t)-1 &&
+                localtime_r(&yesterday_t, &yesterday_tm) &&
+                commit_tm.tm_year == yesterday_tm.tm_year &&
+                commit_tm.tm_mon == yesterday_tm.tm_mon &&
+                commit_tm.tm_mday == yesterday_tm.tm_mday) {
+                rel = "Yesterday";
+            }
+        }
+    }
+    if (rel) {
+        snprintf(text, sizeof(text), "%s · %s", rel, date);
+    } else {
+        snprintf(text, sizeof(text), "%s", date);
+    }
+    x = draw_segment(y, 0, right, text, (attr_t)A_DIM);
+    if (x + 2 < right) {
+        int rx = x + 2;
+
+        while (rx < right) {
+            char rule[64 * 3 + 1];
+            int chunk = right - rx;
+            int i;
+
+            if (chunk > 64) {
+                chunk = 64;
+            }
+            for (i = 0; i < chunk; i++) {
+                memcpy(rule + 3 * i, "\xE2\x94\x80", 3);
+            }
+            rule[3 * chunk] = '\0';
+            rx = draw_segment(y, rx, chunk, rule, (attr_t)A_DIM);
+        }
+    }
 }
 
 static void draw_log(App *app)
@@ -3921,7 +4034,10 @@ static void draw_log(App *app)
             if (!row->is_commit) {
                 if (line >= app->scroll_line && y < visible) {
                     draw_segment(y, 0, right, row->graph,
-                                 pair_attr(app, PG_PAIR_GRAPH));
+                                 app->selection_custom
+                                     ? pair_attr(app, PG_PAIR_GRAPH_LOG)
+                                     : (pair_attr(app, PG_PAIR_GRAPH) |
+                                        (attr_t)A_DIM));
                     y++;
                 }
                 line++;
@@ -4080,30 +4196,25 @@ static void draw_status(App *app)
             char *header = dup_printf("%s %s (%zu)", marker,
                                       status_group_name(row->group),
                                       row->group_count);
-            if (selected) {
-                fill_line(y, right, (attr_t)A_REVERSE);
-            }
             draw_segment(y, 0, right, header,
-                         (selected ? (attr_t)A_REVERSE : (attr_t)A_BOLD));
+                         selected ? (attr_t)(A_BOLD | A_UNDERLINE)
+                                  : (attr_t)A_BOLD);
             free(header);
         } else {
             const PgStatusEntry *entry =
                 &app->status.entries[row->entry_index];
-            attr_t base = selected ? (attr_t)A_REVERSE : 0;
+            attr_t base = selected ? (attr_t)A_UNDERLINE : 0;
             int x = 0;
             char *display_path = NULL;
 
-            if (selected) {
-                fill_line(y, right, base);
-            }
             x = draw_segment(y, x, right - x, "  ", base);
             if (x < right) {
                 char code_text[2];
                 code_text[0] = entry->code;
                 code_text[1] = '\0';
                 x = draw_segment(y, x, right - x, code_text,
-                                 status_code_attr(app, entry->code,
-                                                  selected));
+                                 status_code_attr(app, entry->code, 0) |
+                                     (selected ? (attr_t)A_UNDERLINE : 0));
             }
             if (entry->orig_path) {
                 display_path = dup_printf("%s -> %s", entry->orig_path,
@@ -5786,6 +5897,7 @@ static int handle_help_event(App *app, const PgInputEvent *event)
 static void toggle_day_grouping(App *app)
 {
     long long top_commit = commit_at_display_line(app, app->scroll_line);
+    int jumped_to_header = 0;
 
     if (top_commit < 0) {
         /* The top line is a non-selectable day header (or a connector
@@ -5801,7 +5913,52 @@ static void toggle_day_grouping(App *app)
             app->scroll_line = line;
         }
     }
-    if (app->has_selection) {
+    if (app->options.group_by_day) {
+        /* In a long history the current day's header can sit far above
+         * the viewport, making the toggle look like a no-op. If no
+         * header is visible, scroll to the current day's header. */
+        long long anchor = top_commit >= 0
+                               ? top_commit
+                               : (app->has_selection
+                                      ? (long long)app->selected
+                                      : -1);
+
+        if (anchor >= 0) {
+            long long first = anchor;
+
+            while (first > (long long)app->first_offset) {
+                const PgCommit *cur = commit_at(app, (size_t)first);
+                const PgCommit *prev =
+                    commit_at(app, (size_t)(first - 1));
+
+                if (!cur || !prev ||
+                    prev->date_valid != cur->date_valid ||
+                    prev->date_year != cur->date_year ||
+                    prev->date_yday != cur->date_yday) {
+                    break;
+                }
+                first--;
+            }
+            {
+                long long line =
+                    display_line_for_commit(app, (size_t)first);
+
+                if (line > 0) {
+                    long long header = line - 1;
+                    long long visible = content_height();
+
+                    if (header < app->scroll_line ||
+                        header >= app->scroll_line + visible) {
+                        app->scroll_line = header;
+                        jumped_to_header = 1;
+                    }
+                }
+            }
+        }
+    }
+    if (jumped_to_header) {
+        clamp_scroll(app);
+    } else if (app->has_selection) {
         ensure_selected_visible(app);
     } else {
         clamp_scroll(app);
@@ -6790,6 +6947,42 @@ int pg_app_run(const PgAppConfig *config)
                           PG_COLOR_DEL_BG);
                 init_pair(PG_PAIR_DEL_BG_TYPE, PG_COLOR_FG_TYPE,
                           PG_COLOR_DEL_BG);
+            }
+            {
+                /* Log-view palette: sky hashes/decorations, muted
+                 * slate graph gutter, and a soft slate selection band
+                 * instead of plain ANSI reverse. */
+                int log_ok =
+                    COLOR_PAIRS > PG_PAIR_GRAPH_LOG &&
+                    can_change_color() &&
+                    COLORS > PG_COLOR_GRAPH_LOG &&
+                    init_color(PG_COLOR_HASH_FG, light ? 0 : 490,
+                               light ? 412 : 827,
+                               light ? 627 : 988) == OK &&
+                    init_color(PG_COLOR_SELECT_BG, light ? 840 : 169,
+                               light ? 867 : 200,
+                               light ? 961 : 302) == OK &&
+                    init_color(PG_COLOR_SELECT_FG, light ? 78 : 1000,
+                               light ? 94 : 1000,
+                               light ? 149 : 1000) == OK &&
+                    init_color(PG_COLOR_SELECT_META, light ? 275 : 765,
+                               light ? 314 : 812,
+                               light ? 431 : 937) == OK &&
+                    init_color(PG_COLOR_GRAPH_LOG, light ? 353 : 357,
+                               light ? 392 : 420,
+                               light ? 549 : 549) == OK;
+
+                if (log_ok) {
+                    app.selection_custom = 1;
+                    init_pair(PG_PAIR_HASH, PG_COLOR_HASH_FG, -1);
+                    init_pair(PG_PAIR_GRAPH_LOG, PG_COLOR_GRAPH_LOG, -1);
+                    init_pair(PG_PAIR_SELECTED, PG_COLOR_SELECT_FG,
+                              PG_COLOR_SELECT_BG);
+                    init_pair(PG_PAIR_SELECTED_META, PG_COLOR_SELECT_META,
+                              PG_COLOR_SELECT_BG);
+                    init_pair(PG_PAIR_SELECTED_HASH, PG_COLOR_HASH_FG,
+                              PG_COLOR_SELECT_BG);
+                }
             }
         }
         if (!app.diff_bg_custom && COLOR_PAIRS > PG_PAIR_DEL_BG_BASIC) {

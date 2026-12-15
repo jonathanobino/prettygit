@@ -34,7 +34,7 @@ prettygit log --all             # History across all refs (the default)
 prettygit log --no-merges -n 100
 prettygit log --max-count=100    # Same as -n 100 (-n100 also accepted)
 prettygit log --first-parent HEAD
-prettygit log --group-by-day     # Compact local-date headers (also 'd')
+prettygit log --group-by-day     # Compact readable date headers (also 'd')
 prettygit status                 # Branch/upstream + grouped working tree
 prettygit diff                   # Unstaged tracked changes
 prettygit diff --staged          # Staged changes (--cached is an alias)
@@ -89,7 +89,7 @@ header.
 | Home/End, `G` | First / last commit |
 | `/`, `n`/`N`, Esc | Search loaded commits, next/previous match, clear |
 | `g` | Toggle graph |
-| `d` | Toggle day grouping (local-date headers, display only) |
+| `d` | Toggle day grouping (Today/Yesterday/Dec 15, 2026 headers, display only) |
 | `m` | Open the selected commit's full message (log only; `m` toggles it in the inspector) |
 | `r` | Refresh from local Git state (never fetches) |
 | `?` | Help |
@@ -240,8 +240,9 @@ Known limitations:
   previous patches are discarded), and stored line text is capped at
   64 KiB per line (longer lines are truncated, not fatal). Combined merge
   diffs (`diff --cc`) are labelled but not rendered line-by-line.
-- Grapheme width is approximated per code point; exact rendering of complex
-  emoji sequences depends on the terminal and system libraries.
+- Grapheme width is approximated (ZWJ sequences, skin tones, flags and
+  keycaps count as one glyph); exact rendering of exotic emoji sequences
+  still depends on the terminal and system libraries.
 - macOS system ncurses 6.0 drops wheel-down mouse reports, so PrettyGit
   parses terminal mouse input itself (rendering still uses ncurses wide
   APIs); both SGR and legacy mouse encodings are supported.
