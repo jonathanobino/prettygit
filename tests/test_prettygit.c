@@ -3,6 +3,7 @@
 #define _DEFAULT_SOURCE 1
 #define _DARWIN_C_SOURCE 1
 
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,7 @@
 #include "diff_model.h"
 #include "diff_layout.h"
 #include "diff_query.h"
+#include "diff_worker.h"
 #include "highlight.h"
 #include "inspect_query.h"
 #include "log_query.h"
@@ -569,6 +571,42 @@ static void test_options_rejected(void)
     CHECK(parse_expect(negative, 2) == -1);
     CHECK(parse_expect(dash_revision, 2) == -1);
     CHECK(parse_expect(ok_help, 2) == 1);
+}
+
+static void test_diff_worker(void)
+{
+    PgDiffWorker worker;
+    PgDiffOptions options;
+    PgDiffFileEntry entry = {.path = "obsolete"};
+    char path[] = "/tmp/prettygit-worker-XXXXXX";
+    int fd = mkstemp(path);
+
+    CHECK(fd >= 0);
+    if (fd < 0) {
+        return;
+    }
+    CHECK(write(fd, "preview\n", 8) == 8);
+    close(fd);
+    pg_diff_options_for_preview(&options, path);
+    pg_diff_worker_init(&worker);
+    CHECK(pg_diff_worker_start(&worker, &options, &entry));
+    entry.path = "current";
+    if (pg_diff_worker_start(&worker, &options, &entry)) {
+        struct pollfd ready = {worker.notify[0], POLLIN, 0};
+        CHECK(poll(&ready, 1, 2000) == 1);
+        PgDiffJob *job = pg_diff_worker_take(&worker);
+        CHECK(job && job->result == 0 && job->patch.line_count == 1);
+        if (job) {
+            CHECK_STREQ(job->path, "current");
+            pg_diff_job_free(job);
+        }
+        CHECK(poll(&ready, 1, 0) == 0);
+    } else {
+        CHECK(0);
+    }
+    pg_diff_worker_destroy(&worker);
+    pg_diff_options_free(&options);
+    unlink(path);
 }
 
 static void test_git_process(void)
@@ -1614,6 +1652,7 @@ int main(void)
     test_highlight();
     test_commit_info_parse();
     test_process_write_stdin_and_clipboard();
+    test_diff_worker();
     test_git_process();
     test_input_parser();
 

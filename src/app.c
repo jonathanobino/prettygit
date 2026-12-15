@@ -4,12 +4,12 @@
 #define _DARWIN_C_SOURCE 1
 
 #include "app.h"
+#include "diff_worker.h"
 #include "scrollbar.h"
 #include "draw.h"
 #include "theme.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
@@ -33,8 +33,6 @@
 #include "inspect_query.h"
 #include "status_query.h"
 #include "text_util.h"
-
-#include <pthread.h>
 
 #define PG_EDIT_MAX 255
 
@@ -68,21 +66,6 @@ typedef struct {
     size_t dir_len;
     size_t group_count;
 } PgDiffListRow;
-
-/* One asynchronous patch-load job, owned by the worker until posted to
- * the app mailbox, then by the main thread. */
-typedef struct DiffJob {
-    unsigned long long id;
-    PgDiffOptions options; /* shallow copy; preview_path borrowed from App */
-    char *path;
-    char *orig_path;
-    int is_untracked;
-    atomic_bool cancel;
-    PgDiffPatch patch;
-    char *error;
-    int result;
-    struct App_s *owner;
-} DiffJob;
 
 typedef struct App_s {
     PgLogOptions options; /* shallow copy; arrays borrowed from caller */
@@ -167,17 +150,7 @@ typedef struct App_s {
     char *diff_patch_path;
     char *diff_patch_error;
     PgLang diff_lang;
-    /* Async patch loading (one cancellable worker, mailbox + self-pipe). */
-    pthread_t diff_thread;
-    int diff_thread_started;
-    int diff_worker_active;
-    int diff_pipe[2];
-    pthread_mutex_t diff_mutex;
-    void *diff_mailbox; /* DiffJob* posted by the worker */
-    void *diff_job;     /* DiffJob* currently running (for cancel) */
-    unsigned long long diff_request_seq;
-    unsigned long long diff_loading_id;
-    int diff_loading;
+    PgDiffWorker worker;
     int diff_pending_bottom;
     DiffMatch *diff_matches;
     size_t diff_match_count;
@@ -200,7 +173,6 @@ typedef struct App_s {
 
 static int load_diff_metadata(App *app, const char *select_path);
 static int open_diff_for_status_entry(App *app, const PgStatusEntry *entry);
-static void cancel_and_join_diff_worker(App *app);
 static void clamp_diff_scrolls(App *app);
 static long long diff_max_scroll(App *app);
 static void search_confirm_diff(App *app);
@@ -1520,6 +1492,7 @@ static void switch_view(App *app, PgView target)
         }
     } else if (target == PG_VIEW_DIFF) {
         if (app->diff_options.mode == PG_DIFF_COMMIT) {
+            pg_diff_worker_cancel(&app->worker);
             /* Leaving the inspector: restore the caller's diff scope. */
             free(app->diff_options.preview_path);
             free((void *)app->inspector_revisions);
@@ -1852,77 +1825,10 @@ static void handle_status_mouse(App *app, const PgInputEvent *event)
 /* Diff view: async patch loading, navigation, search                  */
 /* ------------------------------------------------------------------ */
 
-static void free_diff_job(DiffJob *job)
-{
-    if (!job) {
-        return;
-    }
-    pg_diff_patch_free(&job->patch);
-    free(job->error);
-    free(job->path);
-    free(job->orig_path);
-    free(job);
-}
-
-static void *diff_worker_main(void *arg)
-{
-    DiffJob *job = arg;
-    App *app = job->owner;
-
-    job->result = pg_diff_fetch_patch(&job->options, job->path,
-                                      job->orig_path, job->is_untracked,
-                                      &job->patch, &job->error,
-                                      &job->cancel);
-    pthread_mutex_lock(&app->diff_mutex);
-    app->diff_mailbox = job;
-    pthread_mutex_unlock(&app->diff_mutex);
-    (void)!write(app->diff_pipe[1], "x", 1);
-    return NULL;
-}
-
-static void cancel_and_join_diff_worker(App *app)
-{
-    void *mailbox;
-
-    if (app->diff_thread_started) {
-        if (app->diff_job) {
-            DiffJob *job = app->diff_job;
-            atomic_store(&job->cancel, 1);
-        }
-        pthread_join(app->diff_thread, NULL);
-        app->diff_thread_started = 0;
-    }
-    app->diff_worker_active = 0;
-    app->diff_loading = 0;
-    pthread_mutex_lock(&app->diff_mutex);
-    mailbox = app->diff_mailbox;
-    app->diff_mailbox = NULL;
-    pthread_mutex_unlock(&app->diff_mutex);
-    if (mailbox && mailbox == app->diff_job) {
-        app->diff_job = NULL;
-    }
-    free_diff_job(mailbox);
-    free_diff_job(app->diff_job);
-    app->diff_job = NULL;
-}
-
 static void recompute_diff_matches(App *app);
 
-static void install_diff_job(App *app, DiffJob *job)
+static void reset_diff_patch_state(App *app)
 {
-    if (job->id != app->diff_loading_id) {
-        free_diff_job(job);
-        return;
-    }
-    app->diff_loading = 0;
-    {
-        int same_path = app->diff_patch_loaded && app->diff_patch_path &&
-                        job->path &&
-                        strcmp(app->diff_patch_path, job->path) == 0;
-        if (!same_path) {
-            app->diff_hscroll = 0;
-        }
-    }
     pg_diff_patch_free(&app->diff_patch);
     free(app->diff_patch_path);
     app->diff_patch_path = NULL;
@@ -1931,6 +1837,19 @@ static void install_diff_job(App *app, DiffJob *job)
     app->diff_patch_loaded = 0;
     app->diff_cached_total[0] = app->diff_cached_total[1] = -1;
     app->diff_lang = PG_LANG_PLAIN;
+}
+
+static void install_diff_job(App *app, PgDiffJob *job)
+{
+    {
+        int same_path = app->diff_patch_loaded && app->diff_patch_path &&
+                        job->path &&
+                        strcmp(app->diff_patch_path, job->path) == 0;
+        if (!same_path) {
+            app->diff_hscroll = 0;
+        }
+    }
+    reset_diff_patch_state(app);
     if (job->result == 0) {
         const char *sample = NULL;
         size_t i;
@@ -1967,74 +1886,22 @@ static void install_diff_job(App *app, DiffJob *job)
         app->diff_patch_error = job->error;
         job->error = NULL;
     }
-    free_diff_job(job);
+    pg_diff_job_free(job);
     recompute_diff_matches(app);
-}
-
-static void poll_diff_mailbox(App *app)
-{
-    DiffJob *job = NULL;
-
-    pthread_mutex_lock(&app->diff_mutex);
-    job = app->diff_mailbox;
-    app->diff_mailbox = NULL;
-    pthread_mutex_unlock(&app->diff_mutex);
-    if (!job) {
-        return;
-    }
-    if ((void *)job == app->diff_job) {
-        app->diff_job = NULL;
-    }
-    app->diff_worker_active = 0;
-    install_diff_job(app, job);
 }
 
 static void start_diff_load_for_selected(App *app)
 {
-    DiffJob *job;
-    const PgDiffFileEntry *entry;
-
     if (!app->diff_loaded || !app->diff_has_selection ||
         app->diff_selected >= app->diff_meta.count) {
-        app->diff_loading = 0;
         return;
     }
-    cancel_and_join_diff_worker(app);
-    entry = &app->diff_meta.files[app->diff_selected];
-    job = calloc(1, sizeof(DiffJob));
-    if (!job) {
-        set_status(app, "out of memory");
-        return;
+    if (!pg_diff_worker_start(&app->worker, &app->diff_options,
+                              &app->diff_meta.files[app->diff_selected])) {
+        reset_diff_patch_state(app);
+        recompute_diff_matches(app);
+        set_status_error_owned(app, strdup("Cannot start diff worker"));
     }
-    job->owner = app;
-    job->id = ++app->diff_request_seq;
-    app->diff_loading_id = job->id;
-    job->options = app->diff_options;
-    job->path = strdup(entry->path ? entry->path : "");
-    job->orig_path = entry->orig_path ? strdup(entry->orig_path) : NULL;
-    job->is_untracked = entry->code == '?';
-    atomic_init(&job->cancel, 0);
-    if (!job->path || (entry->orig_path && !job->orig_path)) {
-        free_diff_job(job);
-        set_status(app, "out of memory");
-        return;
-    }
-    pg_diff_patch_init(&job->patch);
-    app->diff_job = job;
-    app->diff_loading = 1;
-    app->diff_worker_active = 1;
-    if (pthread_create(&app->diff_thread, NULL, diff_worker_main, job) != 0) {
-        /* Fall back to a synchronous load if the thread cannot start. */
-        app->diff_job = NULL;
-        app->diff_worker_active = 0;
-        job->result = pg_diff_fetch_patch(&job->options, job->path,
-                                          job->orig_path, job->is_untracked,
-                                          &job->patch, &job->error,
-                                          &job->cancel);
-        install_diff_job(app, job);
-        return;
-    }
-    app->diff_thread_started = 1;
 }
 
 static int diff_tree_effective(App *app)
@@ -2832,25 +2699,13 @@ static void search_jump_diff(App *app, int forward)
     show_diff_search_status(app);
 }
 
-static void reset_diff_patch_state(App *app)
-{
-    pg_diff_patch_free(&app->diff_patch);
-    free(app->diff_patch_path);
-    app->diff_patch_path = NULL;
-    free(app->diff_patch_error);
-    app->diff_patch_error = NULL;
-    app->diff_patch_loaded = 0;
-    app->diff_cached_total[0] = app->diff_cached_total[1] = -1;
-    app->diff_lang = PG_LANG_PLAIN;
-}
-
 static int load_diff_metadata(App *app, const char *select_path)
 {
     PgDiffMeta fresh;
     char *error = NULL;
     size_t i;
 
-    cancel_and_join_diff_worker(app);
+    pg_diff_worker_cancel(&app->worker);
     if (pg_diff_fetch_metadata(&app->diff_options, &fresh, &error) != 0) {
         set_status_error_owned(app, error);
         return 0;
@@ -2910,7 +2765,7 @@ static int open_diff_for_status_entry(App *app, const PgStatusEntry *entry)
         set_status(app, "Conflicts stay read-only here; resolve with Git");
         return 0;
     }
-    cancel_and_join_diff_worker(app);
+    pg_diff_worker_cancel(&app->worker);
     keep_no_highlight = app->diff_options.no_highlight;
     free(app->diff_options.preview_path);
     pg_diff_options_init(&app->diff_options);
@@ -2970,7 +2825,7 @@ static void build_inspector_diff_options(App *app)
 
 static int install_inspector(App *app, PgCommitInfo *info)
 {
-    cancel_and_join_diff_worker(app);
+    pg_diff_worker_cancel(&app->worker);
     if (app->view != PG_VIEW_INSPECTOR) {
         app->prev_view = app->view;
     }
@@ -4883,7 +4738,7 @@ static void draw_diff(App *app)
                           app->diff_scroll, NULL, NULL)) {
         eff_diff_w = diff_w - 1;
     }
-    if (app->diff_loading && app->diff_has_selection &&
+    if (app->worker.job && app->diff_has_selection &&
         (!app->diff_patch_loaded || !app->diff_patch_path ||
          strcmp(app->diff_patch_path,
                 app->diff_meta.files[app->diff_selected].path) != 0)) {
@@ -6136,7 +5991,7 @@ static void restore_signals(const struct signal_state *state)
 
 static void app_free(App *app)
 {
-    cancel_and_join_diff_worker(app);
+    pg_diff_worker_destroy(&app->worker);
     free_window_pages(app);
     free(app->confirmed_query);
     free(app->matches);
@@ -6161,13 +6016,6 @@ static void app_free(App *app)
     free(app->diff_options.preview_path);
     free((void *)app->inspector_revisions);
     pg_commit_info_free(&app->inspector);
-    if (app->diff_pipe[0] >= 0) {
-        close(app->diff_pipe[0]);
-    }
-    if (app->diff_pipe[1] >= 0) {
-        close(app->diff_pipe[1]);
-    }
-    pthread_mutex_destroy(&app->diff_mutex);
 }
 
 int pg_app_run(const PgAppConfig *config)
@@ -6178,18 +6026,7 @@ int pg_app_run(const PgAppConfig *config)
     int result = 0;
 
     memset(&app, 0, sizeof(app));
-    app.diff_pipe[0] = -1;
-    app.diff_pipe[1] = -1;
-    pthread_mutex_init(&app.diff_mutex, NULL);
-    if (pipe(app.diff_pipe) == 0) {
-        int flags = fcntl(app.diff_pipe[0], F_GETFL, 0);
-        if (flags >= 0) {
-            (void)fcntl(app.diff_pipe[0], F_SETFL, flags | O_NONBLOCK);
-        }
-    } else {
-        app.diff_pipe[0] = -1;
-        app.diff_pipe[1] = -1;
-    }
+    pg_diff_worker_init(&app.worker);
     app.diff_search_cursor = -1;
     app.diff_cursor_row = -1;
     if (config && config->log_options) {
@@ -6347,7 +6184,6 @@ int pg_app_run(const PgAppConfig *config)
                 ensure_selected_visible(&app);
             }
         }
-        poll_diff_mailbox(&app);
         draw_frame(&app);
         refresh();
 
@@ -6368,7 +6204,7 @@ int pg_app_run(const PgAppConfig *config)
             pfds[0].fd = STDIN_FILENO;
             pfds[0].events = POLLIN;
             pfds[0].revents = 0;
-            pfds[1].fd = app.diff_pipe[0];
+            pfds[1].fd = app.worker.notify[0];
             pfds[1].events = POLLIN;
             pfds[1].revents = 0;
             poll_result = poll(pfds, 2, timeout);
@@ -6382,12 +6218,11 @@ int pg_app_run(const PgAppConfig *config)
                 pg_input_flush_timeout(parser);
                 continue;
             }
-            if (app.diff_pipe[0] >= 0 &&
-                (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
-                unsigned char drain[64];
-                while (read(app.diff_pipe[0], drain, sizeof(drain)) > 0) {
+            if (pfds[1].revents & (POLLIN | POLLHUP | POLLERR)) {
+                PgDiffJob *job = pg_diff_worker_take(&app.worker);
+                if (job) {
+                    install_diff_job(&app, job);
                 }
-                poll_diff_mailbox(&app);
                 continue;
             }
             if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
@@ -6408,7 +6243,6 @@ int pg_app_run(const PgAppConfig *config)
         }
     }
 
-    cancel_and_join_diff_worker(&app);
     terminal_mouse(0);
     endwin();
     restore_signals(&signals);
