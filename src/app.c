@@ -3980,10 +3980,24 @@ static int handle_normal_event(App *app, const PgInputEvent *event)
 
 static int handle_event(App *app, const PgInputEvent *event)
 {
+    if (event->type == PG_INPUT_BACKGROUND) {
+        if (event->light_background != app->theme.diff_light_theme) {
+            app->theme = (PgTheme){.diff_light_theme = event->light_background};
+            pg_theme_init(&app->theme);
+            clearok(stdscr, TRUE);
+        }
+        return 0;
+    }
     if (app->help_mode) {
         return handle_help_event(app, event);
     }
-    return handle_normal_event(app, event);
+    int refresh_theme = event->type == PG_INPUT_CHAR && event->codepoint == 'r' &&
+                        !app->search_editing;
+    int quit = handle_normal_event(app, event);
+    if (refresh_theme) {
+        request_terminal_background();
+    }
+    return quit;
 }
 
 /* ------------------------------------------------------------------ */
@@ -4179,6 +4193,7 @@ int pg_app_run(const PgAppConfig *config)
     noecho();
     keypad(stdscr, FALSE);
     curs_set(0);
+    request_terminal_background();
     pg_theme_init(&app.theme);
     terminal_mouse(1);
     if (app.view == PG_VIEW_STATUS) {
@@ -4236,6 +4251,10 @@ int pg_app_run(const PgAppConfig *config)
         }
         draw_frame(&app);
         draw_refresh();
+        /* A signal during a repaint cannot interrupt the next blocking poll. */
+        if (stop_requested || resize_requested) {
+            continue;
+        }
 
         if (pg_input_next(parser, &event)) {
             if (handle_event(&app, &event)) {

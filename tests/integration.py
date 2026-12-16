@@ -1454,6 +1454,36 @@ def test_continuous_nav(root):
         session.close()
 
 
+def test_log_theme(repo):
+    session = PtySession(["log"], repo, env_extra={"COLORFGBG": "15;0"})
+    try:
+        check(session.read_until("other branch secret"),
+              "log loads without waiting for a background reply")
+        check(b"\x1b]11;?" in session.output,
+              "log queries the actual background even with COLORFGBG")
+        session.drain(0.1)
+        session.output = b""
+        session.send(b"\x1b]11;rgb:ffff/fafa/")
+        time.sleep(0.01)
+        session.send(b"f0f0\x1b\\")
+        check(session.read_until("other branch secret"),
+              "split light background reply repaints the log")
+        session.drain(0.1)
+        check(b"]4;24;rgb:d6/dd/f5" in session.output.lower() and
+              b"38;5;26mAlex Tester" in session.output and
+              re.search(rb"38;5;27m[0-9a-f]{7}", session.output),
+              "light selection, dark metadata and muted hashes override stale COLORFGBG")
+        session.output = b""
+        session.send("r")
+        check(session.read_until(b"\x1b]11;?"), "refresh rechecks the background")
+        session.send(b"\x1b]11;rgb:12/14/20\x07")
+        check(session.read_until(b"]4;24;rgb:2B/33/4D"),
+              "a dark background reply restores the dark palette")
+        check(session.quit() == 0, "theme session exits cleanly")
+    finally:
+        session.close()
+
+
 def test_responsive_matrix(root):
     repo = make_diff_repo(os.path.join(root, "responsive-repo"))
     for cols, lines in [(40, 10), (80, 24), (120, 30), (160, 40), (200, 50)]:
@@ -2130,6 +2160,7 @@ def main():
             test_status_to_diff(root)
             test_inspector(root)
             test_continuous_nav(root)
+            test_log_theme(repo)
             test_responsive_matrix(root)
             test_terminal_restoration(root)
             test_scrollbars(root)

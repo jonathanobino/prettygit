@@ -96,7 +96,9 @@ static void draw_commit_line1(const App *app, int y, const PgCommit *commit,
                                         (attr_t)A_BOLD)
                                      : (base | pair_attr(&app->theme, PG_PAIR_HASH) |
                                         (attr_t)A_BOLD))
-                              : (pair_attr(&app->theme, PG_PAIR_HASH) | A_DIM));
+                              : (app->theme.diff_light_theme
+                                     ? muted_light_attr(&app->theme)
+                                     : pair_attr(&app->theme, PG_PAIR_HASH) | A_DIM));
     } else {
         draw_segment(y, x, remaining, commit->subject, base);
     }

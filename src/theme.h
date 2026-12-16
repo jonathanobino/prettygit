@@ -62,7 +62,9 @@ typedef struct {
 #define PG_DIFF_BG_DELETE 2
 
 int terminal_is_light(void);
+void request_terminal_background(void);
 void pg_theme_init(PgTheme *theme);
+attr_t muted_light_attr(const PgTheme *theme);
 attr_t pair_attr(const PgTheme *theme, int pair);
 attr_t diff_bg_plain_attr(const PgTheme *theme, int bg, attr_t fallback);
 attr_t syntax_token_attr(const PgTheme *theme, PgTokenKind kind,

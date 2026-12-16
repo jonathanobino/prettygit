@@ -234,6 +234,53 @@ static void finish_legacy_mouse(PgInputParser *parser)
     }
 }
 
+/* OSC 11 replies use rgb:R/G/B with one to four hex digits per channel. */
+static void finish_osc(PgInputParser *parser)
+{
+    PgInputEvent event = {.type = PG_INPUT_BACKGROUND};
+    const char *text = parser->csi;
+    size_t len = parser->csi_len;
+    size_t pos = 7;
+    double rgb[3];
+
+    parser->state = PG_PARSE_GROUND;
+    if (len < pos || memcmp(text, "11;rgb:", pos) != 0) {
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        unsigned value = 0;
+        size_t start = pos;
+
+        while (pos < len && text[pos] != '/') {
+            char c = text[pos++];
+            if (pos - start > 4) {
+                return;
+            }
+            if (c >= '0' && c <= '9') {
+                value = value * 16 + (c - '0');
+            } else if (c >= 'a' && c <= 'f') {
+                value = value * 16 + (c - 'a' + 10);
+            } else if (c >= 'A' && c <= 'F') {
+                value = value * 16 + (c - 'A' + 10);
+            } else {
+                return;
+            }
+        }
+        if (pos == start || (i < 2 && pos == len)) {
+            return;
+        }
+        rgb[i] = (double)value / ((1u << (4 * (pos - start))) - 1);
+        if (i < 2) {
+            pos++;
+        }
+    }
+    if (pos == len) {
+        event.light_background =
+            0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] > 0.5;
+        queue_event(parser, &event);
+    }
+}
+
 static void feed_byte(PgInputParser *parser, unsigned char byte);
 
 /* Handle a byte in the ground state; may re-enter via feed_byte after a
@@ -280,6 +327,11 @@ static int feed_byte_once(PgInputParser *parser, unsigned char byte)
             parser->csi_len = 0;
             return 0;
         }
+        if (byte == ']') {
+            parser->state = PG_PARSE_OSC;
+            parser->csi_len = 0;
+            return 0;
+        }
         if (byte == 'O') {
             parser->state = PG_PARSE_SS3;
             return 0;
@@ -291,6 +343,22 @@ static int feed_byte_once(PgInputParser *parser, unsigned char byte)
         }
         emit_char(parser, 27);
         parser->state = PG_PARSE_GROUND;
+        return 1;
+    case PG_PARSE_OSC:
+        if (byte == 7) {
+            finish_osc(parser);
+        } else if (byte == 27) {
+            parser->state = PG_PARSE_OSC_ESC;
+        } else if (parser->csi_len < sizeof(parser->csi)) {
+            parser->csi[parser->csi_len++] = (char)byte;
+        }
+        return 0;
+    case PG_PARSE_OSC_ESC:
+        if (byte == '\\') {
+            finish_osc(parser);
+            return 0;
+        }
+        parser->state = PG_PARSE_ESC;
         return 1;
     case PG_PARSE_SS3:
         parser->state = PG_PARSE_GROUND;

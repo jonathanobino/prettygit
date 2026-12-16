@@ -181,7 +181,9 @@ void draw_footer(App *app)
         attr = app->theme.colors_ready ? pair_attr(&app->theme, PG_PAIR_ERROR)
                                  : (attr_t)A_REVERSE;
     } else {
-        attr = (attr_t)A_DIM;
+        attr = app->theme.diff_light_theme
+                   ? muted_light_attr(&app->theme)
+                   : A_DIM;
     }
     fill_line(y, COLS, attr);
     if (app->search_editing) {

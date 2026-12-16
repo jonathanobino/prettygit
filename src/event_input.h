@@ -16,7 +16,8 @@ typedef enum {
     PG_INPUT_NONE = 0,
     PG_INPUT_CHAR,    /* codepoint holds a Unicode code point */
     PG_SPECIAL,       /* special holds a PgSpecialKey */
-    PG_INPUT_MOUSE
+    PG_INPUT_MOUSE,
+    PG_INPUT_BACKGROUND
 } PgInputType;
 
 typedef enum {
@@ -36,6 +37,7 @@ typedef struct {
     PgInputType type;
     uint32_t codepoint; /* PG_INPUT_CHAR (27 is a bare Esc key) */
     PgSpecialKey special; /* PG_SPECIAL */
+    int light_background; /* PG_INPUT_BACKGROUND */
     int mouse_x;          /* 0-based, PG_INPUT_MOUSE */
     int mouse_y;
     int mouse_button;     /* 1..3 click buttons, 4 wheel up, 5 wheel down */
@@ -49,6 +51,8 @@ typedef enum {
     PG_PARSE_GROUND = 0,
     PG_PARSE_ESC,
     PG_PARSE_CSI,
+    PG_PARSE_OSC,
+    PG_PARSE_OSC_ESC,
     PG_PARSE_SS3,
     PG_PARSE_LEGACY_MOUSE,
     PG_PARSE_UTF8,
@@ -60,7 +64,7 @@ typedef struct {
     PgInputEvent queue[PG_INPUT_QUEUE_CAPACITY];
     size_t queue_head;
     size_t queue_count;
-    /* CSI parameter/intermediate bytes for the sequence in flight. */
+    /* CSI parameters or OSC payload for the sequence in flight. */
     char csi[40];
     size_t csi_len;
     /* Legacy mouse report payload bytes. */

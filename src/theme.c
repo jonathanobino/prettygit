@@ -5,11 +5,9 @@
 
 #include "theme.h"
 
-#include <poll.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <termios.h>
-#include <unistd.h>
 
 attr_t pair_attr(const PgTheme *theme, int pair)
 {
@@ -17,6 +15,11 @@ attr_t pair_attr(const PgTheme *theme, int pair)
         return 0;
     }
     return (attr_t)COLOR_PAIR(pair);
+}
+
+attr_t muted_light_attr(const PgTheme *theme)
+{
+    return theme->selection_custom ? pair_attr(theme, PG_PAIR_GRAPH_LOG) : A_NORMAL;
 }
 
 /* Plain-text attribute for a diff line background. Without colors this is
@@ -76,108 +79,20 @@ attr_t syntax_token_attr(const PgTheme *theme, PgTokenKind kind,
     }
 }
 
-/* Parse an OSC 11 reply "rgb:RR/GG/BB" (1-4 hex digits per component).
- * Returns 1 and sets *light_out when a response was parsed. */
-static int parse_osc11_response(const char *buf, size_t len, int *light_out)
-{
-    size_t i;
-    double components[3];
-    int comp;
-
-    for (i = 0; i + 4 <= len; i++) {
-        if (memcmp(buf + i, "rgb:", 4) == 0) {
-            size_t pos = i + 4;
-            for (comp = 0; comp < 3; comp++) {
-                long value = 0;
-                int digits = 0;
-                while (pos < len) {
-                    char c = buf[pos];
-                    int digit;
-                    if (c >= '0' && c <= '9') {
-                        digit = c - '0';
-                    } else if (c >= 'a' && c <= 'f') {
-                        digit = c - 'a' + 10;
-                    } else if (c >= 'A' && c <= 'F') {
-                        digit = c - 'A' + 10;
-                    } else {
-                        break;
-                    }
-                    value = value * 16 + digit;
-                    digits++;
-                    pos++;
-                    if (digits > 4) {
-                        return 0;
-                    }
-                }
-                if (digits == 0) {
-                    return 0;
-                }
-                components[comp] =
-                    (double)value / (double)((1 << (4 * digits)) - 1);
-                if (comp < 2) {
-                    if (pos >= len || buf[pos] != '/') {
-                        return 0;
-                    }
-                    pos++;
-                }
-            }
-            {
-                double luminance = 0.2126 * components[0] +
-                                   0.7152 * components[1] +
-                                   0.0722 * components[2];
-                *light_out = luminance > 0.5;
-            }
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* Best-effort light/dark terminal detection for diff background tints:
- * COLORFGBG first, then an OSC 11 background query (30 ms). Defaults to
- * dark when the terminal does not answer. Runs before initscr with the
- * tty briefly in raw mode; the original termios is always restored. */
+/* Initial fallback while waiting for the terminal's actual background. */
 int terminal_is_light(void)
 {
     const char *fgbg = getenv("COLORFGBG");
-    struct termios original;
-    struct termios raw;
-    struct pollfd pfd;
-    char buffer[128];
-    ssize_t count;
-    int light = 0;
+    const char *separator = fgbg ? strrchr(fgbg, ';') : NULL;
 
-    if (fgbg) {
-        const char *separator = strrchr(fgbg, ';');
-        if (separator) {
-            long bg = strtol(separator + 1, NULL, 10);
-            return bg == 7 || bg == 15;
-        }
-    }
-    if (tcgetattr(STDIN_FILENO, &original) != 0) {
-        return 0;
-    }
-    raw = original;
-    cfmakeraw(&raw);
-    if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) {
-        return 0;
-    }
-    {
-        static const char query[] = "\033]11;?\007";
-        ssize_t written = write(STDOUT_FILENO, query, sizeof(query) - 1);
-        (void)written;
-    }
-    pfd.fd = STDIN_FILENO;
-    pfd.events = POLLIN;
-    pfd.revents = 0;
-    if (poll(&pfd, 1, 30) > 0 && (pfd.revents & POLLIN)) {
-        count = read(STDIN_FILENO, buffer, sizeof(buffer) - 1);
-        if (count > 0) {
-            (void)parse_osc11_response(buffer, (size_t)count, &light);
-        }
-    }
-    (void)tcsetattr(STDIN_FILENO, TCSANOW, &original);
-    return light;
+    return separator && (strcmp(separator + 1, "7") == 0 ||
+                         strcmp(separator + 1, "15") == 0);
+}
+
+void request_terminal_background(void)
+{
+    fputs("\033]11;?\007", stdout);
+    fflush(stdout);
 }
 
 void pg_theme_init(PgTheme *theme)

@@ -210,8 +210,10 @@ diff first frame (highlighted / no-highlight): 52 ms / 51 ms medians;
 inspector first frame: 56 ms, RSS 1.91 MiB.
 See [BENCHMARKS.md](BENCHMARKS.md) for method and caveats.
 
-PrettyGit checks `COLORFGBG` at startup and falls back to querying the
-terminal background with OSC 11. Restart after changing themes.
+PrettyGit queries the terminal background with OSC 11 at startup and
+when you press `r` to refresh. After switching themes, press `r` to update
+the palette. If the terminal does not reply, PrettyGit uses `COLORFGBG`
+at startup. For a light background, try `COLORFGBG="0;15" prettygit log`.
 On terminals with customizable colors, additions and deletions use
 soft green and red backgrounds. Hunk headers distinguish the old and
 new ranges. The `+` and `-` markers remain visible in monochrome.
