@@ -23,6 +23,23 @@ even in large repositories.
 PrettyGit complements Git rather than replacing it. Continue using Git for
 commits, staging, checkout, fetching, merging and other write operations.
 
+## Screenshots
+
+Follow the `feat/trail-search` branch in Trailhead, a sample hiking app.
+Press `1`, `2` or `3` to switch between views.
+
+### Log · `prettygit log`
+
+![Commit history grouped by day, with the query parser refactor selected and branch and tag labels visible](docs/screenshots/log.png)
+
+### Status · `prettygit status`
+
+![Working tree with a staged rename, five unstaged changes and three untracked entries](docs/screenshots/status.png)
+
+### Diff · `prettygit diff`
+
+![Side-by-side TypeScript diff highlighting the new result limit and changes to search term handling](docs/screenshots/diff.png)
+
 ## Usage (v0.5)
 
 ```sh
