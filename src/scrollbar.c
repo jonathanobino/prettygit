@@ -5,7 +5,7 @@
 
 #include "scrollbar.h"
 
-#include "draw.h"
+#include "theme.h"
 
 /* One-column scrollbar metrics. Returns 1 only when the content exceeds
  * the viewport; totals are the values already computed for scrolling. */
@@ -54,7 +54,8 @@ void draw_scrollbar_at(int x, int y0, int rows, long long total,
 {
     int start;
     int len;
-    int i;
+    cchar_t track;
+    cchar_t thumb;
 
     if (COLS <= 1 || x < 0 || x >= COLS || y0 < 0 || rows <= 0) {
         return;
@@ -62,14 +63,13 @@ void draw_scrollbar_at(int x, int y0, int rows, long long total,
     if (!scrollbar_metrics(total, visible, scroll, &start, &len)) {
         return;
     }
-    if (rows != (int)visible) {
-        rows = (int)visible;
+    if (setcchar(&track, L"│", A_DIM, 0, NULL) == ERR ||
+        setcchar(&thumb, L"┃", A_BOLD, has_colors() ? PG_PAIR_HASH : 0,
+                 NULL) == ERR) {
+        return;
     }
-    for (i = 0; i < rows; i++) {
-        int in_thumb = i >= start && i < start + len;
-        draw_segment(y0 + i, x, 1, "\xE2\x94\x82",
-                     in_thumb ? (attr_t)A_BOLD : (attr_t)A_DIM);
-    }
+    mvwvline_set(stdscr, y0, x, &track, (int)visible);
+    mvwvline_set(stdscr, y0 + start, x, &thumb, len);
 }
 
 int scrollbar_mouse(PgScrollbarDrag *drag, PgScrollbarPane *pane,

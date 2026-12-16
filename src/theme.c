@@ -24,14 +24,13 @@ attr_t pair_attr(const PgTheme *theme, int pair)
  * tinted-background pair. */
 attr_t diff_bg_plain_attr(const PgTheme *theme, int bg, attr_t fallback)
 {
-    if (bg == PG_DIFF_BG_NORMAL || !theme->colors_ready) {
+    if (bg == PG_DIFF_BG_NORMAL || !theme->diff_bg_custom) {
         return fallback;
     }
     if (bg == PG_DIFF_BG_ADD) {
         return pair_attr(theme, PG_PAIR_ADD_BG_PLAIN);
     }
-    return pair_attr(theme, theme->diff_bg_custom ? PG_PAIR_DEL_BG_PLAIN
-                                              : PG_PAIR_DEL_BG_BASIC);
+    return pair_attr(theme, PG_PAIR_DEL_BG_PLAIN);
 }
 
 /* Attribute for one syntax token on a given line background.
@@ -43,14 +42,7 @@ attr_t syntax_token_attr(const PgTheme *theme, PgTokenKind kind,
     if (!theme->colors_ready) {
         return plain_attr;
     }
-    if (bg != PG_DIFF_BG_NORMAL && !theme->diff_bg_custom) {
-        /* Basic-color fallback: black on the bright green/red tint. */
-        attr_t base = pair_attr(theme, bg == PG_DIFF_BG_ADD
-                                         ? PG_PAIR_ADD_BG_PLAIN
-                                         : PG_PAIR_DEL_BG_BASIC);
-        return kind == PG_TOK_COMMENT ? base | (attr_t)A_DIM : base;
-    }
-    if (bg != PG_DIFF_BG_NORMAL) {
+    if (bg != PG_DIFF_BG_NORMAL && theme->diff_bg_custom) {
         int base_pair = bg == PG_DIFF_BG_ADD ? PG_PAIR_ADD_BG_PLAIN
                                              : PG_PAIR_DEL_BG_PLAIN;
         switch (kind) {
@@ -213,11 +205,11 @@ void pg_theme_init(PgTheme *theme)
                             can_change_color() &&
                             COLORS > PG_COLOR_FG_NUMBER &&
                             init_color(PG_COLOR_ADD_BG,
-                                       light ? 730 : 140, light ? 900 : 360,
-                                       light ? 730 : 140) == OK &&
+                                       light ? 865 : 126, light ? 945 : 220,
+                                       light ? 885 : 177) == OK &&
                             init_color(PG_COLOR_DEL_BG,
-                                       light ? 960 : 360, light ? 800 : 130,
-                                       light ? 760 : 130) == OK &&
+                                       light ? 990 : 251, light ? 890 : 146,
+                                       light ? 910 : 181) == OK &&
                             init_color(PG_COLOR_FG_PLAIN,
                                        light ? 160 : 950, light ? 160 : 950,
                                        light ? 160 : 950) == OK &&
@@ -294,9 +286,26 @@ void pg_theme_init(PgTheme *theme)
                 }
             }
         }
-        if (!theme->diff_bg_custom && COLOR_PAIRS > PG_PAIR_DEL_BG_BASIC) {
-            init_pair(PG_PAIR_ADD_BG_PLAIN, COLOR_BLACK, COLOR_GREEN);
-            init_pair(PG_PAIR_DEL_BG_BASIC, COLOR_WHITE, COLOR_RED);
+        if (theme->selection_custom && theme->diff_bg_custom &&
+            COLORS > PG_COLOR_REMOVE && COLOR_PAIRS > PG_PAIR_REMOVE) {
+            int light = theme->diff_light_theme;
+
+            theme->diff_accents =
+                init_color(PG_COLOR_HUNK_BG, light ? 885 : 145,
+                           light ? 910 : 165, light ? 960 : 240) == OK &&
+                init_color(PG_COLOR_MISSING_BG, light ? 955 : 85,
+                           light ? 960 : 88, light ? 975 : 125) == OK &&
+                init_color(PG_COLOR_INSERT, light ? 45 : 620,
+                           light ? 395 : 808, light ? 195 : 416) == OK &&
+                init_color(PG_COLOR_REMOVE, light ? 685 : 969,
+                           light ? 130 : 463, light ? 245 : 557) == OK &&
+                init_pair(PG_PAIR_HUNK, PG_COLOR_FG_PLAIN, PG_COLOR_HUNK_BG) == OK &&
+                init_pair(PG_PAIR_HUNK_MARK, PG_COLOR_HASH_FG, PG_COLOR_HUNK_BG) == OK &&
+                init_pair(PG_PAIR_HUNK_OLD, PG_COLOR_REMOVE, PG_COLOR_HUNK_BG) == OK &&
+                init_pair(PG_PAIR_HUNK_NEW, PG_COLOR_INSERT, PG_COLOR_HUNK_BG) == OK &&
+                init_pair(PG_PAIR_MISSING, -1, PG_COLOR_MISSING_BG) == OK &&
+                init_pair(PG_PAIR_INSERT, PG_COLOR_INSERT, -1) == OK &&
+                init_pair(PG_PAIR_REMOVE, PG_COLOR_REMOVE, -1) == OK;
         }
     }
 }

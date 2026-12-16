@@ -135,31 +135,32 @@ untracked files, so PrettyGit does too by default in `prettygit diff`;
 In the diff view (`3`): the file list loads first and only the selected
 file's patch loads on demand (cancellable; stale results are discarded).
 Below 80 columns one pane shows at a time, 80–139 shows sidebar + unified,
-and ≥140 shows sidebar + side-by-side, unless overridden with `t`/`s`. In
-the file list, directory parts of paths are dimmed with bold basenames.
-When files span more than one directory, collapsible directory headers
-group the list: click a header, or move onto it with `j`/`k` and press
-Enter/`o`, to collapse/expand it — a collapsed folder can always be
-reopened from the keyboard; collapsed groups stay collapsed across
-refresh, and search or cross-file navigation expands the group it lands in.
+and ≥140 shows sidebar + side-by-side, unless overridden with `t`/`s`.
+When files span multiple directories, the sidebar groups them by path.
+`Root` contains top-level files. Each group shows basenames and keeps
+rename origins visible when space permits. Click a group header or move
+to it with `j`/`k` and press Enter or `o` to collapse or expand it.
+Collapsed groups show total additions and deletions for their text files
+when space permits and stay collapsed across refreshes. Search and cross-file navigation
+expand the group containing the selected file.
+
 Scrolling past either end of a file's patch moves to the adjacent file;
-only the selected file's patch is loaded at a time. Side-by-side adds a dim center separator between the two
-halves. Left/Right scrolls only lines wider than the viewport (shorter
-lines stay put). At narrow
-sidebar widths, basenames take precedence over per-row +/- counts: counts
-are dropped (header totals remain) before a basename is truncated. Press
-`?` in the TUI for the full, view-specific key list.
+only the selected file's patch is loaded at a time.
+A thin divider separates the sidebar from the patch. In side-by-side
+mode both number columns have the same width. A subtle background marks
+missing lines, with a dim dot on terminals without custom colors.
+Left/Right scrolls only lines wider than the viewport. The sidebar
+aligns nonzero addition and deletion counts and hides them when the
+basename needs the space. Press `?` for the full list of shortcuts.
 
 Search scope is deliberately local and the footer says so: in the log it
 covers only the retained/loaded commits (subject, author, hash and ref
 decorations), in status only loaded paths, and in diff/inspector only the
 loaded file list plus the current file's patch.
 
-Selection follows pane focus: in the file list the row cursor (header or
-file) is underlined when Files has focus, and the patch-selected file's
-basename is bold/underlined when the diff pane has focus. Status letters
-keep their semantic colour on selected rows, and file-list +/- counts are
-foreground-only (green/red text, no tinted backgrounds).
+The sidebar marks the selected file with `▎`. The active row has a
+stronger highlight while the file list has focus. Status letters keep
+their semantic colors.
 
 When a pane's content is taller than its viewport, a one-column scrollbar
 appears at the pane's right edge (only then is that column reserved);
@@ -209,14 +210,13 @@ diff first frame (highlighted / no-highlight): 52 ms / 51 ms medians;
 inspector first frame: 56 ms, RSS 1.91 MiB.
 See [BENCHMARKS.md](BENCHMARKS.md) for method and caveats.
 
-Added/deleted diff lines also get tinted line backgrounds, chosen from the
-terminal theme detected once at startup (OSC 11 query, `COLORFGBG`
-fallback; restart PrettyGit after changing the terminal theme, and
-terminals without color simply use the semantic foreground colors):
-pale green/red tints with dark text on light themes, dark tints with light
-text on dark themes, bright green/red otherwise; syntax colors are drawn
-on top of the tints, and the file-list add/delete counts use the same
-tints. Syntax highlighting is lexical (not a full
+PrettyGit checks `COLORFGBG` at startup and falls back to querying the
+terminal background with OSC 11. Restart after changing themes.
+On terminals with customizable colors, additions and deletions use
+soft green and red backgrounds. Hunk headers distinguish the old and
+new ranges. The `+` and `-` markers remain visible in monochrome.
+
+Syntax highlighting is lexical (not a full
 parse) and covers TypeScript,
 TSX, JavaScript, JSX, JSON, HTML, CSS/SCSS, C/C++, Python, shell, YAML and
 Markdown, detected by extension or shebang. Multiline tokens are tracked

@@ -1039,6 +1039,20 @@ static void ensure_status_selected_visible(App *app)
     clamp_status_scroll(app);
 }
 
+static void accumulate_diff_counts(const PgDiffFileEntry *file,
+                                   long long *adds, long long *dels)
+{
+    if (!file->has_counts || file->binary_counts) {
+        return;
+    }
+    if (file->adds > 0 && file->adds <= LLONG_MAX - *adds) {
+        *adds += file->adds;
+    }
+    if (file->dels > 0 && file->dels <= LLONG_MAX - *dels) {
+        *dels += file->dels;
+    }
+}
+
 /* Reserve all entries and headers before swapping models. Expanding a
  * group then requires no allocation for rows. */
 static int reserve_status_rows(App *app, const PgStatus *fresh)
@@ -1971,6 +1985,7 @@ static int reserve_diff_rows(App *app, const PgDiffMeta *fresh)
     PgDiffListRow *rows;
     size_t needed;
     size_t runs = 0;
+    long long adds = 0, dels = 0;
     size_t i;
 
     {
@@ -1979,9 +1994,10 @@ static int reserve_diff_rows(App *app, const PgDiffMeta *fresh)
 
         for (i = 0; i < fresh->count; i++) {
             size_t len;
-            const char *dir =
-                diff_entry_parent(&fresh->files[i], &len);
+            const PgDiffFileEntry *file = &fresh->files[i];
+            const char *dir = diff_entry_parent(file, &len);
 
+            accumulate_diff_counts(file, &adds, &dels);
             if (i == 0 || len != prev_len || memcmp(dir, prev_dir, len) != 0) {
                 runs++;
                 prev_dir = dir;
@@ -2002,6 +2018,8 @@ static int reserve_diff_rows(App *app, const PgDiffMeta *fresh)
         app->diff_rows = rows;
         app->diff_row_cap = needed;
     }
+    app->diff_total_adds = adds;
+    app->diff_total_dels = dels;
     app->diff_show_headers = runs > 1;
     return 1;
 }
@@ -2038,6 +2056,12 @@ static void diff_rebuild_rows(App *app)
             row.dir = dir;
             row.dir_len = len;
             row.group_count = j - i;
+            if (collapsed) {
+                for (k = i; k < j; k++) {
+                    accumulate_diff_counts(&app->diff_meta.files[k],
+                                           &row.group_adds, &row.group_dels);
+                }
+            }
             app->diff_rows[app->diff_row_count++] = row;
         }
         if (!collapsed) {

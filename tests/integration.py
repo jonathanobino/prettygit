@@ -949,14 +949,20 @@ def test_diff(root):
               "file-list title shows total added/deleted lines")
         check(b"[Files]" in session.output,
               "footer initially shows the file-list focus")
-        check(b"\x1b[0;2msub/" in session.output,
-              "file-list directory parts are dimmed")
-        check(b"32m" in session.output and b"31m" in session.output,
-              "file-list counts use foreground colours only")
+        check(b"Root (6)" in session.output and b"sub (1)" in session.output
+              and b"nested.txt" in session.output and b"sub/" not in session.output,
+              "group headers replace repeated directory prefixes")
+        check(b"+0" not in session.output and b"-0" not in session.output,
+              "file list hides zero counts")
+        check("▎".encode() in session.output and "│".encode() in session.output,
+              "file selection marker and sidebar divider are visible")
         session.send("j")  # bin.dat -> code.ts
         check(session.read_until("changed"),
               "selecting a file loads only its patch")
         session.drain(0.4)
+        check(b"48;5;28m" in session.output and b"-1,6" in session.output
+              and b"+1,6" in session.output and b"@@" in session.output,
+              "hunk band preserves both ranges and delimiters")
         check(b"diff --git" not in session.output,
               "standard diff header lines are not rendered")
         check(b"\x1b[35m" in session.output,
@@ -1030,6 +1036,8 @@ def test_diff(root):
         session.drain(0.4)
         check(b"base" in session.output,
               "side-by-side shows old and new lines together")
+        check(b"48;5;29m" in session.output,
+              "side-by-side shades the missing side of an insertion")
         rc = session.quit()
         check(rc == 0, "staged diff session exits cleanly")
     finally:
@@ -1154,15 +1162,17 @@ def test_resize_layout(root):
     try:
         check(session.read_until("changed"), "resize session loads at 100 cols")
         session.output = b""
-        widened = False
-        for _ in range(6):
-            session.send("+")
-            session.drain(0.6)
-            if b";38H" in session.output:
-                widened = True
-                break
-        check(widened,
-              "+ widens the file list (diff pane starts at column 38)")
+        # Three increments move the divider from column 25 to 37.
+        session.send("+++")
+        session.drain(0.4)
+        session.output = b""
+        session.send("\x1b[<0;38;2M\x1b[<0;38;2m")
+        check(session.read_until("ff]"),
+              "column 38 focuses the patch after widening the sidebar")
+        session.output = b""
+        session.send("\x1b[<0;36;2M\x1b[<0;36;2m")
+        check(session.read_until("iles]"),
+              "column 36 focuses the widened file list")
         session.output = b""
         session.resize(160, 24)
         session.drain(1.0)
@@ -1460,8 +1470,8 @@ def test_responsive_matrix(root):
     # Theme selection via COLORFGBG: light palette vs dark palette, as
     # emitted in the init_color (OSC 4) sequences at startup.
     for fgbg, expected, label in [
-        ("0;15", b"]4;16;rgb:ba/e5/ba", "light theme palette"),
-        ("15;0", b"]4;16;rgb:23/5b/23", "dark theme palette"),
+        ("0;15", b"]4;16;rgb:dc/f0/e1", "light theme palette"),
+        ("15;0", b"]4;16;rgb:20/38/2d", "dark theme palette"),
     ]:
         session = PtySession(["diff", "--", "code.ts"], repo,
                              env_extra={"COLORFGBG": fgbg})
@@ -1500,8 +1510,8 @@ def test_terminal_restoration(root):
 
 
 def test_scrollbars(root):
-    thumb = "│".encode("utf-8")  # bold thumb over a dim track, same glyph
-    track = thumb
+    thumb = "┃".encode("utf-8")
+    track = "│".encode("utf-8")
 
     def sb_press(session, x, y):
         session.send("\x1b[<0;%d;%dM" % (x, y))
@@ -1577,12 +1587,27 @@ def test_scrollbars(root):
 
     repo = make_large_repo(os.path.join(root, "scrollbar-large-repo"))
 
+    session = PtySession(["log"], repo, cols=22, lines=5)
+    try:
+        session.read_until(track)
+        session.drain(0.2)
+        check(session.output.count(thumb) == 1 and session.output.count(track) == 3,
+              "short viewport keeps a one-cell thumb")
+        # Strip color changes around the right-aligned hash and the track.
+        plain = re.sub(rb"\x1b(?:\(B|\[[0-9;]*m)", b"", session.output)
+        short_hash = git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+        check(short_hash + b" " + track in plain,
+              "narrow log leaves a column between the hash and scrollbar")
+        session.quit()
+    finally:
+        session.close()
+
     session = PtySession(["log"], repo, cols=40, lines=24)
     try:
         check(session.read_until("scroll commit 28"), "scroll log loads")
         session.drain(0.5)
-        check(thumb in session.output,
-              "log scrollbar appears when content exceeds the viewport")
+        check(thumb in session.output and track in session.output,
+              "log scrollbar distinguishes the thumb from the track")
         session.output = b""
         sb_press(session, 40, 23)  # track below the thumb: page down
         check(session.read_until("scroll commit 07"),
@@ -1696,6 +1721,8 @@ def test_diff_affordances(root):
     session = PtySession(["diff"], repo, cols=160, lines=24)
     try:
         check(session.read_until("Files (7)"), "affordance diff loads")
+        session.drain(0.3)
+        session.output = b""
         session.send("j")  # bin.dat -> code.ts
         check(session.read_until("changed"), "affordance patch loads")
         session.drain(0.5)
@@ -1758,6 +1785,30 @@ def test_diff_affordances(root):
         session.close()
 
 
+def test_diff_gutters(root):
+    path = os.path.join(root, "diff-gutters")
+    os.makedirs(path)
+    git(path, "init", "-q")
+    with open(os.path.join(path, "demo.txt"), "w") as handle:
+        handle.write("first\nold\n\nlast\n")
+    git(path, "add", "demo.txt")
+    with open(os.path.join(path, "demo.txt"), "w") as handle:
+        handle.write("first\nnew\n" + "extra\n" * 9 + "\nlast\n")
+
+    # The old side has one-digit numbers, the new side has two digits.
+    session = PtySession(["diff"], path, cols=160, env_extra={"TERM": "xterm"})
+    try:
+        check(session.read_until("last"), "unequal diff columns load")
+        plain = re.sub(rb"\x1b(?:\(B|\[[0-9;]*m)", b"", session.output)
+        check(b" 2 - old" in plain and b" 2 + new" in plain,
+              "both gutters reserve two digits and separate signs from text")
+        check(plain.count("·".encode()) == 9,
+              "basic colors mark missing rows and leave real blank lines clear")
+        session.quit()
+    finally:
+        session.close()
+
+
 def test_focus_selection(root):
     def sgr_before(output, needle):
         idx = output.rfind(needle)
@@ -1796,8 +1847,9 @@ def test_focus_selection(root):
         session.send("G")  # cross-file jump: selects nested.txt
         session.drain(0.6)
         codes = sgr_before(session.output, b"nested.txt")
-        check("1" in codes and "4" in codes,
-              "selected file underlines its basename when diff pane focused")
+        check("▎".encode() in session.output and "4" not in codes and
+              b"48;5;28m" in session.output,
+              "unfocused selection keeps the marker and a subdued background")
         rc = session.quit()
         check(rc == 0, "focus diff session exits cleanly")
     finally:
@@ -1806,17 +1858,20 @@ def test_focus_selection(root):
 
 def test_diff_dir_collapse(root):
     repo = make_diff_repo(os.path.join(root, "dir-collapse-repo"))
+    with open(os.path.join(repo, "sub", "extra.txt"), "w") as h:
+        h.write("first\nsecond\n")
+    git(repo, "add", "-N", "sub/extra.txt")
     session = PtySession(["diff"], repo, cols=100, lines=24)
     try:
-        check(session.read_until("Files (7)"), "dir-collapse diff loads")
-        check(session.read_until("sub (1)"),
+        check(session.read_until("Files (8)"), "dir-collapse diff loads")
+        check(session.read_until("sub (2)"),
               "directory header is shown in the file list")
         check(session.read_until("nested.txt"),
               "nested entry is visible before collapsing")
         session.drain(0.4)
         session.output = b""
         # Rows (0-based): 0 Files, 1 root header, 2..7 entries,
-        # 8 sub header, 9 nested.txt. Click the sub header (SGR y=9).
+        # 8 sub header, 9..10 files. Click the sub header (SGR y=9).
         session.send("\x1b[<0;5;9M")
         session.send("\x1b[<0;5;9m")
         session.drain(0.6)
@@ -1824,13 +1879,15 @@ def test_diff_dir_collapse(root):
               "clicking a directory header collapses its group")
         check("▸" in session.output.decode("utf-8", "replace"),
               "collapsed directory shows the collapsed marker")
+        check(re.search(rb"\+3\s+-1", session.output),
+              "collapsed group sums both files and excludes root changes")
         session.output = b""
         session.send("/nested\r")  # search must expand + select the match
         check(session.read_until("nested.txt"),
               "search expands the matching file's directory")
         session.drain(0.4)
         session.output = b""
-        session.send("k")  # cursor up to the sub directory header
+        session.send("kk")  # past extra.txt to the sub directory header
         session.drain(0.4)
         session.output = b""
         session.send("\r")  # collapse it from the keyboard
@@ -2077,6 +2134,7 @@ def main():
             test_terminal_restoration(root)
             test_scrollbars(root)
             test_diff_affordances(root)
+            test_diff_gutters(root)
             test_focus_selection(root)
             test_diff_dir_collapse(root)
             test_search(repo)

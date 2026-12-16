@@ -7,6 +7,7 @@
 typedef struct {
     int colors_ready;
     int diff_bg_custom;
+    int diff_accents;
     int selection_custom;
     int diff_light_theme;
 } PgTheme;
@@ -17,9 +18,7 @@ typedef struct {
 #define PG_PAIR_ADD 4
 #define PG_PAIR_WARN 5
 #define PG_PAIR_SYNTAX_TYPE 6
-/* Diff line backgrounds: custom-mode pairs 10..19 (plain, keyword, string,
- * number, type for add then delete); basic-mode pairs 10 (add) and 11
- * (delete) with black foregrounds. Custom colors 8/9 are the dark tints. */
+/* Each tinted background has five syntax foregrounds. */
 #define PG_PAIR_ADD_BG_PLAIN 10
 #define PG_PAIR_ADD_BG_KEYWORD 11
 #define PG_PAIR_ADD_BG_STRING 12
@@ -30,7 +29,6 @@ typedef struct {
 #define PG_PAIR_DEL_BG_STRING 17
 #define PG_PAIR_DEL_BG_NUMBER 18
 #define PG_PAIR_DEL_BG_TYPE 19
-#define PG_PAIR_DEL_BG_BASIC 11
 #define PG_COLOR_ADD_BG 16
 #define PG_COLOR_DEL_BG 17
 #define PG_COLOR_FG_PLAIN 18
@@ -48,6 +46,17 @@ typedef struct {
 #define PG_COLOR_SELECT_FG 25
 #define PG_COLOR_SELECT_META 26
 #define PG_COLOR_GRAPH_LOG 27
+#define PG_COLOR_HUNK_BG 28
+#define PG_COLOR_MISSING_BG 29
+#define PG_COLOR_INSERT 30
+#define PG_COLOR_REMOVE 31
+#define PG_PAIR_HUNK 25
+#define PG_PAIR_HUNK_MARK 26
+#define PG_PAIR_HUNK_OLD 27
+#define PG_PAIR_HUNK_NEW 28
+#define PG_PAIR_MISSING 29
+#define PG_PAIR_INSERT 30
+#define PG_PAIR_REMOVE 31
 #define PG_DIFF_BG_NORMAL 0
 #define PG_DIFF_BG_ADD 1
 #define PG_DIFF_BG_DELETE 2

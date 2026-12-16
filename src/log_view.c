@@ -81,6 +81,12 @@ static void draw_commit_line1(const App *app, int y, const PgCommit *commit,
         return;
     }
     subject_budget = remaining - (int)hash_width - 2;
+    /* Narrow layouts drop the outer padding. Keep a gap beside the
+     * scrollbar if the subject still fits its eight-cell minimum. */
+    if (left == 1 && right == COLS - 1 && subject_budget > 8) {
+        right--;
+        subject_budget--;
+    }
     if (subject_budget >= 8) {
         draw_segment(y, x, subject_budget, commit->subject, base);
         draw_segment(y, right - (int)hash_width, (int)hash_width,

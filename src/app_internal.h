@@ -38,6 +38,7 @@ typedef struct {
     const char *dir;
     size_t dir_len;
     size_t group_count;
+    long long group_adds, group_dels;
 } PgDiffListRow;
 
 typedef struct {
@@ -103,6 +104,8 @@ typedef struct {
     size_t diff_row_count;
     size_t diff_row_cap;
     int diff_show_headers;
+    long long diff_total_adds;
+    long long diff_total_dels;
     char **diff_collapsed_dirs;
     size_t diff_collapsed_count;
     size_t diff_collapsed_cap;
