@@ -30,15 +30,24 @@ Press `1`, `2` or `3` to switch between views.
 
 ### Log · `prettygit log`
 
-![Commit history grouped by day, with the query parser refactor selected and branch and tag labels visible](docs/screenshots/log.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/log-dark.png">
+  <img alt="Commit history grouped by day, with the query parser refactor selected and branch and tag labels visible" src="docs/screenshots/log.png">
+</picture>
 
 ### Status · `prettygit status`
 
-![Working tree with a staged rename, five unstaged changes and three untracked entries](docs/screenshots/status.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/status-dark.png">
+  <img alt="Working tree with a staged rename, five unstaged changes and three untracked entries" src="docs/screenshots/status.png">
+</picture>
 
 ### Diff · `prettygit diff`
 
-![Side-by-side TypeScript diff highlighting the new result limit and changes to search term handling](docs/screenshots/diff.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/diff-dark.png">
+  <img alt="Side-by-side TypeScript diff highlighting the new result limit and changes to search term handling" src="docs/screenshots/diff.png">
+</picture>
 
 ## Usage (v0.5)
 
