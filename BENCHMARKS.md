@@ -1,6 +1,7 @@
 # PrettyGit benchmarks (measured)
 
-Measured 2026-12-15 on the development machine. Reproduce with:
+The v0.1–v0.5 results were recorded on 2026-12-15. The [v0.7 comparison](#v07-internal-consolidation)
+includes a separate hunk navigation benchmark. Run the standard suite with
 
 ```sh
 make release
@@ -98,7 +99,7 @@ Status model limits (enforced, fail visibly when exceeded): 16 MiB maximum
 (`src/status_query.h`, `src/status_model.h`). A file changed in both the
 index and the worktree is retained as two grouped entries.
 
-No targets were missed on this machine. Notes and limitations:
+### Limitations of the v0.1–v0.5 measurements
 
 - Viewer and Git RSS are measured separately. A process-tree peak was not
   captured because the Git child exits before the first frame renders;
@@ -107,3 +108,67 @@ No targets were missed on this machine. Notes and limitations:
 - Measurements are macOS/arm64 only. Linux ncursesw is detected at build
   time but was not benchmarked; do not compare sanitizer builds against
   these release numbers.
+
+## v0.7 Internal consolidation
+
+Median PageUp latency near the end of a 1,000-hunk patch fell from
+**22.29 ms to 1.66 ms**, below the 16 ms redraw target. Idle log RSS
+rose by 0.05 MiB. Each revision was benchmarked once on Darwin 23.6.0
+arm64 with Apple Clang 16.0.0, Git 2.39.5 and a stripped C17 release
+build (`-O2`). Small differences may reflect run-to-run variation.
+
+| Metric | Before (`80ef3d5`) | After (`a91858b`) |
+| --- | ---: | ---: |
+| PageUp near the end of the patch | 22.29 ms | 1.66 ms |
+| Stripped binary | 172,520 bytes | 156,824 bytes |
+| Log first frame, median (min–max) | 93.5 ms (67.6–99.2) | 92.6 ms (73.6–95.9) |
+| Idle log RSS, 500 commits | 2.17 MiB | 2.22 MiB |
+| Idle CPU over 2 s | 0.00% | 0.00% |
+| Log redraw with `j`, median (min) | 0.9 ms (0.6) | 0.7 ms (0.6) |
+| Log refresh with `r` including Git, median (min) | 64.6 ms (62.1) | 64.7 ms (60.2) |
+| Git peak RSS, separate first-page query | 5.19 MiB | 5.50 MiB |
+| Status RSS, 5,000 untracked files | 2.05 MiB | 2.09 MiB |
+| Status first frame | 43.5 ms | 43.4 ms |
+| Diff first frame with highlighting | 53.3 ms | 51.2 ms |
+| Diff first frame with `--no-highlight` | 52.8 ms | 51.8 ms |
+| Inspector first frame | 58.6 ms | 56.6 ms |
+| Inspector RSS | 1.72 MiB | 1.70 MiB |
+
+The standard suite used the 80×24 PTY and fixtures described above.
+Log timings and viewer RSS use seven samples each. Status, diff and
+inspector results are medians of three runs. Viewer and Git RSS were
+sampled separately. The combined process-tree peak remains unknown.
+
+The navigation test used a 160×30 PTY with a loaded, highlighted
+side-by-side TypeScript diff. It changed every twelfth line in a
+12,000-line file, jumped to the last hunk and timed seven PageUp
+keypresses. Latency measures time to the first output byte, including
+scheduling. Terminal painting time is outside this measurement.
+
+### Reproduce the comparison
+
+Run from the repository root. Both builds use the same benchmark scripts
+from `29a7258`, which introduced [hunks.py](benchmarks/hunks.py).
+The temporary directory retains both builds for inspection.
+
+```sh
+work=$(mktemp -d)
+git archive 29a7258 benchmarks | tar -x -C "$work"
+for rev in 80ef3d5 a91858b; do
+    mkdir "$work/$rev"
+    git archive "$rev" | tar -x -C "$work/$rev"
+    make -C "$work/$rev" release || exit 1
+    python3 "$work/benchmarks/bench.py" "$work/$rev/prettygit"
+    python3 "$work/benchmarks/hunks.py" "$work/$rev/prettygit"
+done
+```
+
+### Regression tests added in v0.7
+
+- [Unit tests](tests/test_prettygit.c) cover Git process cancellation
+  (`test_git_process`), replacement of an in-flight patch request
+  (`test_diff_worker`) and side-by-side row alignment around missing
+  final newlines (`test_diff_layout`).
+- [PTY integration tests](tests/integration.py) in `test_diff` check that
+  additions remain visible after a missing-newline marker and that the
+  first search can match text found only in the patch.

@@ -92,10 +92,9 @@ Acceptance criteria:
 - [x] Extract scrollbar and theme code.
 - [x] Isolate patch worker ownership and cleanup.
 - [x] Separate view rendering from navigation.
-- [x] Run regression and sanitizer checks and record comparable before/after release benchmarks under benchmarks/.
+- [x] Run regression and sanitizer checks and record comparable before/after release benchmarks in [BENCHMARKS.md](BENCHMARKS.md#v07-internal-consolidation).
 
-Release measurements on macOS arm64 are in the [baseline](benchmarks/v0.7-before.txt)
-and [final run](benchmarks/v0.7-after.txt). On the 1,000-hunk fixture, median
+On the 1,000-hunk fixture, median
 PageUp latency near the end of the patch fell from 22.29 ms to 1.66 ms.
 Idle log RSS rose from 2.17 to 2.22 MiB. These are single runs of each
 benchmark, with seven samples for both metrics.
