@@ -1,0 +1,49 @@
+# PrettyGit changelog
+
+These annotated tags identify development milestones. Tags v0.1.0 through
+v0.8.0 were assigned retrospectively. Historical binaries may report an
+older version, so use the tag and commit to identify a build.
+
+## v0.8.0 — UI polish
+
+- Group commits by local day by default. Press `d` to toggle headers.
+- Improve emoji rendering, light theme contrast, selection, scrollbars and
+  shortcut hints. Show totals for collapsed folders.
+- Highlight changes within paired lines. Distinguish hunk ranges, missing
+  rows and line numbers in unified and side-by-side diffs.
+
+## v0.7.0 — Internal consolidation
+
+- Reduce repeated work during hunk navigation and make worker cancellation
+  atomic. Separate Git queries, layout, rendering and navigation.
+- Fix searches that match only patch text and align missing-newline markers.
+
+## v0.6.0 — UI navigation and readability
+
+- Add draggable scrollbars, collapsible diff directories and clearer pane focus.
+- Improve path clipping, date headers, selection and inspector shortcuts.
+
+## v0.5.0 — Cross-file navigation
+
+- Navigate continuously between files in the diff pane while loading patches
+  on demand. Document supported commands and limits.
+
+## v0.4.0 — Commit inspector
+
+- Open a commit from the log or with `prettygit show`. Inspect its message,
+  copy its hash and review changes against the first parent.
+
+## v0.3.0 — Diff browser
+
+- Browse staged, working-tree and revision diffs with a file list, unified
+  and side-by-side layouts, syntax highlighting and on-demand patch loading.
+
+## v0.2.0 — Status
+
+- Display branch and upstream information with grouped, searchable staged,
+  unstaged, untracked and conflicted entries.
+
+## v0.1.0 — Native log
+
+- Browse a two-line, paginated history with search, an optional graph,
+  revision and path filters, and optional day grouping.

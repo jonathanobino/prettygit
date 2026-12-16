@@ -1,4 +1,109 @@
-# PrettyGit benchmarks (measured)
+# PrettyGit benchmarks
+
+## Milestone comparison
+
+[Full tables with median, P95 and IQR](benchmarks/history-v0.8.md) ·
+[Raw measurements and commit IDs](benchmarks/history-v0.8.json) ·
+[Changelog](CHANGELOG.md)
+
+![Median navigation time and viewer memory by milestone](benchmarks/history-v0.8.svg)
+
+### Median results
+
+| Measure | v0.1.0 | v0.2.0 | v0.3.0 | v0.4.0 | v0.5.0 | v0.6.0 | v0.7.0 | v0.8.0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Binary (bytes) | 70648 | 87336 | 139128 | 155944 | 155944 | 172520 | 156824 | 173992 |
+| Log startup (ms) | 26.12 | 28.90 | 57.36 | 59.53 | 57.16 | 58.23 | 56.63 | 26.13 |
+| Log RSS (MiB) | 2.02 | 2.11 | 2.08 | 2.17 | 2.17 | 2.17 | 2.09 | 2.17 |
+| Idle CPU (%) | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| Log j (ms) | 0.74 | 0.82 | 0.75 | 0.77 | 0.74 | 0.92 | 0.94 | 0.82 |
+| Disable grouping (ms) | 0.79 | 0.93 | 0.77 | 0.77 | 0.71 | 0.92 | 0.89 | 0.81 |
+| Local search (ms) | 3.11 | 4.37 | 3.73 | 3.66 | 4.41 | 5.75 | 5.78 | 5.32 |
+| End across pages (ms) | 85.94 | 87.77 | 87.53 | 87.78 | 88.30 | 87.44 | 87.52 | 88.20 |
+| Graph startup (ms) | 29.94 | 29.89 | 60.71 | 60.91 | 61.17 | 61.13 | 60.91 | 30.10 |
+| Graph RSS (MiB) | 2.09 | 2.11 | 2.16 | 2.17 | 2.16 | 2.17 | 2.16 | 2.18 |
+| Graph j (ms) | 0.23 | 0.22 | 0.23 | 0.24 | 0.24 | 0.30 | 0.31 | 0.22 |
+| Status startup (ms) | N/A | 14.13 | 48.40 | 48.32 | 48.22 | 48.53 | 48.35 | 14.48 |
+| Status RSS (MiB) | N/A | 2.25 | 2.28 | 2.30 | 2.30 | 2.30 | 2.19 | 2.19 |
+| Unified startup (ms) | N/A | N/A | 74.68 | 74.39 | 73.99 | 75.12 | 71.96 | 29.16 |
+| Unified RSS (MiB) | N/A | N/A | 2.95 | 2.97 | 2.97 | 2.94 | 2.92 | 3.06 |
+| Unified PageUp (ms) | N/A | N/A | 1.04 | 1.04 | 1.04 | 1.16 | 0.68 | 0.48 |
+| Unified startup, syntax off (ms) | N/A | N/A | 71.49 | 71.91 | 71.41 | 72.65 | 76.39 | 32.12 |
+| Unified RSS, syntax off (MiB) | N/A | N/A | 2.95 | 2.97 | 2.97 | 2.94 | 2.92 | 3.05 |
+| Unified PageUp, syntax off (ms) | N/A | N/A | 1.05 | 1.04 | 1.05 | 1.16 | 0.55 | 0.41 |
+| Side-by-side startup (ms) | N/A | N/A | 79.14 | 80.74 | 81.37 | 80.89 | 78.31 | 32.39 |
+| Side-by-side RSS (MiB) | N/A | N/A | 3.09 | 3.11 | 3.11 | 3.08 | 3.06 | 3.20 |
+| Side-by-side PageUp (ms) | N/A | N/A | 7.58 | 7.79 | 7.53 | 7.69 | 1.03 | 0.76 |
+| Inspector startup (ms) | N/A | N/A | N/A | 70.44 | 69.56 | 69.27 | 77.44 | 31.45 |
+| Inspector RSS (MiB) | N/A | N/A | N/A | 2.94 | 2.94 | 2.91 | 2.92 | 2.94 |
+
+### What changed
+
+- Side-by-side PageUp fell from 7.69 ms in v0.6 to 1.03 ms in v0.7
+  and 0.76 ms in v0.8. The earlier single-session slowdown did not
+  repeat here. This suite times one jump per fresh session, whereas the
+  original hunk benchmark timed seven consecutive jumps in one process.
+- From v0.7 to v0.8 median viewer RSS grew by 0.08 MiB in the log and
+  0.14 MiB in both highlighted diffs. The stripped executable grew by
+  17,168 bytes. These measurements do not identify a particular allocation.
+- The log opened about 30 ms sooner in v0.8. This is consistent with the
+  removal of a blocking 30 ms background-color probe. The PTY sends no
+  color response, so real terminals may show a smaller difference.
+- Across versions the highest measured P95 for side-by-side PageUp was
+  8.59 ms, within the 16 ms redraw target. End loads additional history
+  from Git and took 88.20 ms at the median in v0.8.
+
+### Reproduce the historical run
+
+From a checkout containing the trusted local annotated tags `v0.1.0` through
+`v0.8.0`, run the same scripts from this checkout for all builds. The runner
+executes each tag's Makefile in a temporary directory. It leaves the working
+tree and its executable alone. Choose a new output filename for each run.
+
+```sh
+python3 benchmarks/history.py /tmp/prettygit-run.json
+python3 benchmarks/report.py /tmp/prettygit-run.json
+```
+
+The second command writes Markdown and SVG beside the JSON. Python 3.8+,
+Git, Make, a C17 compiler, ncurses, tar, ps and /usr/bin/time are required.
+Older runs used different methods. Compare versions within one run.
+
+### Shared protocol
+
+- Apple Clang 16.0.0, Git 2.39.5, Darwin 23.6.0 arm64. Release builds use
+  `cc -std=c17 -O2 -g -Wall -Wextra` and strip the linked executable.
+  Reported tags identify source revisions even if the embedded version differs.
+- Three warm-up rounds, then 20 measured rounds in alternating forward and
+  reverse order. Each scenario starts a fresh process in an xterm-256color
+  PTY, using the same fixtures, UTC and a UTF-8 locale. Keys in one scenario
+  share a session. No integration suite runs in parallel.
+- Startup includes process launch through the first expected subject, path
+  or code marker. Movement and PageUp run to the first response byte. Search,
+  grouping and paging run to an expected result or status. These times include
+  PTY scheduling and exclude terminal painting. They do not isolate internal
+  rendering time or simulate continuous trackpad scrolling.
+- Log and graph use 80×24, 620 commits, 500 initially loaded, explicit
+  `--group-by-day` on every tag. The log sequence moves down, disables grouping,
+  searches for commit 400, clears the query and jumps to the oldest commit
+  (10,000-character subject). The graph uses the same linear history.
+- Status uses 5,000 untracked files. Diff uses 1,000 changes spaced 12 lines
+  apart in a 12,000-line TypeScript file. PageUp follows a jump to the last
+  hunk. Unified runs at 100×30 with syntax on and off, side-by-side at 160×30
+  with syntax on. The inspector opens the root commit containing that file.
+- Each launch checks expected content and a clean exit with terminal
+  restoration. A missing marker, timeout or failed process stops the run.
+  N/A means the view had not shipped yet.
+- Viewer RSS is sampled with ps after startup and 15 ms of quiet. CPU uses
+  the change in ps process time over 250 ms, so small values can round to
+  zero. Git peak RSS is measured separately once per round with /usr/bin/time
+  on the equivalent log query. It is shared across versions. No process-tree
+  peak was measured.
+- P95 is the 19th sorted value out of 20. IQR is the difference between
+  the interpolated 75th and 25th percentiles. Binary size is measured once.
+  Treat small differences and tail estimates cautiously.
+
+## Earlier measurements
 
 The v0.1–v0.5 results were recorded on 2026-12-15. The [v0.7 comparison](#v07-internal-consolidation)
 includes a separate hunk navigation benchmark. The [v0.8 comparison](#v08-ui-polish)

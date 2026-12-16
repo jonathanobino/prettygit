@@ -100,13 +100,13 @@ def set_winsize(fd, cols, lines):
 
 
 class PtyRun:
-    def __init__(self, cwd, args=()):
+    def __init__(self, cwd, args=(), *, binary=None, cols=80, lines=24):
         self.master, self.slave = pty.openpty()
-        set_winsize(self.slave, 80, 24)
+        set_winsize(self.slave, cols, lines)
         env = dict(os.environ)
         env.update({"TERM": "xterm-256color", "LANG": "en_US.UTF-8"})
         self.proc = subprocess.Popen(
-            [BIN] + list(args),
+            [binary or BIN] + list(args),
             cwd=cwd,
             stdin=self.slave,
             stdout=self.slave,

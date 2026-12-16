@@ -2,6 +2,13 @@
 
 Each milestone is independently usable and verified. Do not implement later milestones until requested. Acceptance criteria are requirements, not completed work. See SPEC.md for detailed behavior and proposed budgets.
 
+### Closing a milestone
+
+1. Run the functional tests and sanitizer checks on the candidate commit.
+2. Compare its release build with the previous tags using the [shared benchmark protocol](BENCHMARKS.md#shared-protocol). For v0.9, append `--candidate HEAD` to the history command. Review the medians, P95 and spread, investigate regressions and report any missed targets.
+3. Record the results, update this roadmap and [CHANGELOG.md](CHANGELOG.md), then commit the documentation. Remeasure affected scenarios if the executable changes.
+4. Create an annotated `vMAJOR.MINOR.PATCH` tag on the closing commit. Keep existing tags immutable.
+
 ## v0.1 — Native log MVP
 
 Deliver a small executable using C17, ncurses, Make and Git CLI. Reproduce the validated Zsh log UX, with two lines per commit and optional day grouping. Establish resource measurements before adding more views.
@@ -127,7 +134,8 @@ Acceptance criteria:
 - [ ] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
 - [ ] Add a README quick start with prerequisites, build, install, first run, uninstall and known limitations. Verify the instructions from a fresh clone and align the landing page.
 - [ ] Refresh light and dark screenshots of log, status and diff using the sample repository and the updated footer.
-- [ ] Summarize completed milestones in `CHANGELOG.md`. Document contribution and testing steps in `CONTRIBUTING.md` and private vulnerability reporting in `SECURITY.md`.
+- [x] Summarize completed milestones in `CHANGELOG.md`.
+- [ ] Document contribution and testing steps in `CONTRIBUTING.md` and private vulnerability reporting in `SECURITY.md`.
 - [ ] Make the repository public as a development preview. Verify anonymous access to the repository, documentation and screenshots.
 
 ## v1.0 — First stable release
