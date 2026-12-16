@@ -64,7 +64,7 @@ Use the current repository/worktree from Git discovery, including invocation fro
 | ? | Context-aware help |
 | q | Exit |
 
-Keep the visible selection and scroll position stable across resize and refresh when the item still exists. Do not refresh unrelated views on every action. Use keyboard equivalents for all mouse actions; handle terminal mouse support differences gracefully. Footer shows relevant shortcuts, errors and loading states without covering content.
+Keep the visible selection and scroll position stable across resize and refresh when the item still exists. Do not refresh unrelated views on every action. Use keyboard equivalents for all mouse actions; handle terminal mouse support differences gracefully. The footer highlights keys separately from their descriptions. Show only complete shortcuts that fit after the search prompt, status or loading message. Errors take the full footer row.
 
 Use terminal-default background, limited semantic colors (add/delete/selection/metadata), and readable monochrome fallbacks. No mandatory borders or decorative panels. Do not emit untrusted terminal control sequences from repository content. Sanitize control characters before rendering, without altering paths passed to Git.
 

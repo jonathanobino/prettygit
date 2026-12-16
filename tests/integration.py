@@ -534,12 +534,54 @@ def local_date(ts):
     return time.strftime("%b %d, %Y", time.localtime(ts))
 
 
+def without_styles(output):
+    return re.sub(rb"\x1b(?:\(B|\[[0-9;]*m)", b"", output)
+
+
+def test_footer(repo):
+    for env in ({"COLORFGBG": "0;15"}, {"COLORFGBG": "15;0"}, {"TERM": "xterm"}):
+        session = PtySession([], repo, env_extra=env)
+        try:
+            session.read_until("quit")
+            output = session.output
+            check(re.search(rb"\x1b\[(?:0;)?1m(?:\x1b\[[0-9;]*m)*j/k"
+                            rb"(?:\x1b(?:\(B|\[[0-9;]*m))+ move", output),
+                  "footer emphasizes the key separately from its action")
+            plain = without_styles(output)
+            check(b"? help" in plain and b"q quit" in plain,
+                  "80-column log shows help and quit")
+            session.quit()
+        finally:
+            session.close()
+
+    session = PtySession([], repo, cols=20)
+    try:
+        session.drain()
+        session.output = b""
+        session.send("d")
+        check(session.read_until("Day grouping off"), "narrow footer keeps status")
+        session.drain()
+        check(b"?" not in without_styles(session.output).split(b"Day grouping off")[-1],
+              "no partial help hint after a transient message")
+        session.output = b""
+        session.send("/fe")
+        session.drain()
+        check(b"/fe" in without_styles(session.output) and b"cancel" not in session.output,
+              "narrow footer prioritizes search input over shortcuts")
+        session.send("\x1b")
+        session.quit()
+    finally:
+        session.close()
+
+
 def test_day_grouping(repo):
     # Fixture timestamps are author == committer; newest HEAD commit is
     # "add src/code.txt" at 1700000000 + 18900.
     newest_date = local_date(1700000000 + 18900)
 
-    session = PtySession([], repo)
+    # At 42 columns help only fits after the transient message, so
+    # ncurses must emit it instead of reusing the normal footer suffix.
+    session = PtySession([], repo, cols=42)
     try:
         check(session.read_until("merge feature branch"),
               "grouping view loads")
@@ -551,7 +593,7 @@ def test_day_grouping(repo):
         chunk = session.drain(0.7)
         check(b"Day grouping off" in chunk and DATE_RE.search(chunk) is None,
               "d hides date headers")
-        check(b"? help" in chunk,
+        check(b"? help" in without_styles(chunk),
               "footer keeps hints beside transient status")
         session.output = b""
         session.send("d")
@@ -1377,17 +1419,20 @@ def test_inspector(root):
     try:
         check(session.read_until("subject here"), "inspector shows subject")
         session.drain(0.4)
-        check(b"m message" in session.output and
-              b"y copy hash" in session.output and
-              b"Esc back" in session.output,
+        plain = without_styles(session.output)
+        check(b"m message" in plain and
+              b"y copy hash" in plain and
+              b"Esc back" in plain,
               "inspector footer hints mention m/y/Esc")
         session.output = b""
         session.send("m")
         check(session.read_until("body marker line"),
               "m shows the full commit message")
-        check(b"m diff" in session.output and
-              b"j/k scroll message" in session.output and
-              b"Esc back" in session.output,
+        session.drain(0.2)
+        plain = without_styles(session.output)
+        check(b"m diff" in plain and
+              b"j/k scroll message" in plain and
+              b"Esc back" in plain,
               "message-mode footer hints mention m/scroll/Esc")
         session.output = b""
         session.send("m")
@@ -2179,6 +2224,7 @@ def main():
         if not QUICK:
             test_scope(repo)
             test_graph(repo)
+            test_footer(repo)
             test_day_grouping(repo)
             test_status(root)
             test_status_upstream_and_states(root)

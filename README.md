@@ -118,9 +118,13 @@ header.
 | `d` | Toggle day grouping (Today/Yesterday/Dec 15, 2026 headers, display only) |
 | `m` | Open the selected commit's full message (log only; `m` toggles it in the inspector) |
 | `r` | Refresh from local Git state (never fetches) |
-| `?` | Help |
+| `?` | Toggle help (Esc also closes it) |
 | `1` / `2` / `3` | Switch to log / status / diff view |
 | `q` | Quit (terminal state is restored) |
+
+The footer highlights shortcut keys in bold. It shows only the shortcuts
+that fit, giving search and status messages priority. Press `?` for the
+full list in the current view. Use `j`/`k` to scroll help or `b`/Space to page.
 
 In the status view, entries are grouped as Conflicted, Staged, Unstaged and
 Untracked (a file with both kinds of changes appears in both groups).

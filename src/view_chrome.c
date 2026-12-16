@@ -40,11 +40,11 @@ static const char *const help_lines_log[] = {
     "  2                       Status",
     "  3                       Diff",
     "",
-    "  ?                       This help",
+    "  ?                       Toggle help (Esc closes it)",
     "  q                       Quit",
     "",
     "Scope and limits",
-    "  Default: all refs, newest first, graph off.",
+    "  Default: all refs, newest first, graph off, day grouping on.",
     "  A revision restricts the scope; --all unions all refs.",
     "  Loads 500 commits at a time; keeps at most 4 pages (2000 commits).",
     "  Further history loads on demand unless -n limits it.",
@@ -81,7 +81,7 @@ static const char *const help_lines_status[] = {
     "  2                       Status",
     "  3                       Diff",
     "",
-    "  ?                       This help",
+    "  ?                       Toggle help (Esc closes it)",
     "  q                       Quit",
     "",
     "Scope and limits",
@@ -125,7 +125,7 @@ static const char *const help_lines_diff[] = {
     "  n / N                   Next / previous match (or hunk in diff)",
     "  Esc                     Cancel search / clear query",
     "  1 / 2 / 3               Log / status / diff views",
-    "  ?                       This help",
+    "  ?                       Toggle help (Esc closes it)",
     "  q                       Quit",
     "",
     "Scope and limits",
@@ -151,7 +151,8 @@ static const char *const help_lines_inspector[] = {
     "  + / -                   Widen / narrow the file list",
     "  H / h                   Toggle syntax highlighting",
     "  Left / Right            Scroll long lines horizontally",
-    "  PgUp / PgDn, [ / ]      Previous / next hunk",
+    "  PgUp / PgDn             Page files or jump between diff hunks",
+    "  [ / ]                   Previous / next hunk in the diff pane",
     "  j / k, b / Space        Scroll the focused pane",
     "  r                       Refresh files and patch from Git",
     "",
@@ -159,7 +160,7 @@ static const char *const help_lines_inspector[] = {
     "  /                       Search loaded files and the current patch",
     "  n / N                   Next / previous match",
     "  1 / 2 / 3               Log / status / diff views",
-    "  ?                       This help",
+    "  ?                       Toggle help (Esc closes it)",
     "  q                       Quit",
     "",
     "Merges diff against the first parent; root commits against the",
@@ -168,22 +169,64 @@ static const char *const help_lines_inspector[] = {
     "PrettyGit is read-only: it never writes repository files, index or refs.",
 };
 
+typedef struct {
+    const char *key;
+    const char *action;
+} FooterHint;
+
+static int draw_hints(int y, int x, const FooterHint *hints, attr_t key_attr,
+                      attr_t description)
+{
+    for (; hints->key; hints++) {
+        /* Only static ASCII labels here. Leave out incomplete shortcuts. */
+        int start = x ? x + 2 : 0;
+        int width = (int)(strlen(hints->key) + 1 + strlen(hints->action));
+
+        if (start + width > COLS) {
+            continue;
+        }
+        x = draw_segment(y, start, COLS - start, hints->key, key_attr);
+        x = draw_segment(y, x + 1, COLS - x - 1, hints->action, description);
+    }
+    return x;
+}
+
 void draw_footer(App *app)
 {
-    int y;
-    attr_t attr;
+    static const FooterHint common[] = {
+        {"?", "help"}, {"q", "quit"}, {NULL, NULL}
+    };
+    static const FooterHint help[] = {
+        {"j/k", "scroll"}, {"Esc", "back"}, {"q", "quit"}, {NULL, NULL}
+    };
+    static const FooterHint search[] = {
+        {"n/N", "match"}, {"Esc", "clear"}, {NULL, NULL}
+    };
+    static const FooterHint navigate[] = {
+        {"j/k", "move"}, {"/", "search"}, {"PgUp/PgDn", "page"},
+        {NULL, NULL}
+    };
+    static const FooterHint log[] = {
+        {"m", "message"}, {"g", "graph"}, {"d", "days"}, {NULL, NULL}
+    };
+    static const FooterHint inspector[] = {
+        {"m", "message"}, {"y", "copy hash"}, {"Esc", "back"}, {NULL, NULL}
+    };
+    static const FooterHint message[] = {
+        {"m", "diff"}, {"j/k", "scroll message"}, {"PgUp/PgDn", "page"},
+        {"y", "copy hash"}, {"Esc", "back"}, {NULL, NULL}
+    };
+    int y = LINES - 1;
+    int x = 0;
+    attr_t key = A_BOLD;
+    attr_t attr = app->theme.diff_light_theme ? muted_light_attr(&app->theme)
+                                              : A_DIM;
 
     if (LINES <= 0 || COLS <= 0) {
         return;
     }
-    y = LINES - 1;
-    if (app->status_message && app->status_is_error) {
-        attr = app->theme.colors_ready ? pair_attr(&app->theme, PG_PAIR_ERROR)
-                                 : (attr_t)A_REVERSE;
-    } else {
-        attr = app->theme.diff_light_theme
-                   ? muted_light_attr(&app->theme)
-                   : A_DIM;
+    if (app->theme.selection_custom) {
+        key |= pair_attr(&app->theme, PG_PAIR_HASH);
     }
     fill_line(y, COLS, attr);
     if (app->search_editing) {
@@ -193,90 +236,74 @@ void draw_footer(App *app)
                             : app->view == PG_VIEW_STATUS
                                   ? "loaded status entries"
                                   : "loaded metadata";
-        char *prompt = dup_printf("/%s (%s)  Esc cancel", app->edit_buffer,
-                                  scope);
-        draw_segment(y, 0, COLS, prompt, attr);
+        char *prompt = dup_printf("/%s (%s)", app->edit_buffer, scope);
+        x = draw_segment(y, 0, COLS, prompt, A_NORMAL);
         free(prompt);
-    } else if (app->help_mode) {
-        draw_segment(y, 0, COLS, "Help - j/k scroll - Esc back - q quit",
-                     attr);
-    } else if (app->status_message) {
+        draw_hints(y, x, (FooterHint[]){{"Esc", "cancel"}, {NULL, NULL}},
+                   key, attr);
+        return;
+    }
+    if (app->help_mode) {
+        x = draw_segment(y, 0, COLS, "Help", A_BOLD);
+        draw_hints(y, x, help, key, attr);
+        return;
+    }
+    if (app->status_message) {
         if (app->status_is_error) {
+            attr = app->theme.colors_ready ? pair_attr(&app->theme, PG_PAIR_ERROR)
+                                           : (attr_t)A_REVERSE;
+            fill_line(y, COLS, attr);
             draw_segment(y, 0, COLS, app->status_message, attr);
-        } else {
-            /* Transient info stays visible without hiding the
-             * persistent help/quit hints. */
-            int x = draw_segment(y, 0, COLS, app->status_message, attr);
-
-            if (x < COLS) {
-                draw_segment(y, x, COLS - x, " · ? help · q quit", attr);
-            }
+            return;
         }
+        x = draw_segment(y, 0, COLS, app->status_message, A_NORMAL);
     } else if (app->confirmed_query) {
-        char *footer;
-        if (app->view == PG_VIEW_DIFF || app->view == PG_VIEW_INSPECTOR) {
-            footer = dup_printf(
-                "Search \"%s\": %zu in loaded diff - n/N - Esc clear - "
-                "? help - q",
-                app->confirmed_query, app->diff_match_count);
-        } else if (app->view == PG_VIEW_STATUS) {
-            footer = dup_printf(
-                "Search \"%s\": %zu in loaded status - n/N - Esc clear - "
-                "? help - q",
-                app->confirmed_query, app->status_match_count);
-        } else {
-            footer = dup_printf(
-                "Search \"%s\": %zu in loaded - n/N - Esc clear - ? help - q",
-                app->confirmed_query, app->match_count);
-        }
-        draw_segment(y, 0, COLS, footer, attr);
+        int diff = app->view == PG_VIEW_DIFF || app->view == PG_VIEW_INSPECTOR;
+        int status = app->view == PG_VIEW_STATUS;
+        char *footer = dup_printf("Search \"%s\": %zu in loaded%s",
+                                  app->confirmed_query,
+                                  diff ? app->diff_match_count
+                                  : status ? app->status_match_count
+                                           : app->match_count,
+                                  diff ? " diff" : status ? " status" : "");
+        x = draw_segment(y, 0, COLS, footer, A_NORMAL);
         free(footer);
-    } else if (app->view == PG_VIEW_STATUS) {
-        draw_segment(y, 0, COLS,
-                     "j/k navigate - PgUp/PgDn page - / search - Enter "
-                     "group - r refresh - ? help - q quit",
-                     attr);
+        x = draw_hints(y, x, search, key, attr);
+    } else if (app->view == PG_VIEW_INSPECTOR && app->message_mode) {
+        x = draw_segment(y, 0, COLS, "[Message]", A_BOLD);
+        x = draw_hints(y, x, message, key, attr);
     } else if (app->view == PG_VIEW_DIFF || app->view == PG_VIEW_INSPECTOR) {
-        int sidebar_w;
-        int diff_x;
-        int diff_w;
-        int tree_visible;
-        int sbs;
-        int focus_x;
-        diff_geometry(app, &sidebar_w, &diff_x, &diff_w, &tree_visible, &sbs);
-        focus_x = draw_segment(
-            y, 0, COLS,
-            app->view == PG_VIEW_INSPECTOR && app->message_mode
-                ? "[Message] "
-                : tree_visible && app->diff_focus_file ? "[Files] "
-                                                       : "[Diff] ",
-            (attr_t)A_BOLD);
-        if (focus_x < COLS) {
-            const char *hints =
-                app->view == PG_VIEW_INSPECTOR && app->message_mode
-                    ? "m diff - j/k scroll message - PgUp/PgDn page - "
-                      "y copy hash - Esc back - ? help - q quit"
-                    : app->view == PG_VIEW_INSPECTOR
-                          ? "m message - y copy hash - Esc back - "
-                            "Tab pane - j/k move - PgDn hunk - s layout - "
-                            "t tree - H highlight - r refresh - ? help - "
-                            "q quit"
-                          : "Tab pane - j/k move - PgDn hunk - s layout - "
-                            "t tree - H highlight - r refresh - ? help - "
-                            "q quit";
+        int sidebar_w, diff_x, diff_w, tree_visible, sbs;
+        int files;
 
-            draw_segment(y, focus_x, COLS - focus_x, hints, attr);
+        diff_geometry(app, &sidebar_w, &diff_x, &diff_w, &tree_visible, &sbs);
+        files = tree_visible && app->diff_focus_file;
+        x = draw_segment(y, 0, COLS, files ? "[Files]" : "[Diff]", A_BOLD);
+        if (app->view == PG_VIEW_INSPECTOR) {
+            x = draw_hints(y, x, inspector, key, attr);
         }
-    } else if (app->options.graph) {
-        draw_segment(y, 0, COLS,
-                     "graph on - j/k navigate - PgUp/PgDn page - / search "
-                     "- m message - g graph - r refresh - ? help - q quit",
-                     attr);
+        const FooterHint diff[] = {
+            {"Tab", "pane"}, {"j/k", "move"}, {"PgDn", files ? "page" : "hunk"},
+            {"s", "layout"}, {"t", "tree"}, {"H", "highlight"}, {NULL, NULL}
+        };
+        x = draw_hints(y, x, diff, key, attr);
     } else {
-        draw_segment(y, 0, COLS,
-                     "j/k navigate - PgUp/PgDn page - / search - m message - "
-                     "g graph - r refresh - ? help - q quit",
-                     attr);
+        if (app->view == PG_VIEW_LOG && app->options.graph) {
+            x = draw_segment(y, 0, COLS, "graph on", attr);
+        }
+        x = draw_hints(y, x, navigate, key, attr);
+        if (app->view == PG_VIEW_STATUS) {
+            const FooterHint status[] = {{"Enter", "open/toggle"}, {NULL, NULL}};
+            x = draw_hints(y, x, status, key, attr);
+        } else {
+            x = draw_hints(y, x, log, key, attr);
+        }
+    }
+    x = draw_hints(y, x, common, key, attr);
+    if (!app->status_message && !app->confirmed_query &&
+        !(app->view == PG_VIEW_INSPECTOR && app->message_mode)) {
+        draw_hints(y, x, (FooterHint[]){{"r", "refresh"}, {NULL, NULL}},
+                   key, attr);
     }
 }
 
