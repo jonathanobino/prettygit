@@ -25,6 +25,15 @@ char *pg_text_clip(const char *input, size_t max_width);
 char *pg_text_clip_offset(const char *input, size_t offset_width,
                           size_t max_width);
 
+/* Half-open byte range. Clipping maps it into the sanitized output,
+ * excluding any padding or ellipsis added by the viewport. */
+typedef struct {
+    size_t start, end;
+} PgTextSpan;
+
+char *pg_text_clip_span(const char *input, size_t offset_width,
+                        size_t max_width, PgTextSpan *span);
+
 /* Convert a (valid UTF-8) string to a wide string, locale independently.
  * Invalid bytes become L'?'. Returns newly allocated buffer or NULL. */
 wchar_t *pg_text_to_wide(const char *input);

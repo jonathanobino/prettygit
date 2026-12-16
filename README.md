@@ -149,6 +149,14 @@ only the selected file's patch is loaded at a time.
 A thin divider separates the sidebar from the patch. In side-by-side
 mode both number columns have the same width. A subtle background marks
 missing lines, with a dim dot on terminals without custom colors.
+
+In both layouts, PrettyGit pairs deletions and additions by position
+within each change block. A stronger tint or underline marks the span
+between the common prefix and suffix, even with syntax highlighting off.
+Separate edits on one line share a single span. Unpaired lines, pairs
+with a line over 4 KiB and blocks over 128 patch rows retain whole-line
+styling. Only visible rows are compared.
+
 Left/Right scrolls only lines wider than the viewport. The sidebar
 aligns nonzero addition and deletion counts and hides them when the
 basename needs the space. Press `?` for the full list of shortcuts.

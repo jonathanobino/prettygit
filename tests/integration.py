@@ -1086,7 +1086,8 @@ def test_diff(root):
 
     session = PtySession(["diff", "--", "nonl.txt"], repo, cols=160)
     try:
-        check(session.read_until("two changed"),
+        check(session.read_until("changed") and
+              b"two changed" in re.sub(rb"\x1b(?:\(B|\[[0-9;]*m)", b"", session.output),
               "side-by-side keeps additions after a no-newline marker")
         check(b"No newline at end of file" in session.output,
               "side-by-side annotates the old line")
@@ -1437,7 +1438,8 @@ def test_continuous_nav(root):
               "scrolling past the end moves to the next file")
         session.output = b""
         session.send("\x1b[F")  # End: last file, bottom
-        check(session.read_until("nested changed"),
+        check(session.read_until("changed") and
+              b"nested changed" in re.sub(rb"\x1b(?:\(B|\[[0-9;]*m)", b"", session.output),
               "End goes to the bottom of the last file")
         session.output = b""
         session.send("\x1b[H")  # Home: first file, top
@@ -1815,6 +1817,31 @@ def test_diff_affordances(root):
         session.close()
 
 
+def test_inline_changes(root):
+    path = os.path.join(root, "inline")
+    os.makedirs(path)
+    git(path, "init", "-q")
+    filename = os.path.join(path, "demo.ts")
+    with open(filename, "w") as handle:
+        handle.write('const x = "before OLD after";\n')
+    git(path, "add", "demo.ts")
+    with open(filename, "w") as handle:
+        handle.write('const x = "before NEW after";\n')
+    for cols, args, colors in [(100, [], "15;0"), (160, ["--no-highlight"], "0;15")]:
+        session = PtySession(["diff"] + args, path, cols=cols,
+                             env_extra={"COLORFGBG": colors})
+        try:
+            check(session.read_until("NEW"), "paired lines render at %d columns" % cols)
+            session.drain(0.1)
+            check(b"48;5;33mOLD" in session.output and
+                  b"48;5;32mNEW" in session.output and
+                  b"48;5;16m after" in session.output,
+                  "only the replacement gets stronger tints at %d columns" % cols)
+            session.quit()
+        finally:
+            session.close()
+
+
 def test_diff_gutters(root):
     path = os.path.join(root, "diff-gutters")
     os.makedirs(path)
@@ -2165,6 +2192,7 @@ def main():
             test_terminal_restoration(root)
             test_scrollbars(root)
             test_diff_affordances(root)
+            test_inline_changes(root)
             test_diff_gutters(root)
             test_focus_selection(root)
             test_diff_dir_collapse(root)

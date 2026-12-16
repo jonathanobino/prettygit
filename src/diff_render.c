@@ -47,54 +47,75 @@ static size_t diff_line_hscroll_offset(const App *app, const char *text,
     return offset > max_offset ? max_offset : offset;
 }
 
-/* Draw one line's text with syntax tokens over plain segments. `text` is
- * the full stored line; drawing is clipped to `budget` cells. */
-static int draw_highlighted_text(const App *app, int y, int x, int budget,
-                                 const char *text, PgLexState *state_before,
-                                 attr_t plain_attr, int bg)
+static int diff_highlight_active(const App *app)
 {
-    char *clipped = pg_text_clip_offset(
-        text, diff_line_hscroll_offset(app, text, budget),
-        budget > 0 ? (size_t)budget : 0);
-    PgToken tokens[PG_HIGHLIGHT_MAX_TOKENS_PER_LINE];
-    PgLexState state_copy = *state_before;
-    size_t token_count;
-    size_t cursor = 0;
-    size_t i;
-    int cur_x = x;
+    return app->diff_highlight && app->diff_lang != PG_LANG_PLAIN &&
+           app->diff_patch_loaded;
+}
 
-    if (!clipped) {
+/* Intersect syntax runs and the changed span after viewport clipping.
+ * Split the local copy in place so the patch and token offsets stay intact. */
+static int draw_diff_text(const App *app, int y, int x, int budget,
+                          const PgDiffHunk *hunk, const PgDiffLine *line,
+                          PgLexState before, attr_t plain, int bg)
+{
+    PgToken tokens[PG_HIGHLIGHT_MAX_TOKENS_PER_LINE];
+    size_t count = 0, token = 0, pos = 0;
+    int cur_x = x;
+    int highlight = diff_highlight_active(app) && line->kind != PG_DIFF_LINE_MARKER;
+    PgTextSpan change = {0};
+
+    if (budget <= 0) {
         return x;
     }
-    token_count = pg_highlight_line(clipped, app->diff_lang, &state_copy,
-                                    tokens, PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
-    for (i = 0; i < token_count; i++) {
-        if (tokens[i].start > cursor) {
-            char *segment = strndup(clipped + cursor,
-                                          tokens[i].start - cursor);
-            if (segment) {
-                cur_x = draw_segment(y, cur_x, budget - (cur_x - x), segment,
-                                     plain_attr);
-                free(segment);
+    if (hunk && bg != PG_DIFF_BG_NORMAL) {
+        change = pg_diff_change_span(&app->diff_patch, hunk, line);
+    }
+    size_t offset = diff_line_hscroll_offset(app, line->text, budget);
+    if (!highlight && change.start == change.end) {
+        return draw_segment_offset(y, x, budget, line->text, plain, offset);
+    }
+    char *text = pg_text_clip_span(line->text, offset, (size_t)budget, &change);
+    if (!text) {
+        return x;
+    }
+    size_t len = strlen(text);
+    if (highlight) {
+        count = pg_highlight_line(text, app->diff_lang, &before, tokens,
+                                  PG_HIGHLIGHT_MAX_TOKENS_PER_LINE);
+    }
+    while (pos < len && cur_x - x < budget) {
+        size_t end = len;
+        attr_t attr = plain;
+
+        while (token < count && tokens[token].end <= pos) {
+            token++;
+        }
+        if (token < count) {
+            if (pos < tokens[token].start) {
+                end = tokens[token].start;
+            } else {
+                end = tokens[token].end;
+                attr = syntax_token_attr(&app->theme, tokens[token].kind, plain, bg);
             }
         }
-        if (tokens[i].end > tokens[i].start) {
-            char *segment = strndup(clipped + tokens[i].start,
-                                          tokens[i].end - tokens[i].start);
-            if (segment) {
-                cur_x = draw_segment(
-                    y, cur_x, budget - (cur_x - x), segment,
-                    syntax_token_attr(&app->theme, tokens[i].kind, plain_attr, bg));
-                free(segment);
+        if (pos < change.start) {
+            if (change.start < end) {
+                end = change.start;
+            }
+        } else if (pos < change.end) {
+            attr = inline_change_attr(&app->theme, attr);
+            if (change.end < end) {
+                end = change.end;
             }
         }
-        cursor = tokens[i].end;
+        char saved = text[end];
+        text[end] = '\0';
+        cur_x = draw_segment(y, cur_x, budget - (cur_x - x), text + pos, attr);
+        text[end] = saved;
+        pos = end;
     }
-    if (cursor < strlen(clipped)) {
-        cur_x = draw_segment(y, cur_x, budget - (cur_x - x), clipped + cursor,
-                             plain_attr);
-    }
-    free(clipped);
+    free(text);
     return cur_x;
 }
 
@@ -124,12 +145,6 @@ static void lex_advance_discard(const App *app, const char *text,
         (void)pg_highlight_line(text, app->diff_lang, state, discard,
                                 sizeof(discard) / sizeof(discard[0]));
     }
-}
-
-static int diff_highlight_active(const App *app)
-{
-    return app->diff_highlight && app->diff_lang != PG_LANG_PLAIN &&
-           app->diff_patch_loaded;
 }
 
 static attr_t change_attr(const PgTheme *theme, int added)
@@ -255,15 +270,8 @@ static void draw_diff_unified(const App *app, int pane_x, int pane_w, int visibl
                 x = draw_segment(y, x, pane_w - (x - pane_x), " ", 0);
                 x = draw_segment(y, x, pane_w - (x - pane_x), new_field, A_DIM);
                 x = draw_segment(y, x, pane_w - (x - pane_x), "  ", 0);
-                if (diff_highlight_active(app)) {
-                    draw_highlighted_text(app, y, x, text_budget, line->text,
-                                          &before, 0, PG_DIFF_BG_NORMAL);
-                } else {
-                    draw_segment_offset(
-                        y, x, text_budget, line->text, 0,
-                        diff_line_hscroll_offset(app, line->text,
-                                                 text_budget));
-                }
+                draw_diff_text(app, y, x, text_budget, NULL, line, before,
+                               0, PG_DIFF_BG_NORMAL);
                 y++;
             }
             display++;
@@ -352,16 +360,8 @@ static void draw_diff_unified(const App *app, int pane_x, int pane_w, int visibl
                     x++;
                     text_budget--;
                 }
-                if (diff_highlight_active(app) &&
-                    line->kind != PG_DIFF_LINE_MARKER) {
-                    draw_highlighted_text(app, y, x, text_budget, line->text,
-                                          &before, text_plain, bg);
-                } else {
-                    draw_segment_offset(
-                        y, x, text_budget, line->text, text_plain,
-                        diff_line_hscroll_offset(app, line->text,
-                                                 text_budget));
-                }
+                draw_diff_text(app, y, x, text_budget, hunk, line, before,
+                               text_plain, bg);
                 y++;
             }
             display++;
@@ -396,7 +396,7 @@ static void draw_diff_unified(const App *app, int pane_x, int pane_w, int visibl
 /* Draw one side-by-side cell (gutter + sign + text) at (y,x,width). */
 static int draw_sbs_side(const App *app, int y, int x, int width,
                          long long number, int num_width, char sign,
-                         const PgDiffLine *line, PgLexState *state_before,
+                         const PgDiffHunk *hunk, const PgDiffLine *line, PgLexState before,
                          attr_t plain, int bg)
 {
     char field[32];
@@ -428,20 +428,9 @@ static int draw_sbs_side(const App *app, int y, int x, int width,
         cur_x++;
         text_budget--;
     }
-    {
-        attr_t text_plain = diff_bg_plain_attr(&app->theme, bg, plain);
-        if (state_before && diff_highlight_active(app) &&
-            line->kind != PG_DIFF_LINE_MARKER) {
-            cur_x = draw_highlighted_text(app, y, cur_x, text_budget,
-                                          line->text, state_before,
-                                          text_plain, bg);
-        } else {
-            cur_x = draw_segment_offset(
-                y, cur_x, text_budget, line->text, text_plain,
-                diff_line_hscroll_offset(app, line->text, text_budget));
-        }
-    }
-    return cur_x;
+    attr_t text_plain = diff_bg_plain_attr(&app->theme, bg, plain);
+    return draw_diff_text(app, y, cur_x, text_budget, hunk, line, before,
+                          text_plain, bg);
 }
 
 static void draw_diff_sbs(const App *app, int pane_x, int pane_w, int visible)
@@ -550,7 +539,7 @@ static void draw_diff_sbs(const App *app, int pane_x, int pane_w, int visible)
                     }
                     old_end = draw_sbs_side(app, screen_y, pane_x, left_w,
                                             line->old_no, num_width, kind,
-                                            line, &before, plain, bg);
+                                            hunk, line, before, plain, bg);
                 }
             }
             if (kind != PG_DIFF_LINE_DELETE) {
@@ -564,7 +553,7 @@ static void draw_diff_sbs(const App *app, int pane_x, int pane_w, int visible)
                     }
                     new_end = draw_sbs_side(app, screen_y, right_x, right_w,
                                             line->new_no, num_width, kind,
-                                            line, &before, plain, bg);
+                                            hunk, line, before, plain, bg);
                 }
             }
             if (in_view) {

@@ -369,9 +369,11 @@ static size_t remaining_display_width(const unsigned char *s, size_t remaining)
     return width;
 }
 
-static char *clip_impl(const char *input, size_t offset_width,
-                       size_t max_width)
+char *pg_text_clip_span(const char *input, size_t offset_width,
+                        size_t max_width, PgTextSpan *span)
 {
+    PgTextSpan original = {0};
+    size_t cluster_start = 0;
     static const char ellipsis[] = "\xE2\x80\xA6"; /* U+2026 */
     struct buffer buf;
     const unsigned char *s;
@@ -381,6 +383,10 @@ static char *clip_impl(const char *input, size_t offset_width,
     size_t budget;
     int truncated = 0;
 
+    if (span) {
+        original = *span;
+        *span = (PgTextSpan){0};
+    }
     buf.data = NULL;
     buf.len = 0;
     buf.cap = 0;
@@ -452,6 +458,8 @@ static char *clip_impl(const char *input, size_t offset_width,
                 break;
             }
         }
+        size_t output_start = buf.len;
+        size_t source_start = (size_t)(s - (const unsigned char *)input);
         if (consumed < 0) {
             if (buffer_append(&buf, "?", 1) != 0) {
                 goto oom;
@@ -464,6 +472,20 @@ static char *clip_impl(const char *input, size_t offset_width,
             }
             s += consumed;
             remaining -= (size_t)consumed;
+        }
+        if (span) {
+            /* Keep combining marks and joined emoji with their base. */
+            if (cp_width && cp != 0xFE0F && cp != 0x20E3) {
+                cluster_start = output_start;
+            }
+            if (source_start >= original.start && source_start < original.end) {
+                if (!span->end) {
+                    span->start = cluster_start;
+                }
+                span->end = buf.len;
+            } else if (cluster_start < span->end) {
+                span->end = buf.len;
+            }
         }
         width += cp_width;
         /* A zero-width code point never truncates by itself, but anything
@@ -489,13 +511,13 @@ oom:
 
 char *pg_text_clip(const char *input, size_t max_width)
 {
-    return clip_impl(input, 0, max_width);
+    return pg_text_clip_span(input, 0, max_width, NULL);
 }
 
 char *pg_text_clip_offset(const char *input, size_t offset_width,
                           size_t max_width)
 {
-    return clip_impl(input, offset_width, max_width);
+    return pg_text_clip_span(input, offset_width, max_width, NULL);
 }
 
 wchar_t *pg_text_to_wide(const char *input)

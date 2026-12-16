@@ -95,6 +95,28 @@ void request_terminal_background(void)
     fflush(stdout);
 }
 
+/* Keep the same five syntax foregrounds on both levels of tint. */
+static int init_diff_pairs(short base, short background)
+{
+    return init_pair(base, PG_COLOR_FG_PLAIN, background) == OK &&
+           init_pair(base + 1, PG_COLOR_FG_KEYWORD, background) == OK &&
+           init_pair(base + 2, PG_COLOR_FG_STRING, background) == OK &&
+           init_pair(base + 3, PG_COLOR_FG_NUMBER, background) == OK &&
+           init_pair(base + 4, PG_COLOR_FG_TYPE, background) == OK;
+}
+
+attr_t inline_change_attr(const PgTheme *theme, attr_t attr)
+{
+    int pair = PAIR_NUMBER(attr);
+
+    if (theme->inline_colors && pair >= PG_PAIR_ADD_BG_PLAIN &&
+        pair <= PG_PAIR_DEL_BG_TYPE) {
+        return (attr & ~(attr_t)A_COLOR) |
+               pair_attr(theme, PG_PAIR_INLINE_ADD + pair - PG_PAIR_ADD_BG_PLAIN);
+    }
+    return attr | A_UNDERLINE;
+}
+
 void pg_theme_init(PgTheme *theme)
 {
     if (has_colors()) {
@@ -141,27 +163,17 @@ void pg_theme_init(PgTheme *theme)
                                        light ? 0 : 950, light ? 510 : 950,
                                        light ? 510 : 950) == OK;
             if (custom_ok) {
-                theme->diff_bg_custom = 1;
-                init_pair(PG_PAIR_ADD_BG_PLAIN, PG_COLOR_FG_PLAIN,
-                          PG_COLOR_ADD_BG);
-                init_pair(PG_PAIR_ADD_BG_KEYWORD, PG_COLOR_FG_KEYWORD,
-                          PG_COLOR_ADD_BG);
-                init_pair(PG_PAIR_ADD_BG_STRING, PG_COLOR_FG_STRING,
-                          PG_COLOR_ADD_BG);
-                init_pair(PG_PAIR_ADD_BG_NUMBER, PG_COLOR_FG_NUMBER,
-                          PG_COLOR_ADD_BG);
-                init_pair(PG_PAIR_ADD_BG_TYPE, PG_COLOR_FG_TYPE,
-                          PG_COLOR_ADD_BG);
-                init_pair(PG_PAIR_DEL_BG_PLAIN, PG_COLOR_FG_PLAIN,
-                          PG_COLOR_DEL_BG);
-                init_pair(PG_PAIR_DEL_BG_KEYWORD, PG_COLOR_FG_KEYWORD,
-                          PG_COLOR_DEL_BG);
-                init_pair(PG_PAIR_DEL_BG_STRING, PG_COLOR_FG_STRING,
-                          PG_COLOR_DEL_BG);
-                init_pair(PG_PAIR_DEL_BG_NUMBER, PG_COLOR_FG_NUMBER,
-                          PG_COLOR_DEL_BG);
-                init_pair(PG_PAIR_DEL_BG_TYPE, PG_COLOR_FG_TYPE,
-                          PG_COLOR_DEL_BG);
+                theme->diff_bg_custom =
+                    init_diff_pairs(PG_PAIR_ADD_BG_PLAIN, PG_COLOR_ADD_BG) &&
+                    init_diff_pairs(PG_PAIR_DEL_BG_PLAIN, PG_COLOR_DEL_BG);
+                theme->inline_colors = theme->diff_bg_custom &&
+                    COLORS > PG_COLOR_INLINE_DEL && COLOR_PAIRS > PG_PAIR_INLINE_DEL + 4 &&
+                    init_color(PG_COLOR_INLINE_ADD, light ? 650 : 170,
+                               light ? 880 : 350, light ? 720 : 245) == OK &&
+                    init_color(PG_COLOR_INLINE_DEL, light ? 985 : 415,
+                               light ? 745 : 185, light ? 775 : 225) == OK &&
+                    init_diff_pairs(PG_PAIR_INLINE_ADD, PG_COLOR_INLINE_ADD) &&
+                    init_diff_pairs(PG_PAIR_INLINE_DEL, PG_COLOR_INLINE_DEL);
             }
             {
                 /* Log-view palette: sky hashes/decorations, muted

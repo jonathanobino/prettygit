@@ -109,6 +109,7 @@ Acceptance criteria:
 - [x] Simplify the diff sidebar. Label the repository root `Root`, omit directory prefixes already shown by the group, keep renames clear, align addition and deletion counts and hide zero counts. Show group totals on collapsed directories.
 - [x] Replace the selected file's underline with the log's `▎` marker and background highlight. Keep pane focus distinct and status letters readable.
 - [x] Soften addition and deletion backgrounds in unified and side-by-side diffs. Preserve syntax contrast and distinct `+` and `-` markers across light, dark and reduced-color themes.
+- [x] Add bounded intra-line change emphasis for paired add/delete lines, with a safe fallback for pathological lines/blocks and no unbounded work or memory.
 - [x] Give hunk headers a subtle background. Highlight `@@`, distinguish old and new ranges and keep the function name readable.
 - [ ] Add a hideable, single-line header showing repository, branch or detached HEAD, and active view. Shorten long names and reclaim the row on small terminals.
 - [ ] Keep the two-line log as the default and add a keyboard toggle for a compact log with one row per commit showing hash, subject, author and relative time. Preserve the selected commit, graph connectors, day grouping and mouse targets across layout changes.
@@ -140,4 +141,3 @@ Acceptance criteria:
 - [ ] Fix trackpad stutter when scrolling through long files in unified and side-by-side diffs. Compare redraw latency before and after sustained scrolling, verify direction changes and stopping in Ghostty on macOS, and preserve mouse wheel and keyboard navigation.
 - [ ] Add a one-row horizontal scrollbar for the diff pane (dim ─ track, bold ─ thumb), shown only when the widest diff line exceeds the text viewport; Left/Right scrolling remains available in the meantime.
 - [ ] Highlight search matches, with the current match distinct from other matches, across log/status and the loaded diff without breaking syntax highlighting or line tints.
-- [ ] Add bounded intra-line change emphasis for paired add/delete lines, with a safe fallback for pathological lines/blocks and no unbounded work or memory.

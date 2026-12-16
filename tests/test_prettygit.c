@@ -977,6 +977,57 @@ static void test_diff_layout(void)
     CHECK(pg_diff_sbs_rows(&patch, &hunk) == 4);
 }
 
+static void test_inline_changes(void)
+{
+    PgDiffLine lines[129] = {
+        {.kind = '-', .text = "aé!"},
+        {.kind = '-', .text = "extra"},
+        {.kind = '\\'},
+        {.kind = '+', .text = "aè!"}
+    };
+    PgDiffPatch patch = {.lines = lines};
+    PgDiffHunk hunk = {.line_count = 4};
+    PgTextSpan span = pg_diff_change_span(&patch, &hunk, lines);
+    CHECK(span.start == 1 && span.end == 3);
+    span = pg_diff_change_span(&patch, &hunk, lines + 1);
+    CHECK(span.start == span.end);
+    span = pg_diff_change_span(&patch, &hunk, lines + 3);
+    CHECK(span.start == 1 && span.end == 3);
+
+    lines[0].text = "ab";
+    lines[3].text = "a123b";
+    span = pg_diff_change_span(&patch, &hunk, lines);
+    CHECK(span.start == span.end);
+    span = pg_diff_change_span(&patch, &hunk, lines + 3);
+    CHECK(span.start == 1 && span.end == 4);
+    char *clip = pg_text_clip_span(lines[3].text, 2, 2, &span);
+    CHECK_STREQ(clip, "2…");
+    CHECK(span.start == 0 && span.end == 1);
+    free(clip);
+
+    span = (PgTextSpan){1, 3};
+    clip = pg_text_clip_span("e\xCC\x81!", 0, 4, &span);
+    CHECK(span.start == 0 && span.end == 3);
+    free(clip);
+
+    char long_line[4098];
+    memset(long_line, 'x', sizeof(long_line) - 1);
+    long_line[sizeof(long_line) - 1] = '\0';
+    lines[0].text = long_line;
+    span = pg_diff_change_span(&patch, &hunk, lines + 3);
+    CHECK(span.start == span.end);
+    lines[0].text = "ab";
+    for (size_t i = 4; i < 129; i++) {
+        lines[i] = lines[3];
+    }
+    hunk.line_count = 129;
+    span = pg_diff_change_span(&patch, &hunk, lines);
+    CHECK(span.start == span.end);
+    hunk.line_count = 128;
+    span = pg_diff_change_span(&patch, &hunk, lines + 3);
+    CHECK(span.start == 1 && span.end == 4);
+}
+
 static void test_diff_patch_parse(void)
 {
     static const char patch[] =
@@ -1657,6 +1708,7 @@ int main(void)
     test_status_large_and_argv();
     test_diff_name_status();
     test_diff_layout();
+    test_inline_changes();
     test_diff_patch_parse();
     test_diff_options_and_argv();
     test_highlight();
