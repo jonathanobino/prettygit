@@ -500,6 +500,33 @@ def test_scope(repo):
         session.close()
 
 
+def test_log_redraw(root):
+    repo = os.path.join(root, "long-ref")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    commit(repo, "first row", 1700000000)
+    commit(repo, "second row", 1700000010)
+    git(repo, "tag", "release-" + "x" * 100 + "-tailref")
+    trace = os.path.join(root, "log.trace")
+    session = PtySession([], repo, cols=80, env_extra={"GIT_TRACE": trace})
+    try:
+        check(session.read_until("release-") and session.read_until("first row")
+              and b"tailref" not in session.output,
+              "long ref is clipped without displacing the next commit")
+        before = os.path.getsize(trace)
+        session.send("j")
+        session.drain(0.2)
+        session.send("/tailref\r")
+        check(session.read_until("1 match"), "search finds the clipped ref suffix")
+        session.resize(220, 24)
+        check(session.read_until("-tailref"), "wider log restores the full ref")
+        session.quit()
+        check(before > 0 and os.path.getsize(trace) == before,
+              "log navigation, local search and resize run no more Git commands")
+    finally:
+        session.close()
+
+
 def test_graph(repo):
     session = PtySession(["log", "--graph"], repo)
     try:
@@ -1197,6 +1224,50 @@ def test_diff(root):
         session.quit()
     finally:
         session.close()
+
+
+def test_patch_redraw(root):
+    repo = os.path.join(root, "patch-redraw")
+    directory = "nested-" + "x" * 100
+    os.makedirs(os.path.join(repo, directory))
+    git(repo, "init", "-q", "-b", "main", ".")
+    path = os.path.join(repo, directory, "sample.txt")
+    with open(path, "w") as handle:
+        handle.write("start\n")
+    git(repo, "add", ".")
+    # Distinct text forces ncurses to emit each marker even on partial redraws.
+    markers = {7: "wheel-back", 15: "page-forward", 58: "near-end"}
+    with open(path, "a") as handle:
+        for i in range(60):
+            handle.write(markers.get(i, "entry-%02d" % i) + "\n")
+
+    for cols, layout in [(100, "unified"), (160, "side-by-side")]:
+        trace = os.path.join(root, layout + ".trace")
+        session = PtySession(["diff"], repo, cols=cols, lines=12,
+                             env_extra={"GIT_TRACE": trace})
+        try:
+            check(session.read_until("sample.txt") and session.read_until("entry-00"),
+                  layout + " keeps the basename of a long path visible")
+            before = os.path.getsize(trace)
+            session.output = b""
+            session.send("\x1b[<0;70;4M\x1b[<0;70;4m")
+            session.send(" ")
+            check(session.read_until("page-forward"), layout + " click focuses patch for paging")
+            session.output = b""
+            session.send("\x1b[<64;70;4M")
+            check(session.read_until("wheel-back"), layout + " wheel scrolls back three rows")
+            session.output = b""
+            session.send("/entry-59\r")
+            check(session.read_until("1 match") and session.read_until("near-end"),
+                  layout + " search reveals the end of the patch")
+            session.output = b""
+            session.resize(cols + 8, 15)
+            check(session.read_until("near-end"), layout + " keeps the match in view on resize")
+            session.quit()
+            check(before > 0 and os.path.getsize(trace) == before,
+                  layout + " redraws the loaded patch without more Git commands")
+        finally:
+            session.close()
 
 
 def test_resize_layout(root):
@@ -2223,12 +2294,14 @@ def main():
         test_fake_git_failure(repo)
         if not QUICK:
             test_scope(repo)
+            test_log_redraw(root)
             test_graph(repo)
             test_footer(repo)
             test_day_grouping(repo)
             test_status(root)
             test_status_upstream_and_states(root)
             test_diff(root)
+            test_patch_redraw(root)
             test_resize_layout(root)
             test_status_to_diff(root)
             test_inspector(root)

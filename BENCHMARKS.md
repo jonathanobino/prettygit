@@ -1,7 +1,9 @@
 # PrettyGit benchmarks (measured)
 
 The v0.1–v0.5 results were recorded on 2026-12-15. The [v0.7 comparison](#v07-internal-consolidation)
-includes a separate hunk navigation benchmark. Run the standard suite with
+includes a separate hunk navigation benchmark. The [v0.8 comparison](#v08-ui-polish)
+covers redraw latency and viewer memory in the log and both diff layouts.
+Run the standard suite with
 
 ```sh
 make release
@@ -172,3 +174,38 @@ done
 - [PTY integration tests](tests/integration.py) in `test_diff` check that
   additions remain visible after a missing-newline marker and that the
   first search can match text found only in the patch.
+
+## v0.8 UI polish
+
+The median log redraw stayed at 1.1 ms. PageUp in the side-by-side diff
+took 0.52 ms longer, while the unified diff used 0.24 MiB more memory.
+All three medians stayed below the 16 ms redraw target. Each build ran
+once, so the differences may include scheduling and run-to-run variation.
+
+| Median | v0.7 (`61b76b4`) | v0.8 (`363b33c` plus help edits) |
+| --- | ---: | ---: |
+| Log, `j` at 80×24 | 1.1 ms | 1.1 ms |
+| Log RSS, 500 loaded commits | 2.06 MiB | 2.14 MiB |
+| Unified, PageUp at 100×30 | 1.56 ms | 1.16 ms |
+| Unified RSS | 2.95 MiB | 3.19 MiB |
+| Side-by-side, PageUp at 160×30 | 1.83 ms | 2.35 ms |
+| Side-by-side RSS | 3.33 MiB | 3.22 MiB |
+
+Both builds used `make release` (C17, `-O2`, stripped), Apple Clang 16.0.0,
+Git 2.39.5 and Darwin 23.6.0 arm64. Run the same v0.8 scripts against
+each binary with `python3 benchmarks/bench.py /path/to/prettygit` and
+`python3 benchmarks/hunks.py /path/to/prettygit`. The log used each
+version's defaults, including day grouping in v0.8.
+
+The log used seven launches on a warm 620-commit fixture. Each diff used
+seven PageUp events near the end of one loaded 1,000-hunk TypeScript patch
+with highlighting on. Latency runs from the keypress to the first PTY
+output byte in `xterm-256color`. It excludes terminal painting and does
+not measure sustained trackpad scrolling. RSS samples cover the viewer
+alone, once per log launch or after each diff redraw.
+
+The PTY tests `test_log_redraw` and `test_patch_redraw` check that Git's
+trace stops growing after the initial load during local navigation,
+search and resize. Rendering draws only visible rows. Diff layout still
+uses hunk metadata for gutter widths and may advance syntax state from
+the start of the first visible hunk.

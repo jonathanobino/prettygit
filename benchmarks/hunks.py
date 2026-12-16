@@ -1,4 +1,4 @@
-"""Measure warm side-by-side navigation on a loaded TypeScript patch."""
+"""Measure warm unified and side-by-side navigation on a loaded patch."""
 import os
 import statistics
 import subprocess
@@ -6,13 +6,13 @@ import tempfile
 import time
 from pathlib import Path
 
-from bench import PtyRun, set_winsize
+from bench import PtyRun, ps_rss_kib, set_winsize
 
 
-def measure(repo):
+def measure(repo, cols, layout):
     session = PtyRun(repo, ["diff"])
     try:
-        set_winsize(session.master, 160, 30)
+        set_winsize(session.master, cols, 30)
         if not session.read_until(b"changed0")[0]:
             raise RuntimeError("patch unavailable")
         os.write(session.master, b"\tG")
@@ -20,6 +20,7 @@ def measure(repo):
             raise RuntimeError("end of patch unavailable")
         session.drain(0.3)
         samples = []
+        rss = []
         for _ in range(7):
             start = time.monotonic()
             os.write(session.master, b"\x1b[5~")
@@ -27,8 +28,14 @@ def measure(repo):
                 raise RuntimeError("no response to PageUp")
             samples.append((time.monotonic() - start) * 1000)
             session.drain(0.1)
-        print("160x30 PTY, 1000 hunks, highlighted TS, PageUp near end, "
-              "key to first output median of 7: %.2f ms" % statistics.median(samples))
+            memory = ps_rss_kib(session.proc.pid)
+            if memory is not None:
+                rss.append(memory)
+        print("%dx30 PTY, %s, 1000 hunks, highlighted TS, PageUp near end, "
+              "key to first output median of 7: %.2f ms, viewer RSS: %s"
+              % (cols, layout, statistics.median(samples),
+                 "%.2f MiB (median of 7)" % statistics.median(rss)
+                 if len(rss) == 7 else "unavailable"))
     finally:
         session.quit()
         session.close()
@@ -48,4 +55,5 @@ with tempfile.TemporaryDirectory() as root:
     path.write_text("".join(lines))
     lines[-12] = "const lastHunk = 1;\n"
     path.write_text("".join(lines))
-    measure(root)
+    measure(root, 100, "unified")
+    measure(root, 160, "side-by-side")
