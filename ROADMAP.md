@@ -130,7 +130,7 @@ Acceptance criteria:
 - [ ] Scan tracked files and the full Git history with Gitleaks. Review findings and resolve any exposed credentials before publication.
 - [ ] Review commit email addresses, local paths in historical benchmarks and current and past screenshots for personal or private information. Decide what to retain before making the history public.
 - [x] Use a single version definition for `--version` and in-app help. Update tests and documentation to reflect the current development milestone.
-- [ ] Add `--no-group-by-day` to start the log without date headers. Keep grouping enabled by default and preserve the `d` toggle. Document and test both startup modes.
+- [x] Add `--no-group-by-day` to start the log without date headers. Keep grouping enabled by default and preserve the `d` toggle. Document and test both startup modes.
 - [ ] Highlight search matches in log, status and diff. Distinguish the current match in light, dark and reduced-color themes while preserving syntax highlighting and diff line tints.
 - [ ] Search paths and patch text across all files in the current diff, including unopened files. Keep the search asynchronous, cancellable and bounded in memory.
 - [ ] Navigate individual diff matches with `n` and `N`, including multiple occurrences on one line. Open the matching file and scroll the occurrence into view in both unified and side-by-side layouts.

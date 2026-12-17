@@ -35,6 +35,8 @@ static void print_usage(FILE *stream)
             "  --first-parent     Follow only first parents\n"
             "  --group-by-day     Group commits under local-date headers\n"
             "                     (on by default, toggle with 'd')\n"
+            "  --no-group-by-day  Start without local-date headers\n"
+            "                     (toggle with 'd')\n"
             "Diff options:\n"
             "  --staged, --cached Staged changes (with at most one revision)\n"
             "  --no-highlight     Disable syntax highlighting in diffs\n"

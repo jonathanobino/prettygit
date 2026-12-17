@@ -436,6 +436,39 @@ static void test_options_and_argv(void)
         pg_log_options_free(&options);
     }
 
+    /* --no-group-by-day starts without headers; display-only and order wins. */
+    {
+        const char *args[] = {"log", "--no-group-by-day", "HEAD"};
+        options = parse_or_fail(args, 3);
+        CHECK(options.group_by_day == 0);
+        argv = pg_log_build_argv(&options, 0, 500, &argc);
+        CHECK(argv != NULL);
+        if (argv) {
+            size_t i;
+            for (i = 0; i < argc; i++) {
+                CHECK(strcmp(argv[i], "--group-by-day") != 0);
+                CHECK(strcmp(argv[i], "--no-group-by-day") != 0);
+            }
+            pg_log_free_argv(argv, argc);
+        }
+        pg_log_options_free(&options);
+
+        {
+            const char *both[] = {"log", "--no-group-by-day",
+                                  "--group-by-day"};
+            options = parse_or_fail(both, 3);
+            CHECK(options.group_by_day == 1);
+            pg_log_options_free(&options);
+        }
+        {
+            const char *both[] = {"log", "--group-by-day",
+                                  "--no-group-by-day"};
+            options = parse_or_fail(both, 3);
+            CHECK(options.group_by_day == 0);
+            pg_log_options_free(&options);
+        }
+    }
+
     /* Explicit revision restricts scope: no --all. */
     {
         const char *args[] = {"log", "HEAD"};

@@ -112,6 +112,7 @@ prettygit log --no-merges -n 100
 prettygit log --max-count=100    # Same as -n 100 (-n100 also accepted)
 prettygit log --first-parent HEAD
 prettygit log --group-by-day     # Date headers are on by default (toggle with 'd')
+prettygit log --no-group-by-day  # Start without date headers (toggle with 'd')
 prettygit status                 # Branch/upstream + grouped working tree
 prettygit diff                   # Unstaged tracked changes
 prettygit diff --staged          # Staged changes (--cached is an alias)

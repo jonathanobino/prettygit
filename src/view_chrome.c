@@ -46,6 +46,7 @@ static const char *const help_lines_log[] = {
     "",
     "Scope and limits",
     "  Default: all refs, newest first, graph off, day grouping on.",
+    "  --group-by-day / --no-group-by-day set the startup grouping.",
     "  A revision restricts the scope; --all unions all refs.",
     "  Loads 500 commits at a time; keeps at most 4 pages (2000 commits).",
     "  Further history loads on demand unless -n limits it.",

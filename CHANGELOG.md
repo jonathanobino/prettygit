@@ -8,6 +8,8 @@ older version, so use the tag and commit to identify a build.
 
 - Report the version from one definition (`src/version.h`) in `--version`,
   CLI help and in-app help, and refresh milestone references in documentation.
+- Add `--no-group-by-day` to start the log without date headers while keeping
+  grouping enabled by default and preserving the `d` toggle.
 
 ## v0.8.0 — UI polish
 

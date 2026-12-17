@@ -114,6 +114,8 @@ int pg_log_parse_options(int argc, char **argv, int start_index,
             options->first_parent = 1;
         } else if (strcmp(arg, "--group-by-day") == 0) {
             options->group_by_day = 1;
+        } else if (strcmp(arg, "--no-group-by-day") == 0) {
+            options->group_by_day = 0;
         } else if (strcmp(arg, "--max-count") == 0 ||
                    strcmp(arg, "-n") == 0) {
             if (i + 1 >= argc ||

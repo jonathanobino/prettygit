@@ -656,6 +656,31 @@ def test_day_grouping(repo):
     finally:
         session.close()
 
+    # Explicit opt-out starts without headers and keeps the d toggle.
+    session = PtySession(["log", "--no-group-by-day", "HEAD"], repo)
+    try:
+        check(session.read_until("add src/code.txt"),
+              "--no-group-by-day loads")
+        session.drain(0.6)
+        check(DATE_RE.search(session.output) is None,
+              "--no-group-by-day starts without date headers")
+        session.output = b""
+        session.send("d")
+        check(session.read_until(newest_date),
+              "d enables headers after --no-group-by-day")
+        session.drain(0.4)
+        check(b"Day grouping on" in session.output,
+              "d reports grouping on after --no-group-by-day")
+        session.output = b""
+        session.send("d")
+        chunk = session.drain(0.7)
+        check(DATE_RE.search(chunk) is None,
+              "d hides headers again after --no-group-by-day")
+        rc = session.quit()
+        check(rc == 0, "--no-group-by-day session exits cleanly")
+    finally:
+        session.close()
+
     # CLI flag, and combined with graph mode.
     for args in (["log", "--group-by-day", "HEAD"],
                  ["log", "--group-by-day", "--graph", "HEAD"]):
