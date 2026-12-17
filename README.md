@@ -25,33 +25,112 @@ commits, staging, checkout, fetching, merging and other write operations.
 
 ## Quick start
 
-Install Git, GNU Make, a C17 compiler and the ncurses development headers.
-On macOS, the Command Line Tools provide these. Linux terminal validation
-is still in progress.
+### Prerequisites
+
+- Git, GNU Make, a C17 compiler and the ncurses development headers.
+  On macOS, `xcode-select --install` provides the Apple Command Line Tools.
+  On Linux, install your distribution's ncurses development package.
+- `curl` if you use the one-line installer below.
+- Python 3 is only needed for the test suite and benchmarks, not for the
+  built binary.
+
+Linux terminal validation is still in progress; see
+[Known limitations](#known-limitations).
+
+### Build from source
+
+```sh
+git clone https://github.com/jonathanobino/prettygit.git
+cd prettygit
+make release
+./prettygit --version
+```
+
+`make` builds `./prettygit` for local development; `make release` builds the
+optimized, stripped release binary. See [Development](#development) for
+overrides and test targets.
+
+### Install
+
+The installer clones `main` into a temporary directory, builds a release
+binary and installs it at `~/.local/bin/prettygit`. Run it again to update.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/install.sh | sh
 prettygit --version
 ```
 
-Run `prettygit` inside any Git repository. Press `?` for help or `q` to quit.
 If the installer reports that the install directory is missing from your
 `PATH`, follow its instructions before running `prettygit --version`.
-
-The installer clones `main` into a temporary directory, builds a release
-binary and installs it at `~/.local/bin/prettygit`. Run it again to update.
 For a custom prefix, replace `| sh` with `| sh -s -- --prefix /absolute/path`.
 
-To uninstall, use the same prefix as the installation:
+From a local checkout, install with the same script:
+
+```sh
+./install.sh                          # ~/.local/bin/prettygit
+./install.sh --prefix /absolute/path  # custom prefix
+```
+
+Or use Make directly (default prefix `/usr/local`; `DESTDIR` supported):
+
+```sh
+make install PREFIX="$HOME/.local"
+```
+
+### First run
+
+Run `prettygit` inside any Git repository:
+
+```sh
+cd /path/to/repository
+prettygit
+```
+
+Press `?` for help or `q` to quit. `prettygit log`, `prettygit status`,
+`prettygit diff` and `prettygit show HEAD` open the other views directly;
+`prettygit --help` and `prettygit --version` print without opening the TUI.
+PrettyGit requires an interactive terminal and finds repositories through
+normal Git discovery, including from subdirectories.
+
+### Uninstall
+
+Use the same prefix as the installation:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/uninstall.sh | sh
 ```
 
-From a local checkout, run `./install.sh` or `./uninstall.sh` directly
-to use that checkout without downloading anything.
-Both scripts honor `PREFIX` and `DESTDIR`. Uninstalling removes only the
-installed binary and leaves your shell profile alone.
+For a custom prefix, replace `| sh` with `| sh -s -- --prefix /absolute/path`.
+From a local checkout, run `./uninstall.sh` or
+`./uninstall.sh --prefix /absolute/path` directly. Both scripts honor
+`PREFIX` and `DESTDIR`. Uninstalling removes only the installed binary and
+leaves your shell profile alone.
+
+### Known limitations
+
+- Git queries run synchronously; loading a further page or refreshing can
+  briefly block input on very large/slow repositories.
+- In graph mode, connector lines at a freshly loaded page boundary are
+  drawn for that page (Git recomputes the graph for the requested window).
+- Day grouping is a display-only layer: it never changes commit ordering,
+  selection or pagination, and a page loaded mid-date starts with that
+  date's header.
+- The status model is bounded by a 16 MiB `git status` output cap and
+  250,000 grouped entries; diff file metadata shares the same style of
+  bound (16 MiB captured output, 250,000 files). Larger outputs fail with
+  a visible error instead of growing memory without limit.
+- Each loaded patch is capped at 16 MiB (only the active file is loaded;
+  previous patches are discarded), and stored line text is capped at
+  64 KiB per line (longer lines are truncated, not fatal). Combined merge
+  diffs (`diff --cc`) are labelled but not rendered line-by-line.
+- Grapheme width is approximated (ZWJ sequences, skin tones, flags and
+  keycaps count as one glyph); exact rendering of exotic emoji sequences
+  still depends on the terminal and system libraries.
+- macOS system ncurses 6.0 drops wheel-down mouse reports, so PrettyGit
+  parses terminal mouse input itself (rendering still uses ncurses wide
+  APIs); both SGR and legacy mouse encodings are supported.
+- Linux builds and ncursesw detection are supported, but Linux terminal
+  validation and benchmarks are still pending for v1.0.
 
 ## Screenshots
 
@@ -281,11 +360,10 @@ It never writes repository files, the index, refs or config.
 
 ## Development
 
-Requirements: Clang or GCC, Make, Git, ncurses development headers/libraries,
-and Python 3 for the integration tests and benchmarks (test-only; the
-built binary needs only Git and ncurses). On macOS the Apple Command Line
-Tools provide compiler, Make and ncurses; on Linux, install the ncurses
-development package.
+Development additionally requires Python 3 for the integration tests and
+benchmarks (the built binary needs only Git and ncurses). The compiler,
+Make, Git and ncurses requirements are listed under
+[Prerequisites](#prerequisites).
 
 ```sh
 make            # debug build -> ./prettygit
@@ -317,30 +395,6 @@ TSX, JavaScript, JSX, JSON, HTML, CSS/SCSS, C/C++, Python, shell, YAML and
 Markdown, detected by extension or shebang. Multiline tokens are tracked
 within a hunk; context omitted by a hunk resets that state. `H`/`h` (or
 `--no-highlight`) disables it, keeping the semantic add/delete colors.
-
-Known limitations:
-
-- Git queries run synchronously; loading a further page or refreshing can
-  briefly block input on very large/slow repositories.
-- In graph mode, connector lines at a freshly loaded page boundary are
-  drawn for that page (Git recomputes the graph for the requested window).
-- Day grouping is a display-only layer: it never changes commit ordering,
-  selection or pagination, and a page loaded mid-date starts with that
-  date's header.
-- The status model is bounded by a 16 MiB `git status` output cap and
-  250,000 grouped entries; diff file metadata shares the same style of
-  bound (16 MiB captured output, 250,000 files). Larger outputs fail with
-  a visible error instead of growing memory without limit.
-- Each loaded patch is capped at 16 MiB (only the active file is loaded;
-  previous patches are discarded), and stored line text is capped at
-  64 KiB per line (longer lines are truncated, not fatal). Combined merge
-  diffs (`diff --cc`) are labelled but not rendered line-by-line.
-- Grapheme width is approximated (ZWJ sequences, skin tones, flags and
-  keycaps count as one glyph); exact rendering of exotic emoji sequences
-  still depends on the terminal and system libraries.
-- macOS system ncurses 6.0 drops wheel-down mouse reports, so PrettyGit
-  parses terminal mouse input itself (rendering still uses ncurses wide
-  APIs); both SGR and legacy mouse encodings are supported.
 
 See [SPEC.md](SPEC.md) for requirements, [ROADMAP.md](ROADMAP.md) for
 milestones, and [AGENTS.md](AGENTS.md) for contributor/agent rules.

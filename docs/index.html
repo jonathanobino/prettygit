@@ -110,9 +110,9 @@
       <div>
         <div class="label">Install</div>
         <h2>Install PrettyGit</h2>
-        <p>The installer builds from source in a temporary directory. You’ll need curl, Git, Make, a C17 compiler and ncurses headers. On macOS, use Apple’s Command Line Tools. On Linux, install the ncurses development package. Linux terminal validation is still in progress.</p>
-        <p>With <code>~/.local/bin</code> on your PATH, run <code>prettygit</code> inside a repository. Press <kbd>?</kbd> for help or <kbd>q</kbd> to quit.</p>
-        <p>See the <a href="https://github.com/jonathanobino/prettygit#quick-start">README</a> for custom paths and uninstall instructions.</p>
+        <p>The installer clones <code>main</code> into a temporary directory, builds a release binary and installs it at <code>~/.local/bin/prettygit</code>. You’ll need curl, Git, Make, a C17 compiler and the ncurses development headers. On macOS, Apple’s Command Line Tools provide these; on Linux, install your distribution’s ncurses development package. Linux terminal validation is still in progress.</p>
+        <p>With <code>~/.local/bin</code> on your PATH, run <code>prettygit</code> inside any Git repository. Press <kbd>?</kbd> for help or <kbd>q</kbd> to quit.</p>
+        <p>See the <a href="https://github.com/jonathanobino/prettygit#quick-start">README quick start</a> for building from a local clone, custom prefixes, uninstall instructions and known limitations.</p>
       </div>
       <div class="shell">
         <div>$ Shell <button hidden id="copy" aria-live="polite">Copy commands</button></div>

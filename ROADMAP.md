@@ -135,7 +135,7 @@ Acceptance criteria:
 - [x] Highlight search matches in log, status and diff. Distinguish the current match in light, dark and reduced-color themes while preserving syntax highlighting and diff line tints.
 - [x] Isolate clipboard tests from the system clipboard. Verify copying by click and keyboard and the unavailable-clipboard message without a desktop session.
 - [ ] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
-- [ ] Add a README quick start with prerequisites, build, install, first run, uninstall and known limitations. Verify the instructions from a fresh clone and align the landing page.
+- [x] Add a README quick start with prerequisites, build, install, first run, uninstall and known limitations. Verify the instructions from a fresh clone and align the landing page.
 - [ ] Refresh light and dark screenshots of log, status and diff using the sample repository and the updated footer.
 - [x] Summarize completed milestones in `CHANGELOG.md`.
 - [ ] Document contribution and testing steps in `CONTRIBUTING.md` and private vulnerability reporting in `SECURITY.md`.

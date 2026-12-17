@@ -14,6 +14,9 @@ older version, so use the tag and commit to identify a build.
   credentials found.
 - Isolate clipboard tests from the system clipboard, covering copy by click
   and keyboard plus the unavailable-clipboard message without a desktop.
+- Expand the README quick start with prerequisites, build, install, first run,
+  uninstall and known limitations; verify it from a fresh clone and align the
+  landing page installer text.
 
 ## v0.8.0 — UI polish
 
