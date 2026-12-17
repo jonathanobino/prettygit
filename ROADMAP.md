@@ -134,7 +134,6 @@ Acceptance criteria:
 - [x] Show the current branch in a shared single-line header across log, status and diff. Handle detached and unborn HEAD, shorten long names and reclaim the row on small terminals.
 - [x] Highlight search matches in log, status and diff. Distinguish the current match in light, dark and reduced-color themes while preserving syntax highlighting and diff line tints.
 - [x] Isolate clipboard tests from the system clipboard. Verify copying by click and keyboard and the unavailable-clipboard message without a desktop session.
-- [ ] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
 - [x] Add a README quick start with prerequisites, build, install, first run, uninstall and known limitations. Verify the instructions from a fresh clone and align the landing page.
 - [x] Refresh light and dark screenshots of log, status and diff using the sample repository and the updated footer.
 - [x] Summarize completed milestones in `CHANGELOG.md`.
@@ -144,6 +143,7 @@ Acceptance criteria:
 ## v1.0 — First stable release
 
 Acceptance criteria:
+- [ ] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
 - [ ] Run sanitizer checks and representative benchmarks on the release candidate and document the results.
 - [ ] Validate Ghostty on macOS and at least one Linux terminal, including Unicode, mouse, resize, error handling and terminal restoration.
 - [ ] Document memory limits, measurements, dependencies, supported Git versions/options and known limitations. Targets are either met or deviations are explicitly accepted.
