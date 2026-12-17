@@ -18,9 +18,12 @@
   <header>
     <nav class="wrap" aria-label="Main">
       <a class="brand" href="./"><img src="mark.svg" alt="" width="34" height="34">PrettyGit</a>
-      <a href="#features">Features</a>
-      <a href="#performance">Benchmarks</a>
-      <a href="#install">Install</a>
+      <div class="sections">
+        <a href="#features">Workflow</a>
+        <a href="#shortcuts">Keys</a>
+        <a href="#performance">Benchmarks</a>
+        <a href="#install">Install</a>
+      </div>
       <div id="theme" hidden role="group" aria-label="Appearance">
         <button data-theme="light" title="Light" aria-label="Light"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
         <button data-theme="system" title="System" aria-label="System"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3m-4 0h8"/></svg></button>
@@ -33,72 +36,87 @@
     <section class="hero">
       <div class="wrap split">
         <div class="intro">
-          <div class="label"><i></i> Terminal Git viewer</div>
+          <div class="label">v0.9.0 · Development preview</div>
           <h1>See Git.<br><span>Don’t change it.</span></h1>
-          <p>Browse commits, check status and review diffs in a lightweight, read-only Git viewer for your terminal.</p>
+          <p>Explore commit history, check your working tree and review diffs in one read-only terminal viewer.</p>
           <div class="actions">
             <a class="primary" href="#install"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Install PrettyGit</a>
             <a href="https://github.com/jonathanobino/prettygit#readme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>Read docs</a>
           </div>
-          <small>macOS &amp; Linux <b>·</b> Native C17 <b>·</b> ncurses</small>
+          <small>macOS &amp; Linux <b>·</b> C17 + ncurses</small>
         </div>
         <figure>
+          <figcaption>
+            <code aria-live="polite"><span>prettygit log</span></code>
+            <a id="full" href="screenshots/log.png">Enlarge<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a>
+          </figcaption>
+          <div class="capture">
+            <a id="original" href="screenshots/log.png">
+              <img src="screenshots/log.png" width="1780" height="1780" alt="PrettyGit commit history grouped by day in Ghostty">
+            </a>
+          </div>
           <div class="gallery" hidden role="group" aria-label="PrettyGit screenshots">
             <button data-view="log">Log</button>
             <button data-view="status">Status</button>
             <button data-view="diff">Diff</button>
             <button data-view="show">Show</button>
           </div>
-          <div class="capture">
-            <a id="original" href="screenshots/log.png">
-              <img src="screenshots/log.png" width="1780" height="1780" alt="PrettyGit commit history grouped by day in Ghostty">
-            </a>
-          </div>
-          <figcaption>
-            <code aria-live="polite">prettygit log</code>
-            <a id="full" href="screenshots/log.png">Enlarge ⤢</a>
-          </figcaption>
         </figure>
       </div>
     </section>
-    <section class="wrap features" id="features" aria-label="Features and screenshots">
-      <article>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="3"/><circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/><path d="M6 8v8m12-8c0 7-12 3-12 8"/></svg>
-        <h2>Follow the history</h2>
-        <p>Group commits by day, trace branches in graph mode and search loaded history by author, subject, hash or ref.</p>
-        <a data-image="log" href="screenshots/log.png">View log screenshot ⤢</a>
-      </article>
-      <article>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l3 3h9v12H3zM7 14l3 3 6-6"/></svg>
-        <h2>Check your working tree</h2>
-        <p>See staged, unstaged, untracked and conflicted files in separate groups. Open a file to inspect its changes.</p>
-        <a data-image="status" href="screenshots/status.png">View status screenshot ⤢</a>
-      </article>
-      <article>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 4v16M5 12h4m6 0h4m-2-2v4"/></svg>
-        <h2>Review changes</h2>
-        <p>Compare revisions in unified or side-by-side diffs. Jump between hunks with syntax highlighting for the active file.</p>
-        <a data-image="diff" href="screenshots/diff.png">View diff screenshot ⤢</a>
-      </article>
-      <article>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.2 15.2 20.5 20.5M7.8 10.5h5.4M10.5 7.8v5.4"/></svg>
-        <h2>Inspect any commit</h2>
-        <p>Open a commit from the log or with <code>show</code> to read its full message, copy its hash and review its changes file by file.</p>
-        <a data-image="show" href="screenshots/show.png">View inspector screenshot ⤢</a>
-      </article>
-    </section>
+    <div class="wrap guide" id="features">
+      <section>
+        <h2>From log to diff</h2>
+        <ol class="workflow">
+          <li>
+            <svg viewBox="0 0 42 100" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M8 0V100"/>
+              <path d="M8 0C8 28 34 15 34 44V100"/>
+            </svg>
+            <h3>Find a commit</h3>
+            <p>Run <code>prettygit log</code> and press <kbd>/</kbd> to search loaded commits. Type <code>query parser</code> and press <kbd>Enter</kbd> to find Luca Rossi’s refactor in the sample log.</p>
+            <a data-image="log" href="screenshots/log.png">View the log ⤢</a>
+          </li>
+          <li>
+            <svg viewBox="0 0 42 100" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M8 0V100"/>
+              <path d="M34 0V56C34 85 8 72 8 100"/>
+            </svg>
+            <h3>Inspect the commit</h3>
+            <p>Press <kbd>Enter</kbd> again to see which files changed. Press <kbd>m</kbd> to read the full commit message.</p>
+            <a data-image="show" href="screenshots/show.png">Open the inspector ⤢</a>
+          </li>
+          <li>
+            <h3>Review the diff</h3>
+            <p>Use <kbd>Tab</kbd> to switch between files and the patch. Press <kbd>s</kbd> to compare the old and new code side by side.</p>
+            <a data-image="diff" href="screenshots/diff.png">View a unified diff ⤢</a>
+          </li>
+        </ol>
+      </section>
+      <section id="shortcuts">
+        <h2>Keyboard shortcuts</h2>
+        <dl>
+          <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Log, status, diff</dd></div>
+          <div><dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Move down or up</dd></div>
+          <div><dt><kbd>Enter</kbd></dt><dd>Open a commit or file</dd></div>
+          <div><dt><kbd>/</kbd></dt><dd>Search the current view</dd></div>
+          <div><dt><kbd>g</kbd></dt><dd>Toggle the graph in the log</dd></div>
+          <div><dt><kbd>Tab</kbd></dt><dd>Switch panes</dd></div>
+          <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous or next diff hunk</dd></div>
+          <div><dt><kbd>s</kbd></dt><dd>Switch diff layout</dd></div>
+          <div><dt><kbd>Esc</kbd></dt><dd>Go back or cancel</dd></div>
+          <div><dt><kbd>?</kbd></dt><dd>Show help</dd></div>
+          <div><dt><kbd>q</kbd></dt><dd>Quit PrettyGit</dd></div>
+        </dl>
+      </section>
+    </div>
     <section id="performance">
       <div class="wrap">
-        <div class="label">Benchmarks / macOS arm64</div>
-        <h2>PrettyGit vs Hunk and Lazygit</h2>
-        <div class="stats">
-          <div><strong>41×</strong><span>faster log startup than Lazygit 0.68.0</span></div>
-          <div><strong>51×</strong><span>less log memory than Hunk 0.23.0</span></div>
-          <div><strong>0.89 ms</strong><span>to move one commit in the log</span></div>
-        </div>
-        <table>
+        <h2>Benchmarks</h2>
+        <p>Median results on macOS arm64 for PrettyGit, Hunk and Lazygit.</p>
+        <table aria-label="Median benchmark results">
           <thead>
-            <tr><th scope="col">Median</th><th scope="col" class="pg">PrettyGit 0.8.0</th><th scope="col">Hunk 0.23.0</th><th scope="col">Lazygit 0.68.0</th></tr>
+            <tr><th scope="col">Median</th><th scope="col" class="pg">PrettyGit <small>0.8.0</small></th><th scope="col">Hunk <small>0.23.0</small></th><th scope="col">Lazygit <small>0.68.0</small></th></tr>
           </thead>
           <tbody>
             <tr><th scope="row">Log startup</th><td class="pg">30.25 ms</td><td>209.18 ms</td><td>1242.90 ms</td></tr>
@@ -112,46 +130,51 @@
         </table>
         <p>20 runs per tool after three warm-ups, with 620 commits and a 1,000-hunk diff.
           Startup measures time to expected terminal content. RSS covers only the native viewer.
-          Lazygit has no built-in side-by-side diff view and no <code>show</code> subcommand; its log view was used for
-          the commit-subject measurement.
+          Lazygit has no built-in side-by-side diff view and no <code>show</code> subcommand. We measured the commit subject in its log view.
           <a href="https://github.com/jonathanobino/prettygit/blob/main/BENCHMARKS.md#prettygit-vs-hunk-and-lazygit">Full results and methodology ↗</a>
         </p>
       </div>
     </section>
     <section class="wrap split" id="install">
       <div>
-        <div class="label">Install</div>
         <h2>Install PrettyGit</h2>
-        <p>The installer clones <code>main</code> into a temporary directory, builds a release binary and installs it at <code>~/.local/bin/prettygit</code>. You’ll need curl, Git, Make, a C17 compiler and the ncurses development headers. On macOS, Apple’s Command Line Tools provide these; on Linux, install your distribution’s ncurses development package. Linux terminal validation is still in progress.</p>
-        <p>With <code>~/.local/bin</code> on your PATH, run <code>prettygit</code> inside any Git repository. Press <kbd>?</kbd> for help or <kbd>q</kbd> to quit.</p>
-        <p>See the <a href="https://github.com/jonathanobino/prettygit#quick-start">README quick start</a> for building from a local clone, custom prefixes and known limitations.</p>
+        <p>You’ll need curl, Git, GNU Make, a C17 compiler and ncurses development headers.</p>
+        <ul>
+          <li><strong>macOS</strong> · Install Apple’s Command Line Tools with <code>xcode-select --install</code>.</li>
+          <li><strong>Linux</strong> · Install your distribution’s ncurses development package. Terminal validation is still in progress.</li>
+        </ul>
+        <a href="https://github.com/jonathanobino/prettygit#quick-start">Build from source or customize the install ↗</a>
       </div>
-      <div class="shell">
-        <div>$ Shell <button hidden class="copy" aria-live="polite">Copy commands</button></div>
-        <pre><code>curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/install.sh | sh
-prettygit --version</code></pre>
+      <div>
+        <p>The <a href="https://github.com/jonathanobino/prettygit/blob/main/install.sh">installer</a> builds <code>main</code> in a temporary directory and installs PrettyGit in <code>~/.local/bin</code> by default. Run it again to update.</p>
+        <div class="shell">
+          <div>$ Shell <button hidden class="copy" aria-live="polite">Copy command</button></div>
+          <pre><code>curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/install.sh | sh</code></pre>
+        </div>
+        <p>Add the install directory to your <code>PATH</code> if needed. Check with <code>prettygit --version</code>, then run <code>prettygit</code> inside a Git repository. Press <kbd>?</kbd> for help or <kbd>q</kbd> to quit.</p>
       </div>
     </section>
     <section class="wrap split" id="uninstall">
       <div>
-        <div class="label">Uninstall</div>
         <h2>Uninstall PrettyGit</h2>
         <p>The uninstaller removes the binary installed at <code>~/.local/bin/prettygit</code> and nothing else — your shell profile and repositories are untouched.</p>
         <p>Installed with a custom prefix? Replace <code>| sh</code> with <code>| sh -s -- --prefix /absolute/path</code>, or run <code>./uninstall.sh</code> from a local checkout.</p>
       </div>
       <div class="shell">
-        <div>$ Shell <button hidden class="copy" aria-live="polite">Copy commands</button></div>
+        <div>$ Shell <button hidden class="copy" aria-live="polite">Copy command</button></div>
         <pre><code>curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/uninstall.sh | sh</code></pre>
       </div>
     </section>
   </main>
   <dialog aria-labelledby="viewer-title">
     <div class="viewer-bar">
-      <code id="viewer-title"></code>
+      <code id="viewer-title" aria-live="polite"></code>
+      <button id="previous" aria-label="Previous screenshot" title="Previous (←)">←</button>
+      <button id="next" aria-label="Next screenshot" title="Next (→)">→</button>
       <button id="scale">Actual size</button>
       <button id="close" aria-label="Close screenshot" autofocus>×</button>
     </div>
-    <div class="viewport"><img alt=""></div>
+    <div class="viewport" tabindex="0" role="region" aria-label="Screenshot"><img alt=""></div>
   </dialog>
   <footer class="wrap">
     <a class="brand" href="./"><img src="mark.svg" alt="" width="26" height="26">PrettyGit</a>
