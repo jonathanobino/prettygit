@@ -793,6 +793,15 @@ static void go_home(App *app)
     }
 }
 
+/* Select the oldest loaded commit when the window is known to end at
+ * the true end of the history (last page has has_more == 0). */
+static void select_last_loaded_commit(App *app)
+{
+    app->selected = app->first_offset + window_commit_total(app) - 1;
+    app->has_selection = 1;
+    ensure_selected_visible(app);
+}
+
 static void go_end(App *app)
 {
     long long count = 0;
@@ -801,6 +810,34 @@ static void go_end(App *app)
     int result;
 
     clear_status(app);
+    if (app->page_count > 0 && window_commit_total(app) > 0 &&
+        !app->pages[app->page_count - 1].has_more) {
+        /* The window already ends at the oldest commit. This stays
+         * correct when history only grows at the newest end (the
+         * oldest commit cannot move); a rewritten history is refreshed
+         * manually with r. */
+        select_last_loaded_commit(app);
+        return;
+    }
+    if (app->page_count > 0 && app->page_count < PG_LOG_WINDOW_PAGES) {
+        /* Probe one page before counting: when the probe completes the
+         * history, the oldest commit is reached with a single Git query.
+         * Only probe while the window can absorb the page without
+         * evicting its first page: a probe followed by a failed count
+         * must not leave the selection or scroll referring to rows that
+         * were just evicted, so keep the mutation strictly additive. */
+        result = load_next_page(app, NULL);
+        if (result == LOAD_FAILED) {
+            return; /* status already reports the failure */
+        }
+        if (result == LOAD_OK && window_commit_total(app) > 0 &&
+            !app->pages[app->page_count - 1].has_more) {
+            select_last_loaded_commit(app);
+            return;
+        }
+        /* A full-window probe is skipped and a probe that did not reach
+         * the end falls through: both count the history instead. */
+    }
     if (pg_log_count_commits(&app->options, &count, &error) != 0) {
         set_status_error_owned(app, error);
         return;
@@ -816,9 +853,7 @@ static void go_end(App *app)
         app->has_selection = 1;
         ensure_selected_visible(app);
     } else if (result != LOAD_FAILED && window_commit_total(app) > 0) {
-        app->selected = app->first_offset + window_commit_total(app) - 1;
-        app->has_selection = 1;
-        ensure_selected_visible(app);
+        select_last_loaded_commit(app);
         set_status(app, "History changed; showing the last loaded commit");
     }
 }

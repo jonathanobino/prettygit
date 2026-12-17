@@ -2460,6 +2460,117 @@ def test_paging(root):
         session.close()
 
 
+def test_go_end(root):
+    """Focused go_end coverage: probe shapes, repeat jumps, -n budgets
+    and a failing count after a successful probe page."""
+    # Exactly one full page: the probe page comes back empty and still
+    # proves the end of history.
+    repo = make_large_repo(os.path.join(root, "goend-500"), count=500)
+    session = PtySession(["log"], repo)
+    try:
+        check(session.read_until("commit-0499"),
+              "500-commit repo loads its single page")
+        session.output = b""
+        session.send("G")
+        check(session.read_until("commit-0000", timeout=15),
+              "G lands on the oldest commit via an empty probe page")
+        rc = session.quit()
+        check(rc == 0, "500-commit G session exits cleanly")
+    finally:
+        session.close()
+
+    # One commit past the first page: the probe fetches a single commit.
+    repo = make_large_repo(os.path.join(root, "goend-501"), count=501)
+    session = PtySession(["log"], repo)
+    try:
+        check(session.read_until("commit-0500"),
+              "501-commit repo loads the first page")
+        session.output = b""
+        session.send("G")
+        check(session.read_until("commit-0000", timeout=15),
+              "G lands on the oldest commit via a one-commit probe")
+        session.output = b""
+        session.send("G")
+        session.drain(0.4)
+        session.output = b""
+        session.send("k")
+        check(session.read_until("commit-0001", timeout=5),
+              "repeat G keeps the selection on the oldest commit")
+        rc = session.quit()
+        check(rc == 0, "501-commit G session exits cleanly")
+    finally:
+        session.close()
+
+    # -n budgets: the jump target is capped by the explicit limit.
+    repo = make_large_repo(os.path.join(root, "goend-620"), count=620)
+    for limit, marker, label in (
+        ("500", "commit-0120", "-n 500 caps the jump at the 500th commit"),
+        ("501", "commit-0119", "-n 501 caps the jump at the 501st commit"),
+    ):
+        session = PtySession(["log", "-n", limit], repo)
+        try:
+            check(session.read_until("commit-0619"), "%s loads" % label)
+            session.output = b""
+            session.send("G")
+            check(session.read_until(marker, timeout=15), label)
+            rc = session.quit()
+            check(rc == 0, "%s session exits cleanly" % label)
+        finally:
+            session.close()
+
+    session = PtySession(["log", "-n", "0"], repo)
+    try:
+        check(session.read_until("No commits were requested",
+                                 timeout=15), "-n 0 loads the empty state")
+        session.output = b""
+        session.send("G")
+        check(session.read_until("No commits found", timeout=15),
+              "-n 0 reports no commits under G")
+        rc = session.quit()
+        check(rc == 0, "-n 0 session exits cleanly")
+    finally:
+        session.close()
+
+    # A successful probe followed by a failing count must leave the
+    # session usable: the probe page stays, navigation still responds.
+    repo = make_large_repo(os.path.join(root, "goend-1700"), count=1700)
+    fake_dir = tempfile.mkdtemp(prefix="prettygit-fakegit-count-")
+    try:
+        fake = os.path.join(fake_dir, "git")
+        real_git = subprocess.run(
+            ["which", "git"], capture_output=True, text=True,
+            check=True).stdout.strip()
+        with open(fake, "w") as handle:
+            handle.write(
+                "#!/bin/sh\n"
+                "if [ \"$2\" = \"rev-list\" ] && [ \"$3\" = \"--count\" ]; "
+                "then\n"
+                "echo 'fake count failed' >&2\n"
+                "exit 42\n"
+                "fi\n"
+                "exec %s \"$@\"\n" % real_git)
+        os.chmod(fake, 0o755)
+        path = fake_dir + os.pathsep + os.environ.get("PATH", "")
+        session = PtySession(["log"], repo, env_extra={"PATH": path})
+        try:
+            check(session.read_until("commit-1699"),
+                  "1700-commit repo loads with passthrough git")
+            session.output = b""
+            session.send("G")
+            check(session.read_until("fake count failed", timeout=20),
+                  "failing count after a probe surfaces the error")
+            session.output = b""
+            session.send("j")
+            check(session.read_until("commit-1698", timeout=5),
+                  "navigation still works after the failed count")
+            rc = session.quit()
+            check(rc == 0, "failed-count session exits cleanly")
+        finally:
+            session.close()
+    finally:
+        shutil.rmtree(fake_dir, ignore_errors=True)
+
+
 def test_mouse(repo):
     session = PtySession([], repo)
     try:
@@ -2565,6 +2676,7 @@ def main():
             test_resize_and_small(repo)
             test_mouse(repo)
             test_paging(root)
+            test_go_end(root)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
