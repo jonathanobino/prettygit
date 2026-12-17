@@ -21,7 +21,7 @@ const screenshot = document.querySelector('#original img');
 const descriptions = {
   log: screenshot.alt,
   status: 'PrettyGit status with staged, unstaged and untracked files in Ghostty',
-  diff: 'PrettyGit side-by-side diff of TypeScript search code in Ghostty'
+  diff: 'PrettyGit unified diff of TypeScript search code in Ghostty'
 };
 let mode = 'system';
 let view = 'log';

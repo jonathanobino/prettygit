@@ -68,7 +68,7 @@ figure { min-width: 0; margin: 0 }
 .gallery { width: fit-content; margin: 0 auto 18px; font-size: 14px; font-weight: 600 }
 .gallery button { padding: 6px 21px }
 .capture {
-  position: relative; aspect-ratio: 1696 / 728; overflow-x: auto; overflow-y: hidden;
+  position: relative; aspect-ratio: 1 / 1; overflow-x: auto; overflow-y: hidden;
   border-radius: 10px; box-shadow: 0 22px 54px -14px #0007, 0 0 0 1px var(--line);
   scrollbar-width: thin; scrollbar-color: var(--mint) transparent;
 }

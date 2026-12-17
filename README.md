@@ -155,7 +155,7 @@ Press `1`, `2` or `3` to switch between views.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/diff-dark.png">
-  <img alt="Side-by-side TypeScript diff highlighting the new result limit and changes to search term handling" src="docs/screenshots/diff.png">
+  <img alt="Unified TypeScript diff highlighting the new result limit and changes to search term handling" src="docs/screenshots/diff.png">
 </picture>
 
 ## PrettyGit vs Hunk

@@ -136,7 +136,7 @@ Acceptance criteria:
 - [x] Isolate clipboard tests from the system clipboard. Verify copying by click and keyboard and the unavailable-clipboard message without a desktop session.
 - [ ] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
 - [x] Add a README quick start with prerequisites, build, install, first run, uninstall and known limitations. Verify the instructions from a fresh clone and align the landing page.
-- [ ] Refresh light and dark screenshots of log, status and diff using the sample repository and the updated footer.
+- [x] Refresh light and dark screenshots of log, status and diff using the sample repository and the updated footer.
 - [x] Summarize completed milestones in `CHANGELOG.md`.
 - [x] Document contribution and testing steps in `CONTRIBUTING.md` and private vulnerability reporting in `SECURITY.md`.
 - [ ] Make the repository public as a development preview. Verify anonymous access to the repository, documentation and screenshots.

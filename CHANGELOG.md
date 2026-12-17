@@ -26,6 +26,10 @@ older version, so use the tag and commit to identify a build.
   milestone tags and recorded commit IDs stable.
 - Document contribution and testing workflow in `CONTRIBUTING.md` and private
   vulnerability reporting in `SECURITY.md`; link both from the README.
+- Refresh light and dark log, status and diff screenshots in Ghostty from the
+  sample repository with the shared branch header, updated footer and unified
+  diff layout; use matching 1780×1780 images and align README and landing page
+  descriptions and dimensions.
 
 ## v0.8.0 — UI polish
 
