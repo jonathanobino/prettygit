@@ -81,6 +81,48 @@ def base_env(extra=None):
     return env
 
 
+CLIPBOARD_TOOLS = ("pbcopy", "wl-copy", "xclip", "xsel")
+
+
+def clipboard_shim(root):
+    """Return env vars and a file path for clipboard tools that record stdin.
+
+    The shims are placed first in PATH so tests never touch the real system
+    clipboard, even on a desktop session.
+    """
+    bin_dir = os.path.join(root, "clipboard-bin")
+    os.makedirs(bin_dir, exist_ok=True)
+    for tool in CLIPBOARD_TOOLS:
+        path = os.path.join(bin_dir, tool)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\ncat > \"$PG_CLIPBOARD_FILE\"\n")
+        os.chmod(path, 0o755)
+    clip_file = os.path.join(root, "clipboard.txt")
+    env = {
+        "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
+        "PG_CLIPBOARD_FILE": clip_file,
+    }
+    return env, clip_file
+
+
+def clipboardless_env(root):
+    """Return an environment with Git but no clipboard tool on PATH."""
+    bin_dir = os.path.join(root, "clipboardless-bin")
+    os.makedirs(bin_dir, exist_ok=True)
+    link = os.path.join(bin_dir, "git")
+    if not os.path.exists(link):
+        os.symlink(shutil.which("git"), link)
+    return {"PATH": bin_dir}
+
+
+def read_clipboard(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return handle.read()
+    except FileNotFoundError:
+        return None
+
+
 def git(repo, *args, env_extra=None, check_rc=True):
     env = base_env(env_extra)
     result = subprocess.run(
@@ -1477,7 +1519,9 @@ def test_inspector(root):
     # Root commit via `show HEAD` on the diff fixture (HEAD == base).
     repo = make_diff_repo(os.path.join(root, "inspector-root-repo"))
     full_hash = git(repo, "rev-parse", "HEAD").stdout.decode().strip()
-    session = PtySession(["show", "HEAD"], repo, cols=100, lines=24)
+    clip_env, clip_file = clipboard_shim(root)
+    session = PtySession(["show", "HEAD"], repo, cols=100, lines=24,
+                         env_extra=clip_env)
     try:
         check(session.read_until("Root commit"),
               "show on a root commit labels the empty-tree diff")
@@ -1487,22 +1531,22 @@ def test_inspector(root):
         session.send("jj")  # .gitignore -> bin.dat -> code.ts (all additions)
         check(session.read_until("v0 ="),
               "root inspector shows added file content")
-        # Click the hash (right-aligned, first row) -> clipboard.
+        # Click the hash (right-aligned, first row) -> isolated clipboard.
         session.output = b""
         session.send("\x1b[<0;95;1M")
         check(session.read_until("Copied"), "clicking the hash copies it")
-        paste = shutil.which("pbpaste")
-        if paste:
-            clipped = subprocess.run([paste], capture_output=True,
-                                     text=True, timeout=10).stdout.strip()
-            check(clipped == full_hash,
-                  "clipboard contains the full hash")
+        check(read_clipboard(clip_file) == full_hash,
+              "clicking the hash copies the full hash")
         session.send("m")  # change footer state so the copy message redraws
         session.drain(0.4)
         session.output = b""
+        if os.path.exists(clip_file):
+            os.unlink(clip_file)
         session.send("y")
         check(session.read_until("Copied"),
               "y copies the hash as the keyboard equivalent")
+        check(read_clipboard(clip_file) == full_hash,
+              "y copies the full hash")
         # Esc returns to the log (lazy-loaded).
         session.output = b""
         session.send("\x1b")
@@ -1510,6 +1554,21 @@ def test_inspector(root):
               "Esc from inspector returns to the log view")
         rc = session.quit()
         check(rc == 0, "root inspector session exits cleanly")
+    finally:
+        session.close()
+
+    # No clipboard tool on PATH behaves like a session without a desktop.
+    session = PtySession(["show", "HEAD"], repo, cols=100, lines=24,
+                         env_extra=clipboardless_env(root))
+    try:
+        check(session.read_until("Files ("),
+              "inspector loads without a clipboard tool")
+        session.output = b""
+        session.send("y")
+        check(session.read_until("Clipboard unavailable"),
+              "missing clipboard tools report unavailability")
+        rc = session.quit()
+        check(rc == 0, "clipboard-unavailable session exits cleanly")
     finally:
         session.close()
 

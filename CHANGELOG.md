@@ -12,6 +12,8 @@ older version, so use the tag and commit to identify a build.
   grouping enabled by default and preserving the `d` toggle.
 - Scan tracked files and full Git history with Gitleaks 8.30.1; no exposed
   credentials found.
+- Isolate clipboard tests from the system clipboard, covering copy by click
+  and keyboard plus the unavailable-clipboard message without a desktop.
 
 ## v0.8.0 — UI polish
 

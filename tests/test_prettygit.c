@@ -3,10 +3,12 @@
 #define _DEFAULT_SOURCE 1
 #define _DARWIN_C_SOURCE 1
 
+#include <limits.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1622,21 +1624,81 @@ static void test_process_write_stdin_and_clipboard(void)
               PG_PROCESS_SPAWN_FAILED);
     }
 
-#if defined(__APPLE__)
-    /* pbcopy/pbpaste round-trip on macOS. */
-    CHECK(pg_clipboard_copy("pg-clip-test-123") == 0);
+    /* PATH shims record stdin instead of touching the system clipboard. */
     {
-        PgGitResult result;
-        char *paste_argv[] = {"pbpaste", NULL};
-        CHECK(pg_git_run(paste_argv, 4096, 4096, &result) == PG_GIT_OK);
-        CHECK(result.output &&
-              strcmp(result.output, "pg-clip-test-123") == 0);
-        pg_git_result_free(&result);
+        char root_template[] = "/tmp/pg-clip-XXXXXX";
+        char bin_dir[PATH_MAX];
+        char empty_dir[PATH_MAX];
+        char clip_file[PATH_MAX];
+        char *root = mkdtemp(root_template);
+        const char *tools[] = {"pbcopy", "wl-copy", "xclip", "xsel"};
+        const char *saved_path = getenv("PATH");
+        char *saved_path_copy = saved_path ? strdup(saved_path) : NULL;
+        char *shim_path = NULL;
+        size_t i;
+        int clipboard_status;
+
+        CHECK(root != NULL);
+        if (!root) {
+            free(saved_path_copy);
+            return;
+        }
+        snprintf(bin_dir, sizeof(bin_dir), "%s/bin", root);
+        snprintf(empty_dir, sizeof(empty_dir), "%s/empty", root);
+        snprintf(clip_file, sizeof(clip_file), "%s/clip.txt", root);
+        CHECK(mkdir(bin_dir, 0700) == 0);
+        CHECK(mkdir(empty_dir, 0700) == 0);
+        for (i = 0; i < sizeof(tools) / sizeof(tools[0]); i++) {
+            char path[PATH_MAX];
+            FILE *script;
+            snprintf(path, sizeof(path), "%s/%s", bin_dir, tools[i]);
+            script = fopen(path, "w");
+            CHECK(script != NULL);
+            if (script) {
+                fputs("#!/bin/sh\ncat > \"$PG_CLIPBOARD_FILE\"\n", script);
+                fclose(script);
+                CHECK(chmod(path, 0755) == 0);
+            }
+        }
+        if (saved_path_copy) {
+            size_t len = strlen(bin_dir) + 1 + strlen(saved_path_copy) + 1;
+            shim_path = malloc(len);
+            if (shim_path) {
+                snprintf(shim_path, len, "%s:%s", bin_dir, saved_path_copy);
+            }
+        }
+        CHECK(shim_path != NULL);
+        CHECK(setenv("PG_CLIPBOARD_FILE", clip_file, 1) == 0);
+        if (shim_path) {
+            CHECK(setenv("PATH", shim_path, 1) == 0);
+            clipboard_status = pg_clipboard_copy("pg-clip-test-123");
+            CHECK(clipboard_status == 0);
+            file = fopen(clip_file, "rb");
+            CHECK(file != NULL);
+            if (file) {
+                got = fread(buffer, 1, sizeof(buffer) - 1, file);
+                buffer[got] = '\0';
+                fclose(file);
+                CHECK_STREQ(buffer, "pg-clip-test-123");
+            }
+            unlink(clip_file);
+            /* With no clipboard tool on PATH, copy fails cleanly. */
+            CHECK(setenv("PATH", empty_dir, 1) == 0);
+            CHECK(pg_clipboard_copy("pg-clip-test-123") != 0);
+            CHECK(setenv("PATH", saved_path_copy, 1) == 0);
+        }
+        unsetenv("PG_CLIPBOARD_FILE");
+        for (i = 0; i < sizeof(tools) / sizeof(tools[0]); i++) {
+            char path[PATH_MAX];
+            snprintf(path, sizeof(path), "%s/%s", bin_dir, tools[i]);
+            unlink(path);
+        }
+        rmdir(bin_dir);
+        rmdir(empty_dir);
+        rmdir(root);
+        free(shim_path);
+        free(saved_path_copy);
     }
-#else
-    /* Best effort elsewhere: result depends on installed tools. */
-    (void)pg_clipboard_copy("pg-clip-test-123");
-#endif
 }
 
 static PgInputEvent feed_one(const char *text)
