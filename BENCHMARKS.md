@@ -1,5 +1,58 @@
 # PrettyGit benchmarks
 
+## PrettyGit vs Hunk
+
+PrettyGit 0.8.0 (release build from tag) and Hunk 0.23.0 (native macOS arm64
+executable from hunkdiff) ran on the same host with Darwin 23.6.0 and Apple
+Git 2.39.5. Executable sizes were 173,992 and 98,404,722 bytes respectively.
+Launching Hunk directly excludes the npm Node wrapper from startup and RSS.
+
+[Raw samples](benchmarks/hunk-v0.23.0.json) · [Comparison script](benchmarks/compare.py)
+
+| Measure | PrettyGit median | P95 | IQR | Hunk median | P95 | IQR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Log startup (ms) | 46.60 | 75.73 | 42.02 | 229.49 | 261.62 | 44.31 |
+| Log RSS (MiB) | 2.19 | 2.53 | 0.24 | 113.91 | 114.95 | 0.66 |
+| Idle CPU (%) | 0.00 | 0.00 | 0.00 | 3.76 | 3.82 | 0.01 |
+| Move one commit (ms) | 1.09 | 1.16 | 0.16 | 23.77 | 27.59 | 5.74 |
+| Confirm search (ms) | 1.56 | 1.69 | 0.35 | 19.16 | 21.46 | 1.08 |
+| Jump to oldest after search (ms) | 88.36 | 94.66 | 4.17 | 19.39 | 21.97 | 2.49 |
+| Unified diff startup (ms) | 30.71 | 32.50 | 1.47 | 992.31 | 1023.43 | 15.37 |
+| Unified RSS (MiB) | 3.09 | 3.11 | 0.10 | 533.06 | 536.19 | 4.86 |
+| Previous hunk (unified) (ms) | 2.15 | 2.28 | 0.11 | 14.27 | 19.98 | 6.04 |
+| Split diff startup (ms) | 67.34 | 68.82 | 2.61 | 1003.78 | 1121.22 | 18.74 |
+| Split RSS (MiB) | 3.25 | 3.47 | 0.07 | 517.59 | 522.77 | 5.86 |
+| Previous hunk (split) (ms) | 3.03 | 3.17 | 0.09 | 15.89 | 21.67 | 2.61 |
+| Show commit subject (ms) | 67.54 | 71.77 | 4.86 | 1027.36 | 1078.31 | 23.85 |
+| Show RSS (MiB) | 3.14 | 3.30 | 0.00 | 609.59 | 616.34 | 19.08 |
+
+Each round alternated which tool ran first. After three warm-up rounds, each
+tool ran 20 times per scenario in fresh processes using the milestone fixtures.
+P95 is the 19th sorted sample and IQR uses inclusive quartiles. Reproduce from
+a checkout with the v0.8.0 tag, passing the native executable and a new path.
+
+```sh
+python3 benchmarks/compare.py /path/to/native/hunk /tmp/comparison.json
+```
+
+- Startup runs from launch to the first expected content in a pseudo-terminal.
+  Terminal queries receive no replies, so timeouts can affect these results.
+  The show target is the subject of the root commit, not the completed patch.
+- Log and show use 80×24 cells. The single-branch log has 620 commits.
+  PrettyGit uses `log --group-by-day` and Hunk uses `log --all`. Search times
+  run from Enter to the match for `commit-0400`, excluding typing. After Escape,
+  `G` targets the oldest commit. Hunk may already have loaded it during search,
+  so this measures the interaction, not equivalent Git paging work.
+- The TypeScript diff has 12,000 lines and 1,000 hunks. Unified uses 100×30
+  cells and split uses 160×30. Hunk selects the mode explicitly. PrettyGit
+  selects it by width. Movement (`j`) and previous hunk from the last change
+  (PrettyGit PageUp, Hunk `[`) measure time to first output, not full redraw.
+- RSS samples the viewer after 15 ms of quiet following startup, excluding
+  child processes. It is not peak memory. Idle CPU uses a 250 ms log sample
+  and is limited by the resolution of `ps`.
+- Status, separate graph and day toggles, and highlighting disabled are
+  omitted because the two CLIs lack matching controls for those tests.
+
 ## Milestone comparison
 
 [Full tables with median, P95 and IQR](benchmarks/history-v0.8.md) ·

@@ -79,6 +79,27 @@ Press `1`, `2` or `3` to switch between views.
   <img alt="Side-by-side TypeScript diff highlighting the new result limit and changes to search term handling" src="docs/screenshots/diff.png">
 </picture>
 
+## PrettyGit vs Hunk
+
+Medians from 20 runs per tool on macOS arm64 after three warm-ups.
+Both used the same 620-commit repository and 1,000-hunk diff.
+
+| Measure | PrettyGit 0.8.0 | Hunk 0.23.0 |
+| --- | ---: | ---: |
+| Log startup | 46.60 ms | 229.49 ms |
+| Log RSS | 2.19 MiB | 113.91 MiB |
+| Move one commit | 1.09 ms | 23.77 ms |
+| Confirm search | 1.56 ms | 19.16 ms |
+| Jump to oldest after search | 88.36 ms | 19.39 ms |
+| Unified diff startup | 30.71 ms | 992.31 ms |
+| Split diff startup | 67.34 ms | 1003.78 ms |
+| Show commit subject | 67.54 ms | 1027.36 ms |
+
+Startup measures time to expected content in a pseudo-terminal. RSS covers
+only the native viewer. The jump to the oldest commit depends on how much
+history each tool has already loaded during search.
+[Full results, limitations and raw data](BENCHMARKS.md#prettygit-vs-hunk)
+
 ## Usage (v0.5)
 
 ```sh
@@ -271,12 +292,7 @@ make clean
 `CC`, `CFLAGS`, `CPPFLAGS`, `LDFLAGS`, `PREFIX`, `DESTDIR`,
 `NCURSES_CFLAGS` and `NCURSES_LIBS` overrides are supported.
 
-Measured baseline (macOS arm64, 620-commit fixture): stripped binary
-0.149 MiB, log first frame median 95 ms, log viewer RSS median 2.34 MiB,
-idle CPU 0%; status with 5,000 untracked entries: RSS median 2.08 MiB;
-diff first frame (highlighted / no-highlight): 52 ms / 51 ms medians;
-inspector first frame: 56 ms, RSS 1.91 MiB.
-See [BENCHMARKS.md](BENCHMARKS.md) for method and caveats.
+See [BENCHMARKS.md](BENCHMARKS.md) for milestone results and reproducible comparisons.
 
 PrettyGit queries the terminal background with OSC 11 at startup and
 when you press `r` to refresh. After switching themes, press `r` to update
