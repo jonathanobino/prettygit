@@ -19,6 +19,11 @@ older version, so use the tag and commit to identify a build.
   landing page installer text.
 - Confirm the PrettyGit/prettygit name and copyright holder, add the MIT
   `LICENSE` (Copyright (c) 2026 Jonathan Obino) and link it from the README.
+- Review local paths and historical screenshots before publication: paths
+  appear only in superseded v0.7 raw benchmark logs in older commits, current
+  benchmarks omit them, and all screenshots show only the synthetic fixture
+  with dimension-only image metadata. Retain history unchanged to keep
+  milestone tags and recorded commit IDs stable.
 
 ## v0.8.0 — UI polish
 
