@@ -130,6 +130,12 @@ Acceptance criteria:
 - [ ] Scan tracked files and the full Git history with Gitleaks. Review findings and resolve any exposed credentials before publication.
 - [ ] Review commit email addresses, local paths in historical benchmarks and current and past screenshots for personal or private information. Decide what to retain before making the history public.
 - [ ] Use a single version definition for `--version` and in-app help. Update tests and documentation to reflect the current development milestone.
+- [ ] Add `--no-group-by-day` to start the log without date headers. Keep grouping enabled by default and preserve the `d` toggle. Document and test both startup modes.
+- [ ] Highlight search matches in log, status and diff. Distinguish the current match in light, dark and reduced-color themes while preserving syntax highlighting and diff line tints.
+- [ ] Search paths and patch text across all files in the current diff, including unopened files. Keep the search asynchronous, cancellable and bounded in memory.
+- [ ] Navigate individual diff matches with `n` and `N`, including multiple occurrences on one line. Open the matching file and scroll the occurrence into view in both unified and side-by-side layouts.
+- [ ] Show the current match and total in the footer (e.g. `3/27`). Indicate when the search is still running and the count is partial.
+- [ ] Document search scope and shortcuts in help and the README. Test cross-file navigation, repeated matches on one line, cancellation, no results and match visibility in both diff layouts.
 - [ ] Isolate clipboard tests from the system clipboard. Verify copying by click and keyboard and the unavailable-clipboard message without a desktop session.
 - [ ] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
 - [ ] Add a README quick start with prerequisites, build, install, first run, uninstall and known limitations. Verify the instructions from a fresh clone and align the landing page.
@@ -147,18 +153,18 @@ Acceptance criteria:
 - [ ] Publish native release archives and checksums; provide install/uninstall instructions and a Homebrew formula where practical.
 - [ ] No known high-severity memory safety or repository mutation defects in supported workflows.
 
-## v1.1 — Optional pager integration and deferred UI polish
+## v1.1 — Pager integration, watch mode and UI polish
 
 Acceptance criteria:
 - [ ] Add an optional pager or shell integration only with a clear input/context contract; refresh must never guess original Git arguments.
 - [ ] A stream-only pager displays only what it can faithfully support, with bounded input; repository-aware refresh requires explicit context.
 - [ ] Never silently install global Git configuration, intercept machine-readable Git output, or recurse into PrettyGit when invoking Git internally.
+- [ ] Add an opt-in watch mode for log, status and diff. Coalesce local worktree, index and ref changes and refresh only the affected active view without polling or fetching. Preserve selection and scroll position where possible. Keep manual refresh (`r`) available when filesystem notifications are unavailable.
 - [ ] Add a hideable, single-line header showing repository, branch or detached HEAD, and active view. Shorten long names and reclaim the row on small terminals.
 - [ ] Show the selected commit's position among loaded commits in the log footer, making partial history explicit.
 - [ ] Extend the log footer's position indicator to status entries, diff file/line/hunk, inspector message and help without covering content or breaking narrow terminals.
 - [ ] Fix trackpad stutter when scrolling through long files in unified and side-by-side diffs. Compare redraw latency before and after sustained scrolling, verify direction changes and stopping in Ghostty on macOS, and preserve mouse wheel and keyboard navigation.
 - [ ] Add a one-row horizontal scrollbar for the diff pane (dim ─ track, bold ─ thumb), shown only when the widest diff line exceeds the text viewport; Left/Right scrolling remains available in the meantime.
-- [ ] Highlight search matches, with the current match distinct from other matches, across log/status and the loaded diff without breaking syntax highlighting or line tints.
 
 ## v1.2 — Log customization and diff context
 
