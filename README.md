@@ -145,6 +145,10 @@ or End load further pages on demand unless `-n` limits the total. At most
 either side evicts pages from the opposite side, and search covers only
 the retained/loaded commits.
 
+Log, status and diff show the current branch at the top, even when viewing
+other revisions. Press `r` after switching branches. The header disappears
+on small terminals to leave room for content.
+
 In the log, Enter or clicking a commit opens the inspector for exactly
 that commit (by full object ID); in the inspector, `m` toggles the full
 commit message, clicking the hash (or pressing `y`) copies the full hash

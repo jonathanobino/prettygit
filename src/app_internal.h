@@ -68,6 +68,7 @@ typedef struct {
 
     /* Status view data (loaded lazily on first entry, then retained). */
     PgStatus status;
+    char *branch_header;
     int status_loaded;
     int group_collapsed[PG_STATUS_GROUP_COUNT];
     PgStatusRow *status_rows;
@@ -149,6 +150,8 @@ typedef struct {
 
 char *dup_printf(const char *format, ...);
 int content_height(void);
+int branch_rows(void);
+int log_height(void);
 size_t window_commit_total(const App *app);
 int commit_starts_day_group(const App *app, const PgCommit *commit,
                             const PgCommit *previous);

@@ -131,6 +131,7 @@ Acceptance criteria:
 - [ ] Review commit email addresses, local paths in historical benchmarks and current and past screenshots for personal or private information. Decide what to retain before making the history public.
 - [x] Use a single version definition for `--version` and in-app help. Update tests and documentation to reflect the current development milestone.
 - [x] Add `--no-group-by-day` to start the log without date headers. Keep grouping enabled by default and preserve the `d` toggle. Document and test both startup modes.
+- [x] Show the current branch in a shared single-line header across log, status and diff. Handle detached and unborn HEAD, shorten long names and reclaim the row on small terminals.
 - [ ] Highlight search matches in log, status and diff. Distinguish the current match in light, dark and reduced-color themes while preserving syntax highlighting and diff line tints.
 - [ ] Search paths and patch text across all files in the current diff, including unopened files. Keep the search asynchronous, cancellable and bounded in memory.
 - [ ] Navigate individual diff matches with `n` and `N`, including multiple occurrences on one line. Open the matching file and scroll the occurrence into view in both unified and side-by-side layouts.
@@ -160,7 +161,7 @@ Acceptance criteria:
 - [ ] A stream-only pager displays only what it can faithfully support, with bounded input; repository-aware refresh requires explicit context.
 - [ ] Never silently install global Git configuration, intercept machine-readable Git output, or recurse into PrettyGit when invoking Git internally.
 - [ ] Add an opt-in watch mode for log, status and diff. Coalesce local worktree, index and ref changes and refresh only the affected active view without polling or fetching. Preserve selection and scroll position where possible. Keep manual refresh (`r`) available when filesystem notifications are unavailable.
-- [ ] Add a hideable, single-line header showing repository, branch or detached HEAD, and active view. Shorten long names and reclaim the row on small terminals.
+- [ ] Extend the shared branch header to show the repository and active view. Allow users to hide it.
 - [ ] Show the selected commit's position among loaded commits in the log footer, making partial history explicit.
 - [ ] Extend the log footer's position indicator to status entries, diff file/line/hunk, inspector message and help without covering content or breaking narrow terminals.
 - [ ] Fix trackpad stutter when scrolling through long files in unified and side-by-side diffs. Compare redraw latency before and after sustained scrolling, verify direction changes and stopping in Ghostty on macOS, and preserve mouse wheel and keyboard navigation.

@@ -228,7 +228,9 @@ void draw_log(const App *app)
 {
     int visible = content_height();
     long long line = 0;
-    int y = 0;
+    int top = branch_rows();
+    int rows = log_height();
+    int y = top;
     size_t global = app->first_offset;
     size_t p;
     size_t r;
@@ -238,7 +240,7 @@ void draw_log(const App *app)
     int scrollbar_x = COLS;
 
     if (COLS > 1 &&
-        scrollbar_metrics(app->log_total_rows, visible, app->scroll_line,
+        scrollbar_metrics(app->log_total_rows, rows, app->scroll_line,
                           NULL, NULL)) {
         scrollbar_x = COLS - 1;
     }
@@ -283,14 +285,14 @@ void draw_log(const App *app)
                 previous = commit;
                 global++;
                 if (y >= visible) {
-                    draw_scrollbar_at(scrollbar_x, 0, visible,
-                                      app->log_total_rows, visible,
+                    draw_scrollbar_at(scrollbar_x, top, rows,
+                                      app->log_total_rows, rows,
                                       app->scroll_line);
                     return;
                 }
             }
         }
     }
-    draw_scrollbar_at(scrollbar_x, 0, visible, app->log_total_rows, visible,
+    draw_scrollbar_at(scrollbar_x, top, rows, app->log_total_rows, rows,
                       app->scroll_line);
 }

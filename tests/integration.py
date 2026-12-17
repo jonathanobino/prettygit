@@ -821,6 +821,60 @@ def make_status_repo(path):
     return path
 
 
+def test_branch_header(root):
+    repo = os.path.join(root, "branch-header")
+    os.mkdir(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    session = PtySession(["log"], repo)
+    try:
+        check(session.read_until("No commits yet on main"), "unborn branch in log")
+        session.quit()
+    finally:
+        session.close()
+
+    commit(repo, "fixture", 1700000000)
+    for view in ("log", "status", "diff"):
+        session = PtySession([view], repo)
+        try:
+            check(session.read_until("Branch main"), view + " shares branch header")
+            session.drain(0.2)
+            check(session.output.count(b"Branch main") == 1, view + " has one header")
+            session.quit()
+        finally:
+            session.close()
+
+    git(repo, "checkout", "-q", "--detach")
+    oid = git(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    session = PtySession(["diff"], repo)
+    try:
+        check(session.read_until("Detached HEAD at " + oid[:12]), "detached diff header")
+        session.send("2")
+        check(session.read_until("Working tree clean"), "cache detached status")
+        session.output = b""
+        session.send("3")
+        check(session.read_until("No changes"), "return to diff before refresh")
+        git(repo, "checkout", "-q", "-b", "feature/日本語-long-name")
+        session.send("r")
+        check(session.read_until("Branch feature/日本語"), "refresh reads new branch")
+        session.output = b""
+        session.send("2")
+        check(session.read_until("Working tree clean") and b"Detached HEAD" not in session.output,
+              "returning to status preserves the refreshed branch")
+        session.quit()
+    finally:
+        session.close()
+
+    session = PtySession(["log"], repo, cols=20, lines=5)
+    try:
+        check(session.read_until("fixture") and b"Branch" not in session.output,
+              "small log reclaims the branch row")
+        session.resize(20, 10)
+        check(session.read_until("Branch feature/日本…"), "resize restores clipped branch")
+        session.quit()
+    finally:
+        session.close()
+
+
 def test_status(root):
     repo = make_status_repo(os.path.join(root, "status-repo"))
     before = repo_snapshot(repo)
@@ -861,7 +915,7 @@ def test_status(root):
               "Enter on a staged entry opens its diff")
         session.output = b""
         session.send("2")
-        check(session.read_until("Branch main"),
+        check(session.read_until("Conflicted"),
               "2 returns from diff to status")
         # Collapse/expand the first (conflicted) group with Home + Enter.
         session.send("\x1b[H")
@@ -903,7 +957,7 @@ def test_status(root):
               "1 switches from status to the log view")
         session.output = b""
         session.send("2")
-        check(session.read_until("Branch main"),
+        check(session.read_until("Conflicted"),
               "2 switches back to the status view")
         rc = session.quit()
         check(rc == 0, "view-switch session exits cleanly")
@@ -1113,7 +1167,7 @@ def test_diff(root):
               "side-by-side cells keep the tinted backgrounds")
         session.output = b""
         session.send("2")
-        check(session.read_until("Branch main"), "2 switches to status")
+        check(session.read_until("Unstaged changes"), "2 switches to status")
         session.output = b""
         session.send("3")
         check(session.read_until("changed"),
@@ -1363,7 +1417,7 @@ def test_status_to_diff(root):
               "staged entry opens the staged diff")
         session.output = b""
         session.send("2")
-        check(session.read_until("Branch main"), "back to status (staged)")
+        check(session.read_until("Conflicted"), "back to status (staged)")
         session.send("jjjjjj")  # -> unstaged both.txt entry
         session.drain(0.4)
         session.send("\r")
@@ -1371,7 +1425,7 @@ def test_status_to_diff(root):
               "unstaged entry opens the unstaged diff")
         session.output = b""
         session.send("2")
-        check(session.read_until("Branch main"), "back to status (unstaged)")
+        check(session.read_until("Conflicted"), "back to status (unstaged)")
         session.send("jjjj")  # -> untracked entry
         session.drain(0.4)
         session.send("\r")
@@ -1382,7 +1436,7 @@ def test_status_to_diff(root):
               "untracked diff uses added-file headers, not the preview")
         session.output = b""
         session.send("2")
-        check(session.read_until("Branch main"), "back to status (preview)")
+        check(session.read_until("Conflicted"), "back to status (preview)")
         session.send("\x1b[H")  # Home: first group header
         session.send("j")  # conflicted entry
         session.drain(0.4)
@@ -1497,7 +1551,7 @@ def test_inspector(root):
     try:
         check(session.read_until("other branch secret"), "log loads again")
         session.output = b""
-        session.send("\x1b[<0;5;5M")  # second commit, allowing a day boundary
+        session.send("\x1b[<0;5;6M")  # second commit, allowing a day boundary
         session.drain(0.5)
         check(session.read_until("add src/code.txt"),
               "clicking a log commit opens its inspector")
@@ -1803,7 +1857,8 @@ def test_scrollbars(root):
               "log scrollbar distinguishes the thumb from the track")
         session.output = b""
         sb_press(session, 40, 23)  # track below the thumb: page down
-        check(session.read_until("scroll commit 07"),
+        # The first full commit after a 22-row page starts at row 3.
+        check(session.read_until("scroll commit 18"),
               "log scrollbar track click pages down")
         rc = session.quit()
         check(rc == 0, "log scrollbar session exits cleanly")
@@ -1815,7 +1870,7 @@ def test_scrollbars(root):
         check(session.read_until("scroll commit 28"), "drag log loads")
         session.drain(0.4)
         session.output = b""
-        sb_drag(session, 40, 1, 23)
+        sb_drag(session, 40, 2, 23)
         check(session.read_until("many lines base"),
               "log scrollbar drag reaches the bottom")
         rc = session.quit()
@@ -1847,7 +1902,7 @@ def test_scrollbars(root):
         check(thumb in session.output,
               "diff patch scrollbar appears for a long patch")
         session.output = b""
-        sb_drag(session, 80, 1, 11)
+        sb_drag(session, 80, 2, 11)
         check(session.read_until("changed 119"),
               "diff patch scrollbar drag reaches the last line")
         rc = session.quit()
@@ -2088,10 +2143,10 @@ def test_diff_dir_collapse(root):
               "nested entry is visible before collapsing")
         session.drain(0.4)
         session.output = b""
-        # Rows (0-based): 0 Files, 1 root header, 2..7 entries,
-        # 8 sub header, 9..10 files. Click the sub header (SGR y=9).
-        session.send("\x1b[<0;5;9M")
-        session.send("\x1b[<0;5;9m")
+        # Rows (0-based): 0 branch, 1 Files, 2 root header, 3..8 entries,
+        # 9 sub header, 10..11 files. Click the sub header (SGR y=10).
+        session.send("\x1b[<0;5;10M")
+        session.send("\x1b[<0;5;10m")
         session.drain(0.6)
         check("nested.txt" not in session.output.decode("utf-8", "replace"),
               "clicking a directory header collapses its group")
@@ -2343,6 +2398,7 @@ def main():
             test_graph(repo)
             test_footer(repo)
             test_day_grouping(repo)
+            test_branch_header(root)
             test_status(root)
             test_status_upstream_and_states(root)
             test_diff(root)

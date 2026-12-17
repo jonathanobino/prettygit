@@ -126,3 +126,43 @@ int pg_status_fetch(PgStatus *status, char **error_out)
     }
     return 0;
 }
+
+void pg_branch_fetch(PgStatus *branch)
+{
+    char *args[] = {"git", "--no-pager", "rev-parse", "HEAD",
+                    "--symbolic-full-name", "HEAD", NULL};
+    char *symbolic[] = {"git", "--no-pager", "symbolic-ref", "-q", "HEAD", NULL};
+    PgGitResult result;
+    const char *ref = NULL;
+
+    pg_status_init(branch);
+    /* Resolve the object and full ref together, without scanning the worktree.
+     * Full refs avoid ambiguity when a tag has the same name as a branch. */
+    if (pg_git_run(args, 8192, 4096, &result) == PG_GIT_OK &&
+        result.exit_code_valid) {
+        if (result.exit_code == 0) {
+            char *end = strchr(result.output, '\n');
+            if (end) {
+                *end = '\0';
+                ref = end + 1;
+                if (strcmp(ref, "HEAD\n") == 0) {
+                    branch->detached = 1;
+                    branch->oid = strdup(result.output);
+                }
+            }
+        } else {
+            /* Unborn HEAD still has a symbolic target. */
+            pg_git_result_free(&result);
+            if (pg_git_run(symbolic, 8192, 4096, &result) == PG_GIT_OK &&
+                result.exit_code_valid && result.exit_code == 0) {
+                ref = result.output;
+                branch->unborn = 1;
+            }
+        }
+    }
+    if (ref && strncmp(ref, "refs/heads/", 11) == 0) {
+        ref += 11;
+        branch->head = strndup(ref, strcspn(ref, "\n"));
+    }
+    pg_git_result_free(&result);
+}

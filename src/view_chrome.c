@@ -313,7 +313,8 @@ void draw_footer(App *app)
 
 void draw_empty(App *app)
 {
-    int visible = content_height();
+    int visible = log_height();
+    int y = branch_rows();
     const char *detail;
 
     if (visible <= 0) {
@@ -326,12 +327,12 @@ void draw_empty(App *app)
     } else {
         detail = "No commits match the current revision or pathspec.";
     }
-    draw_segment(0, 0, COLS, "No commits found", A_BOLD);
+    draw_segment(y, 0, COLS, "No commits found", A_BOLD);
     if (visible > 1) {
-        draw_segment(1, 0, COLS, detail, (attr_t)A_DIM);
+        draw_segment(y + 1, 0, COLS, detail, (attr_t)A_DIM);
     }
     if (visible > 2) {
-        draw_segment(2, 0, COLS, "Press r to refresh, or q to quit.",
+        draw_segment(y + 2, 0, COLS, "Press r to refresh, or q to quit.",
                      (attr_t)A_DIM);
     }
 }

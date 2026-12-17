@@ -20,4 +20,7 @@ void pg_status_free_argv(char **argv, size_t argc);
  * git is run read-only (see git_process.c): no index writes, no fetch. */
 int pg_status_fetch(PgStatus *status, char **error_out);
 
+/* Fetch only HEAD metadata. Free with pg_status_free even if HEAD is unknown. */
+void pg_branch_fetch(PgStatus *branch);
+
 #endif

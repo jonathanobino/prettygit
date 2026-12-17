@@ -285,10 +285,54 @@ int content_height(void)
     return 0;
 }
 
+int branch_rows(void)
+{
+    return LINES >= 6 && COLS >= 12;
+}
+
+int log_height(void)
+{
+    return content_height() - branch_rows();
+}
+
+static char *branch_label(const PgStatus *status)
+{
+    if (status->detached) {
+        return status->oid ? dup_printf("Detached HEAD at %.12s", status->oid)
+                           : strdup("Detached HEAD");
+    }
+    if (!status->head) {
+        return strdup("Unknown branch");
+    }
+    return dup_printf(status->unborn ? "No commits yet on %s" : "Branch %s",
+                      status->head);
+}
+
+static void update_branch(App *app, const PgStatus *status)
+{
+    PgStatus branch;
+    char *label;
+
+    if (status) {
+        label = branch_label(status);
+    } else {
+        pg_branch_fetch(&branch);
+        label = branch_label(&branch);
+        pg_status_free(&branch);
+        /* Reload status lazily if its upstream belongs to another branch. */
+        if (app->status_loaded && label && app->branch_header &&
+            strcmp(label, app->branch_header) != 0) {
+            app->status_loaded = 0;
+        }
+    }
+    free(app->branch_header);
+    app->branch_header = label;
+}
+
 static void clamp_scroll(App *app)
 {
     long long total = window_display_lines(app);
-    long long maximum = total - content_height();
+    long long maximum = total - log_height();
 
     app->log_total_rows = total;
 
@@ -308,7 +352,7 @@ static void ensure_selected_visible(App *app)
     long long line;
     long long top;
     int has_header;
-    int visible = content_height();
+    int visible = log_height();
     int commit_rows = visible >= 2 ? 2 : 1;
 
     if (!app->has_selection || visible <= 0) {
@@ -781,7 +825,7 @@ static void go_end(App *app)
 
 static long long visible_commit_count(App *app)
 {
-    int visible = content_height() / 2;
+    int visible = log_height() / 2;
     (void)app;
     return visible > 0 ? visible : 1;
 }
@@ -793,7 +837,7 @@ static void wheel_scroll(App *app, long long delta)
 
     clear_status(app);
     if (delta > 0) {
-        maximum = window_display_lines(app) - content_height();
+        maximum = window_display_lines(app) - log_height();
         if (maximum < 0) {
             maximum = 0;
         }
@@ -996,7 +1040,8 @@ static size_t status_group_count(const App *app, PgStatusGroup group)
 
 int status_top_lines(const App *app)
 {
-    return (app->status.has_upstream || app->status.has_ab) ? 2 : 1;
+    int top = branch_rows();
+    return top + (app->status.has_upstream && content_height() > top + 1);
 }
 
 int status_visible_rows(const App *app)
@@ -1313,6 +1358,7 @@ static int load_status(App *app)
     }
     pg_status_free(&app->status);
     app->status = fresh;
+    update_branch(app, &fresh);
     app->status_loaded = 1;
     rebuild_status_rows(app);
     if (identity.valid || app->status_row_count > 0) {
@@ -1395,8 +1441,11 @@ static void switch_view(App *app, PgView target)
     app->status_match_count = 0;
     app->diff_match_count = 0;
     app->diff_search_cursor = -1;
+    if (!app->branch_header) {
+        update_branch(app, NULL);
+    }
     app->view = target;
-    app->diff_top_offset = target == PG_VIEW_INSPECTOR ? 3 : 0;
+    app->diff_top_offset = target == PG_VIEW_INSPECTOR ? 3 : branch_rows();
     clear_status(app);
     if (target == PG_VIEW_LOG) {
         ensure_selected_visible(app);
@@ -2669,6 +2718,7 @@ static int open_diff_for_status_entry(App *app, const PgStatusEntry *entry)
     }
     clear_search_silent(app);
     app->view = PG_VIEW_DIFF;
+    app->diff_top_offset = branch_rows();
     app->diff_focus_file = 0;
     clear_status(app);
     if (!app->diff_has_selection ||
@@ -2930,6 +2980,9 @@ static void draw_frame(App *app)
         return;
     }
     werase(stdscr);
+    if (!app->help_mode && app->view != PG_VIEW_INSPECTOR && branch_rows()) {
+        draw_segment(0, 0, COLS, app->branch_header, A_BOLD);
+    }
     if (app->help_mode) {
         draw_help(app);
     } else if (app->view == PG_VIEW_STATUS) {
@@ -2974,8 +3027,8 @@ static int scrollbar_pane(App *app, PgScrollbarTarget target,
     switch (target) {
     case PG_SB_LOG:
         pane->x = COLS - 1;
-        pane->y0 = 0;
-        pane->rows = content_height();
+        pane->y0 = branch_rows();
+        pane->rows = log_height();
         pane->total = app->log_total_rows;
         if (pane->total == 0) {
             pane->total = window_display_lines(app);
@@ -3145,7 +3198,7 @@ static void handle_log_mouse(App *app, const PgInputEvent *event)
         event->mouse_y < content_height() && event->mouse_x >= 0 &&
         event->mouse_x < COLS) {
         long long global = commit_at_display_line(
-            app, app->scroll_line + event->mouse_y);
+            app, app->scroll_line + event->mouse_y - branch_rows());
         if (global >= 0) {
             const PgCommit *commit = commit_at(app, (size_t)global);
             clear_status(app);
@@ -3232,6 +3285,9 @@ static void handle_mouse(App *app, const PgInputEvent *event)
         } else if (handle_scrollbar_mouse(app, event, PG_SB_LOG)) {
             return;
         }
+    }
+    if (app->view != PG_VIEW_INSPECTOR && event->mouse_y < branch_rows()) {
+        return;
     }
     if (app->view == PG_VIEW_STATUS) {
         handle_status_mouse(app, event);
@@ -3354,7 +3410,7 @@ static void toggle_day_grouping(App *app)
 
                 if (line > 0) {
                     long long header = line - 1;
-                    long long visible = content_height();
+                    long long visible = log_height();
 
                     if (header < app->scroll_line ||
                         header >= app->scroll_line + visible) {
@@ -3482,9 +3538,15 @@ static void refresh_diff(App *app)
     free(selected_path);
 }
 
+static int diff_page_lines(const App *app)
+{
+    int rows = content_height() - app->diff_top_offset - app->diff_focus_file;
+    return rows > 0 ? rows : 1;
+}
+
 static int handle_diff_char(App *app, uint32_t cp)
 {
-    long long page_lines = content_height() > 0 ? content_height() : 1;
+    long long page_lines = diff_page_lines(app);
 
     if (cp == '\t') {
         toggle_diff_focus(app);
@@ -3679,7 +3741,7 @@ static int handle_diff_char(App *app, uint32_t cp)
 
 static void handle_diff_special(App *app, PgSpecialKey special)
 {
-    long long page_lines = content_height() > 0 ? content_height() : 1;
+    long long page_lines = diff_page_lines(app);
 
     if (special == PG_SPECIAL_BACKTAB) {
         toggle_diff_focus(app);
@@ -3995,6 +4057,9 @@ static int handle_event(App *app, const PgInputEvent *event)
                         !app->search_editing;
     int quit = handle_normal_event(app, event);
     if (refresh_theme) {
+        if (app->view == PG_VIEW_LOG || app->view == PG_VIEW_DIFF) {
+            update_branch(app, NULL);
+        }
         request_terminal_background();
     }
     return quit;
@@ -4061,6 +4126,7 @@ static void app_free(App *app)
     free(app->matches);
     free(app->status_message);
     pg_status_free(&app->status);
+    free(app->branch_header);
     free(app->status_rows);
     free(app->status_matches);
     free(app->diff_rows);
@@ -4196,6 +4262,10 @@ int pg_app_run(const PgAppConfig *config)
     request_terminal_background();
     pg_theme_init(&app.theme);
     terminal_mouse(1);
+    if (app.view != PG_VIEW_INSPECTOR) {
+        app.diff_top_offset = branch_rows();
+        update_branch(&app, app.status_loaded ? &app.status : NULL);
+    }
     if (app.view == PG_VIEW_STATUS) {
         if (!app.status_loaded) {
             (void)load_status(&app);
@@ -4239,11 +4309,14 @@ int pg_app_run(const PgAppConfig *config)
             } else {
                 resize_term(0, 0);
             }
+            if (app.view != PG_VIEW_INSPECTOR) {
+                app.diff_top_offset = branch_rows();
+            }
             if (app.view == PG_VIEW_STATUS) {
                 clamp_status_scroll(&app);
                 ensure_status_selected_visible(&app);
             } else if (app.view == PG_VIEW_DIFF) {
-                clamp_diff_scrolls(&app);
+                diff_ensure_cursor_visible(&app);
             } else {
                 clamp_scroll(&app);
                 ensure_selected_visible(&app);

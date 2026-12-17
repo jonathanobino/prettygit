@@ -18,7 +18,7 @@ void draw_status(const App *app)
     int top = status_top_lines(app);
     int rows_visible = status_visible_rows(app);
     int right = COLS;
-    int y = 0;
+    int y = branch_rows();
     char *line = NULL;
     size_t row_index;
 
@@ -30,32 +30,8 @@ void draw_status(const App *app)
                           app->status_scroll, NULL, NULL)) {
         right = COLS - 1;
     }
-    /* Branch line. */
-    if (app->status.detached) {
-        char short_oid[16];
-        const char *oid = app->status.oid ? app->status.oid : "";
-        if (strcmp(oid, "(initial)") == 0) {
-            line = dup_printf("Detached HEAD");
-        } else {
-            snprintf(short_oid, sizeof(short_oid), "%.12s", oid);
-            line = dup_printf("Detached HEAD at %s", short_oid);
-        }
-    } else if (app->status.unborn) {
-        line = dup_printf("No commits yet on %s",
-                          app->status.head ? app->status.head : "?");
-    } else if (app->status.head) {
-        line = dup_printf("Branch %s", app->status.head);
-    } else {
-        line = dup_printf("Unknown branch");
-    }
-    if (line) {
-        draw_segment(y, 0, COLS, line, (attr_t)A_BOLD);
-        free(line);
-        line = NULL;
-    }
-    y++;
     /* Upstream / ahead-behind line. */
-    if (top > 1 && y < visible) {
+    if (top > y && y < visible) {
         if (app->status.has_upstream && app->status.has_ab) {
             if (app->status.ahead == 0 && app->status.behind == 0) {
                 line = dup_printf("Upstream %s · up to date",
