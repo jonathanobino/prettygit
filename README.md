@@ -23,6 +23,36 @@ even in large repositories.
 PrettyGit complements Git rather than replacing it. Continue using Git for
 commits, staging, checkout, fetching, merging and other write operations.
 
+## Quick start
+
+Install Git, GNU Make, a C17 compiler and the ncurses development headers.
+On macOS, the Command Line Tools provide these. Linux terminal validation
+is still in progress.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/install.sh | sh
+prettygit --version
+```
+
+Run `prettygit` inside any Git repository. Press `?` for help or `q` to quit.
+If the installer reports that the install directory is missing from your
+`PATH`, follow its instructions before running `prettygit --version`.
+
+The installer clones `main` into a temporary directory, builds a release
+binary and installs it at `~/.local/bin/prettygit`. Run it again to update.
+For a custom prefix, replace `| sh` with `| sh -s -- --prefix /absolute/path`.
+
+To uninstall, use the same prefix as the installation:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/uninstall.sh | sh
+```
+
+From a local checkout, run `./install.sh` or `./uninstall.sh` directly
+to use that checkout without downloading anything.
+Both scripts honor `PREFIX` and `DESTDIR`. Uninstalling removes only the
+installed binary and leaves your shell profile alone.
+
 ## Screenshots
 
 Follow the `feat/trail-search` branch in Trailhead, a sample hiking app.
