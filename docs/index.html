@@ -83,26 +83,28 @@
     <section id="performance">
       <div class="wrap">
         <div class="label">Benchmarks / macOS arm64</div>
-        <h2>PrettyGit vs Hunk</h2>
+        <h2>PrettyGit vs Hunk and Lazygit</h2>
         <table>
           <thead>
-            <tr><th scope="col">Median</th><th scope="col">PrettyGit 0.8.0</th><th scope="col">Hunk 0.23.0</th></tr>
+            <tr><th scope="col">Median</th><th scope="col">PrettyGit 0.8.0</th><th scope="col">Hunk 0.23.0</th><th scope="col">Lazygit 0.68.0</th></tr>
           </thead>
           <tbody>
-            <tr><th scope="row">Log startup</th><td>46.60 ms</td><td>229.49 ms</td></tr>
-            <tr><th scope="row">Log RSS</th><td>2.19 MiB</td><td>113.91 MiB</td></tr>
-            <tr><th scope="row">Move one commit</th><td>1.09 ms</td><td>23.77 ms</td></tr>
-            <tr><th scope="row">Confirm search</th><td>1.56 ms</td><td>19.16 ms</td></tr>
-            <tr><th scope="row">Jump to oldest after search</th><td>88.36 ms</td><td>19.39 ms</td></tr>
-            <tr><th scope="row">Unified diff startup</th><td>30.71 ms</td><td>992.31 ms</td></tr>
-            <tr><th scope="row">Split diff startup</th><td>67.34 ms</td><td>1003.78 ms</td></tr>
-            <tr><th scope="row">Show commit subject</th><td>67.54 ms</td><td>1027.36 ms</td></tr>
+            <tr><th scope="row">Log startup</th><td>30.25 ms</td><td>209.18 ms</td><td>1242.90 ms</td></tr>
+            <tr><th scope="row">Log RSS</th><td>2.21 MiB</td><td>113.70 MiB</td><td>26.34 MiB</td></tr>
+            <tr><th scope="row">Move one commit</th><td>0.89 ms</td><td>23.02 ms</td><td>3.93 ms</td></tr>
+            <tr><th scope="row">Confirm search</th><td>1.22 ms</td><td>19.41 ms</td><td>7.70 ms</td></tr>
+            <tr><th scope="row">Jump to oldest after search</th><td>87.77 ms</td><td>20.67 ms</td><td>9.38 ms</td></tr>
+            <tr><th scope="row">Unified diff startup</th><td>30.87 ms</td><td>1025.18 ms</td><td>1130.64 ms</td></tr>
+            <tr><th scope="row">Split diff startup</th><td>66.91 ms</td><td>1015.61 ms</td><td>N/A</td></tr>
+            <tr><th scope="row">Show commit subject</th><td>64.82 ms</td><td>1053.54 ms</td><td>1212.28 ms</td></tr>
           </tbody>
         </table>
         <p>20 runs per tool after three warm-ups, with 620 commits and a 1,000-hunk diff.
           Startup measures time to expected terminal content. RSS covers only the native viewer.
-          Jump times depend on how much history is already loaded.
-          <a href="https://github.com/jonathanobino/prettygit/blob/main/BENCHMARKS.md#prettygit-vs-hunk">Full results and methodology ↗</a>
+          Jump times depend on how much history is already loaded. Lazygit has no built-in
+          side-by-side diff view and no <code>show</code> subcommand; its log view was used for
+          the commit-subject measurement.
+          <a href="https://github.com/jonathanobino/prettygit/blob/main/BENCHMARKS.md#prettygit-vs-hunk-and-lazygit">Full results and methodology ↗</a>
         </p>
       </div>
     </section>

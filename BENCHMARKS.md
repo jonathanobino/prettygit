@@ -1,57 +1,67 @@
 # PrettyGit benchmarks
 
-## PrettyGit vs Hunk
+## PrettyGit vs Hunk and Lazygit
 
-PrettyGit 0.8.0 (release build from tag) and Hunk 0.23.0 (native macOS arm64
-executable from hunkdiff) ran on the same host with Darwin 23.6.0 and Apple
-Git 2.39.5. Executable sizes were 173,992 and 98,404,722 bytes respectively.
-Launching Hunk directly excludes the npm Node wrapper from startup and RSS.
+PrettyGit 0.8.0 (release build from tag), Hunk 0.23.0 (native macOS arm64
+executable from hunkdiff) and Lazygit 0.68.0 (Homebrew macOS arm64 binary)
+ran on the same host with Darwin 23.6.0 and Apple Git 2.39.5. Executable
+sizes were 173,992, 98,404,722 and 20,954,370 bytes respectively. Launching
+Hunk directly excludes the npm Node wrapper from startup and RSS. Lazygit ran
+directly with a temporary config directory and an overlay that only disables
+startup popups and update checks.
 
-[Raw samples](benchmarks/hunk-v0.23.0.json) · [Comparison script](benchmarks/compare.py)
+[Raw samples](benchmarks/lazygit-v0.68.0.json) · [Comparison script](benchmarks/compare.py)
 
-| Measure | PrettyGit median | P95 | IQR | Hunk median | P95 | IQR |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Log startup (ms) | 46.60 | 75.73 | 42.02 | 229.49 | 261.62 | 44.31 |
-| Log RSS (MiB) | 2.19 | 2.53 | 0.24 | 113.91 | 114.95 | 0.66 |
-| Idle CPU (%) | 0.00 | 0.00 | 0.00 | 3.76 | 3.82 | 0.01 |
-| Move one commit (ms) | 1.09 | 1.16 | 0.16 | 23.77 | 27.59 | 5.74 |
-| Confirm search (ms) | 1.56 | 1.69 | 0.35 | 19.16 | 21.46 | 1.08 |
-| Jump to oldest after search (ms) | 88.36 | 94.66 | 4.17 | 19.39 | 21.97 | 2.49 |
-| Unified diff startup (ms) | 30.71 | 32.50 | 1.47 | 992.31 | 1023.43 | 15.37 |
-| Unified RSS (MiB) | 3.09 | 3.11 | 0.10 | 533.06 | 536.19 | 4.86 |
-| Previous hunk (unified) (ms) | 2.15 | 2.28 | 0.11 | 14.27 | 19.98 | 6.04 |
-| Split diff startup (ms) | 67.34 | 68.82 | 2.61 | 1003.78 | 1121.22 | 18.74 |
-| Split RSS (MiB) | 3.25 | 3.47 | 0.07 | 517.59 | 522.77 | 5.86 |
-| Previous hunk (split) (ms) | 3.03 | 3.17 | 0.09 | 15.89 | 21.67 | 2.61 |
-| Show commit subject (ms) | 67.54 | 71.77 | 4.86 | 1027.36 | 1078.31 | 23.85 |
-| Show RSS (MiB) | 3.14 | 3.30 | 0.00 | 609.59 | 616.34 | 19.08 |
+| Measure | PrettyGit median | P95 | IQR | Hunk median | P95 | IQR | Lazygit median | P95 | IQR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Log startup (ms) | 30.25 | 69.31 | 37.78 | 209.18 | 252.23 | 6.59 | 1242.90 | 1276.72 | 28.07 |
+| Log RSS (MiB) | 2.21 | 2.53 | 0.24 | 113.70 | 114.36 | 0.55 | 26.34 | 26.70 | 0.33 |
+| Idle CPU (%) | 0.00 | 0.00 | 0.00 | 3.79 | 3.81 | 0.04 | 0.00 | 0.00 | 0.00 |
+| Move one commit (ms) | 0.89 | 1.13 | 0.21 | 23.02 | 24.81 | 7.29 | 3.93 | 6.08 | 1.48 |
+| Confirm search (ms) | 1.22 | 1.52 | 0.18 | 19.41 | 21.10 | 1.03 | 7.70 | 9.06 | 1.01 |
+| Jump to oldest after search (ms) | 87.77 | 93.62 | 4.41 | 20.67 | 22.91 | 2.93 | 9.38 | 11.97 | 1.98 |
+| Unified diff startup (ms) | 30.87 | 31.55 | 0.67 | 1025.18 | 1126.34 | 28.65 | 1130.64 | 1143.38 | 8.13 |
+| Unified RSS (MiB) | 2.99 | 3.09 | 0.11 | 519.02 | 533.12 | 18.58 | 26.60 | 27.08 | 0.36 |
+| Previous hunk (unified) (ms) | 1.65 | 2.20 | 0.13 | 13.73 | 16.45 | 2.44 | 5.04 | 6.19 | 0.84 |
+| Split diff startup (ms) | 66.91 | 68.08 | 1.83 | 1015.61 | 1071.24 | 24.52 | N/A | N/A | N/A |
+| Split RSS (MiB) | 3.30 | 3.44 | 0.09 | 515.19 | 520.25 | 8.92 | N/A | N/A | N/A |
+| Previous hunk (split) (ms) | 2.29 | 2.68 | 0.25 | 15.12 | 18.00 | 3.76 | N/A | N/A | N/A |
+| Show commit subject (ms) | 64.82 | 66.98 | 3.68 | 1053.54 | 1252.13 | 69.54 | 1212.28 | 1224.85 | 12.11 |
+| Show RSS (MiB) | 3.24 | 3.42 | 0.19 | 564.22 | 608.05 | 48.32 | 25.89 | 26.28 | 0.41 |
 
-Each round alternated which tool ran first. After three warm-up rounds, each
-tool ran 20 times per scenario in fresh processes using the milestone fixtures.
-P95 is the 19th sorted sample and IQR uses inclusive quartiles. Reproduce from
-a checkout with the v0.8.0 tag, passing the native executable and a new path.
+Each round rotated which tool ran first and reversed the order every third
+round. After three warm-up rounds, each tool ran 20 times per scenario in fresh
+processes using the milestone fixtures. P95 is the 19th sorted sample and IQR
+uses inclusive quartiles. Reproduce from a checkout with the v0.8.0 tag,
+passing the native Hunk executable, Lazygit and a new path.
 
 ```sh
-python3 benchmarks/compare.py /path/to/native/hunk /tmp/comparison.json
+python3 benchmarks/compare.py /path/to/native/hunk /path/to/lazygit /tmp/comparison.json
 ```
 
 - Startup runs from launch to the first expected content in a pseudo-terminal.
   Terminal queries receive no replies, so timeouts can affect these results.
   The show target is the subject of the root commit, not the completed patch.
+  Lazygit has no `show` subcommand, so its log view on the one-commit diff
+  repository was timed until the subject appeared.
 - Log and show use 80×24 cells. The single-branch log has 620 commits.
-  PrettyGit uses `log --group-by-day` and Hunk uses `log --all`. Search times
-  run from Enter to the match for `commit-0400`, excluding typing. After Escape,
-  `G` targets the oldest commit. Hunk may already have loaded it during search,
-  so this measures the interaction, not equivalent Git paging work.
+  PrettyGit uses `log --group-by-day`, Hunk uses `log --all` and Lazygit uses
+  `log`. Search times run from Enter to the match for `commit-0400`, excluding
+  typing; Lazygit ends when its search-match status appears. After Escape, `G`
+  targets the oldest commit in PrettyGit and Hunk, and `>` does in Lazygit.
+  Hunk and Lazygit may already have loaded it during search, so this measures
+  the interaction, not equivalent Git paging work.
 - The TypeScript diff has 12,000 lines and 1,000 hunks. Unified uses 100×30
-  cells and split uses 160×30. Hunk selects the mode explicitly. PrettyGit
-  selects it by width. Movement (`j`) and previous hunk from the last change
-  (PrettyGit PageUp, Hunk `[`) measure time to first output, not full redraw.
+  cells and split uses 160×30. Hunk selects the mode explicitly, PrettyGit
+  selects it by width, and Lazygit has no built-in side-by-side view so its
+  split metrics are N/A. Movement (`j`) and previous hunk from the last change
+  (PrettyGit PageUp, Hunk `[`, Lazygit `h` in the focused main view) measure
+  time to first output, not full redraw.
 - RSS samples the viewer after 15 ms of quiet following startup, excluding
   child processes. It is not peak memory. Idle CPU uses a 250 ms log sample
   and is limited by the resolution of `ps`.
 - Status, separate graph and day toggles, and highlighting disabled are
-  omitted because the two CLIs lack matching controls for those tests.
+  omitted because the CLIs lack matching controls for those tests.
 
 ## Milestone comparison
 

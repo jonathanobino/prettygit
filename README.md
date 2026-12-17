@@ -158,26 +158,28 @@ Press `1`, `2` or `3` to switch between views.
   <img alt="Unified TypeScript diff highlighting the new result limit and changes to search term handling" src="docs/screenshots/diff.png">
 </picture>
 
-## PrettyGit vs Hunk
+## PrettyGit vs Hunk and Lazygit
 
 Medians from 20 runs per tool on macOS arm64 after three warm-ups.
-Both used the same 620-commit repository and 1,000-hunk diff.
+All three used the same 620-commit repository and 1,000-hunk diff.
 
-| Measure | PrettyGit 0.8.0 | Hunk 0.23.0 |
-| --- | ---: | ---: |
-| Log startup | 46.60 ms | 229.49 ms |
-| Log RSS | 2.19 MiB | 113.91 MiB |
-| Move one commit | 1.09 ms | 23.77 ms |
-| Confirm search | 1.56 ms | 19.16 ms |
-| Jump to oldest after search | 88.36 ms | 19.39 ms |
-| Unified diff startup | 30.71 ms | 992.31 ms |
-| Split diff startup | 67.34 ms | 1003.78 ms |
-| Show commit subject | 67.54 ms | 1027.36 ms |
+| Measure | PrettyGit 0.8.0 | Hunk 0.23.0 | Lazygit 0.68.0 |
+| --- | ---: | ---: | ---: |
+| Log startup | 30.25 ms | 209.18 ms | 1242.90 ms |
+| Log RSS | 2.21 MiB | 113.70 MiB | 26.34 MiB |
+| Move one commit | 0.89 ms | 23.02 ms | 3.93 ms |
+| Confirm search | 1.22 ms | 19.41 ms | 7.70 ms |
+| Jump to oldest after search | 87.77 ms | 20.67 ms | 9.38 ms |
+| Unified diff startup | 30.87 ms | 1025.18 ms | 1130.64 ms |
+| Split diff startup | 66.91 ms | 1015.61 ms | N/A |
+| Show commit subject | 64.82 ms | 1053.54 ms | 1212.28 ms |
 
 Startup measures time to expected content in a pseudo-terminal. RSS covers
 only the native viewer. The jump to the oldest commit depends on how much
-history each tool has already loaded during search.
-[Full results, limitations and raw data](BENCHMARKS.md#prettygit-vs-hunk)
+history each tool has already loaded during search. Lazygit has no built-in
+side-by-side diff view and no `show` subcommand; its log view was used for the
+commit-subject measurement.
+[Full results, limitations and raw data](BENCHMARKS.md#prettygit-vs-hunk-and-lazygit)
 
 ## Usage (v0.9)
 

@@ -100,11 +100,21 @@ def set_winsize(fd, cols, lines):
 
 
 class PtyRun:
-    def __init__(self, cwd, args=(), *, binary=None, cols=80, lines=24):
+    def __init__(self, cwd, args=(), *, binary=None, cols=80, lines=24,
+                 controlling_tty=False):
         self.master, self.slave = pty.openpty()
         set_winsize(self.slave, cols, lines)
         env = dict(os.environ)
         env.update({"TERM": "xterm-256color", "LANG": "en_US.UTF-8"})
+        popen_kwargs = {}
+        if controlling_tty:
+            def attach_tty():
+                os.setsid()
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+            popen_kwargs["preexec_fn"] = attach_tty
+        else:
+            popen_kwargs["start_new_session"] = True
         self.proc = subprocess.Popen(
             [binary or BIN] + list(args),
             cwd=cwd,
@@ -112,8 +122,8 @@ class PtyRun:
             stdout=self.slave,
             stderr=self.slave,
             env=env,
-            start_new_session=True,
             close_fds=True,
+            **popen_kwargs,
         )
         os.close(self.slave)
         self.slave = -1
