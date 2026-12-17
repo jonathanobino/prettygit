@@ -92,25 +92,33 @@ figcaption code::before { content: "$ "; color: var(--mint) }
 kbd { border: 1px solid var(--line); padding: 1px 5px; background: #8899bb12; border-radius: 4px; font: 13px var(--mono) }
 .shell { background: var(--surface); border: 1px solid var(--line); border-radius: 15px; font: 14px/1.45 var(--mono); min-width: 0 }
 .shell div { display: flex; align-items: center; border-bottom: 1px solid var(--line) }
-.features { display: grid; grid-template-columns: repeat(3,1fr); gap: 6% }
+.features { display: grid; grid-template-columns: repeat(4,1fr); gap: 6% }
 .features, #performance, #install { padding-block: 74px }
 article { display: flex; flex-direction: column; align-items: start }
 article svg { width: 30px; height: 30px; color: var(--mint); margin-bottom: 22px }
 article:nth-child(2) svg { color: #a38aff }
-article:last-child svg { color: #58aaff }
+article:nth-child(3) svg { color: #58aaff }
+article:nth-child(4) svg { color: #ffb86c }
 h2 { font-size: clamp(34px, 3.2vw, 48px); margin-top: 20px }
 article h2 { font-size: 24px; margin: 0; letter-spacing: -.035em }
 article a, #performance p { margin-top: auto; font-size: 14px }
 article a:hover, #performance a:hover { text-decoration: underline }
 #performance { background: var(--surface); border-top: 1px solid var(--line) }
-#performance table { width: 100%; border-collapse: collapse; margin: 32px 0 24px; font-variant-numeric: tabular-nums }
+#performance .wrap { max-width: 980px }
+#performance table { width: 100%; border-collapse: collapse; margin: 32px 0 24px; font-variant-numeric: tabular-nums; table-layout: fixed }
 #performance th, #performance td { padding: 12px 0; border-bottom: 1px solid var(--line); text-align: right }
-#performance th:first-child { text-align: left }
+#performance th:first-child { text-align: left; width: 24% }
+#performance thead th:nth-child(2) { width: 16% }
 #performance tbody th { font-weight: 400 }
 #performance td { white-space: nowrap; padding-left: 8px }
-#performance thead { color: var(--mint) }
+#performance thead { color: var(--text) }
+#performance thead .pg { color: var(--mint) }
+#performance .pg { color: var(--ink); background: #54dcb914; font-weight: 600; padding-inline: 14px }
+.stats { display: grid; grid-template-columns: repeat(3,1fr); gap: 6%; margin: 40px 0 0 }
+.stats strong { display: block; font: 700 clamp(40px,3.8vw,56px)/1 var(--mono); letter-spacing: -.05em; color: var(--mint) }
+.stats span { display: block; margin-top: 12px; font-size: 14px; color: var(--text) }
 .shell div { padding: 14px 20px; justify-content: space-between; border-radius: 15px 15px 0 0 }
-#copy { color: var(--mint) }
+.copy { color: var(--mint) }
 pre { margin: 0; padding: 22px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 2 }
 code { font-family: var(--mono) }
 footer { border-top: 1px solid var(--line) }
@@ -120,7 +128,9 @@ footer .brand { font-size: 19px }
   .wrap { width: 92% }
   .actions { gap: 8px }
   .actions a { padding-inline: 14px; font-size: 15px }
-  .features { gap: 4% }
+  .features { grid-template-columns: repeat(2,1fr); gap: 40px 4% }
+  .stats { gap: 4% }
+  #performance thead th:nth-child(2) { width: 18% }
 }
 @media (max-width: 960px) {
   .wrap { width: min(91%, 720px) }
@@ -135,6 +145,7 @@ footer .brand { font-size: 19px }
   .features { grid-template-columns: 1fr; gap: 36px }
   article svg { margin-bottom: 14px }
   .features, #performance, #install { padding-block: 48px }
+  #performance thead th:nth-child(2) { width: 23% }
 }
 @media (max-width: 720px) {
   nav, footer { min-height: 66px; gap: 16px; font-size: 14px }
@@ -149,6 +160,9 @@ footer .brand { font-size: 19px }
   .hero::after { height: 62%; background-size: 170% 90% }
   .split { padding-block: 44px; gap: 34px }
   #performance table { font-size: 13px; table-layout: fixed }
+  #performance th:first-child { width: 34% }
+  #performance thead th:nth-child(2) { width: 22% }
+  #performance .pg { padding-inline: 0 }
 }
 @media (max-width: 510px) {
   .actions { gap: 8px }
@@ -157,6 +171,7 @@ footer .brand { font-size: 19px }
   .shell { font-size: 13px }
   .capture { border-radius: 6px }
   figcaption { font-size: 13px }
+  .stats { grid-template-columns: 1fr; gap: 24px }
 }
 @media (max-width: 380px) {
   .actions svg, .github svg { display: none }
@@ -164,4 +179,6 @@ footer .brand { font-size: 19px }
   .intro small { font-size: 11px }
   .github { padding: 6px; font-size: 13px }
   .brand { gap: 5px; font-size: 18px }
+  #performance th:first-child { width: 30% }
+  #performance thead th:nth-child(2) { width: 23.4% }
 }

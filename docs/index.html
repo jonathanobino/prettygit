@@ -47,6 +47,7 @@
             <button data-view="log">Log</button>
             <button data-view="status">Status</button>
             <button data-view="diff">Diff</button>
+            <button data-view="show">Show</button>
           </div>
           <div class="capture">
             <a id="original" href="screenshots/log.png">
@@ -79,30 +80,39 @@
         <p>Compare revisions in unified or side-by-side diffs. Jump between hunks with syntax highlighting for the active file.</p>
         <a data-image="diff" href="screenshots/diff.png">View diff screenshot ⤢</a>
       </article>
+      <article>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.2 15.2 20.5 20.5M7.8 10.5h5.4M10.5 7.8v5.4"/></svg>
+        <h2>Inspect any commit</h2>
+        <p>Open a commit from the log or with <code>show</code> to read its full message, copy its hash and review its changes file by file.</p>
+        <a data-image="show" href="screenshots/show.png">View inspector screenshot ⤢</a>
+      </article>
     </section>
     <section id="performance">
       <div class="wrap">
         <div class="label">Benchmarks / macOS arm64</div>
         <h2>PrettyGit vs Hunk and Lazygit</h2>
+        <div class="stats">
+          <div><strong>41×</strong><span>faster log startup than Lazygit 0.68.0</span></div>
+          <div><strong>51×</strong><span>less log memory than Hunk 0.23.0</span></div>
+          <div><strong>0.89 ms</strong><span>to move one commit in the log</span></div>
+        </div>
         <table>
           <thead>
-            <tr><th scope="col">Median</th><th scope="col">PrettyGit 0.8.0</th><th scope="col">Hunk 0.23.0</th><th scope="col">Lazygit 0.68.0</th></tr>
+            <tr><th scope="col">Median</th><th scope="col" class="pg">PrettyGit 0.8.0</th><th scope="col">Hunk 0.23.0</th><th scope="col">Lazygit 0.68.0</th></tr>
           </thead>
           <tbody>
-            <tr><th scope="row">Log startup</th><td>30.25 ms</td><td>209.18 ms</td><td>1242.90 ms</td></tr>
-            <tr><th scope="row">Log RSS</th><td>2.21 MiB</td><td>113.70 MiB</td><td>26.34 MiB</td></tr>
-            <tr><th scope="row">Move one commit</th><td>0.89 ms</td><td>23.02 ms</td><td>3.93 ms</td></tr>
-            <tr><th scope="row">Confirm search</th><td>1.22 ms</td><td>19.41 ms</td><td>7.70 ms</td></tr>
-            <tr><th scope="row">Jump to oldest after search</th><td>87.77 ms</td><td>20.67 ms</td><td>9.38 ms</td></tr>
-            <tr><th scope="row">Unified diff startup</th><td>30.87 ms</td><td>1025.18 ms</td><td>1130.64 ms</td></tr>
-            <tr><th scope="row">Split diff startup</th><td>66.91 ms</td><td>1015.61 ms</td><td>N/A</td></tr>
-            <tr><th scope="row">Show commit subject</th><td>64.82 ms</td><td>1053.54 ms</td><td>1212.28 ms</td></tr>
+            <tr><th scope="row">Log startup</th><td class="pg">30.25 ms</td><td>209.18 ms</td><td>1242.90 ms</td></tr>
+            <tr><th scope="row">Log RSS</th><td class="pg">2.21 MiB</td><td>113.70 MiB</td><td>26.34 MiB</td></tr>
+            <tr><th scope="row">Move one commit</th><td class="pg">0.89 ms</td><td>23.02 ms</td><td>3.93 ms</td></tr>
+            <tr><th scope="row">Confirm search</th><td class="pg">1.22 ms</td><td>19.41 ms</td><td>7.70 ms</td></tr>
+            <tr><th scope="row">Unified diff startup</th><td class="pg">30.87 ms</td><td>1025.18 ms</td><td>1130.64 ms</td></tr>
+            <tr><th scope="row">Split diff startup</th><td class="pg">66.91 ms</td><td>1015.61 ms</td><td>N/A</td></tr>
+            <tr><th scope="row">Show commit subject</th><td class="pg">64.82 ms</td><td>1053.54 ms</td><td>1212.28 ms</td></tr>
           </tbody>
         </table>
         <p>20 runs per tool after three warm-ups, with 620 commits and a 1,000-hunk diff.
           Startup measures time to expected terminal content. RSS covers only the native viewer.
-          Jump times depend on how much history is already loaded. Lazygit has no built-in
-          side-by-side diff view and no <code>show</code> subcommand; its log view was used for
+          Lazygit has no built-in side-by-side diff view and no <code>show</code> subcommand; its log view was used for
           the commit-subject measurement.
           <a href="https://github.com/jonathanobino/prettygit/blob/main/BENCHMARKS.md#prettygit-vs-hunk-and-lazygit">Full results and methodology ↗</a>
         </p>
@@ -114,12 +124,24 @@
         <h2>Install PrettyGit</h2>
         <p>The installer clones <code>main</code> into a temporary directory, builds a release binary and installs it at <code>~/.local/bin/prettygit</code>. You’ll need curl, Git, Make, a C17 compiler and the ncurses development headers. On macOS, Apple’s Command Line Tools provide these; on Linux, install your distribution’s ncurses development package. Linux terminal validation is still in progress.</p>
         <p>With <code>~/.local/bin</code> on your PATH, run <code>prettygit</code> inside any Git repository. Press <kbd>?</kbd> for help or <kbd>q</kbd> to quit.</p>
-        <p>See the <a href="https://github.com/jonathanobino/prettygit#quick-start">README quick start</a> for building from a local clone, custom prefixes, uninstall instructions and known limitations.</p>
+        <p>See the <a href="https://github.com/jonathanobino/prettygit#quick-start">README quick start</a> for building from a local clone, custom prefixes and known limitations.</p>
       </div>
       <div class="shell">
-        <div>$ Shell <button hidden id="copy" aria-live="polite">Copy commands</button></div>
+        <div>$ Shell <button hidden class="copy" aria-live="polite">Copy commands</button></div>
         <pre><code>curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/install.sh | sh
 prettygit --version</code></pre>
+      </div>
+    </section>
+    <section class="wrap split" id="uninstall">
+      <div>
+        <div class="label">Uninstall</div>
+        <h2>Uninstall PrettyGit</h2>
+        <p>The uninstaller removes the binary installed at <code>~/.local/bin/prettygit</code> and nothing else — your shell profile and repositories are untouched.</p>
+        <p>Installed with a custom prefix? Replace <code>| sh</code> with <code>| sh -s -- --prefix /absolute/path</code>, or run <code>./uninstall.sh</code> from a local checkout.</p>
+      </div>
+      <div class="shell">
+        <div>$ Shell <button hidden class="copy" aria-live="polite">Copy commands</button></div>
+        <pre><code>curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/uninstall.sh | sh</code></pre>
       </div>
     </section>
   </main>

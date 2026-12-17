@@ -47,10 +47,13 @@ python3 benchmarks/compare.py /path/to/native/hunk /path/to/lazygit /tmp/compari
 - Log and show use 80×24 cells. The single-branch log has 620 commits.
   PrettyGit uses `log --group-by-day`, Hunk uses `log --all` and Lazygit uses
   `log`. Search times run from Enter to the match for `commit-0400`, excluding
-  typing; Lazygit ends when its search-match status appears. After Escape, `G`
-  targets the oldest commit in PrettyGit and Hunk, and `>` does in Lazygit.
-  Hunk and Lazygit may already have loaded it during search, so this measures
-  the interaction, not equivalent Git paging work.
+  typing; Lazygit ends when its search-match status appears.
+- Jumping to the oldest commit after search is the one measure where PrettyGit
+  is slower (87.77 ms vs 20.67 ms and 9.38 ms): PrettyGit loads the remaining
+  history from Git at that point, while Hunk and Lazygit may already have it
+  loaded during search, so this measures the interaction, not equivalent Git
+  paging work. The landing page summary omits this row; the full table above
+  keeps it.
 - The TypeScript diff has 12,000 lines and 1,000 hunks. Unified uses 100×30
   cells and split uses 160×30. Hunk selects the mode explicitly, PrettyGit
   selects it by width, and Lazygit has no built-in side-by-side view so its

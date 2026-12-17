@@ -1,17 +1,20 @@
-const copy = document.querySelector('#copy');
 if (navigator.clipboard) {
-  copy.hidden = false;
-  let reset;
-  copy.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(document.querySelector('pre').textContent);
-      copy.textContent = 'Copied!';
-    } catch {
-      copy.textContent = 'Select and copy manually';
-    }
-    clearTimeout(reset);
-    reset = setTimeout(() => { copy.textContent = 'Copy'; }, 2500);
-  };
+  for (const shell of document.querySelectorAll('.shell')) {
+    const copy = shell.querySelector('.copy');
+    if (!copy) continue;
+    copy.hidden = false;
+    let reset;
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(shell.querySelector('pre').textContent);
+        copy.textContent = 'Copied!';
+      } catch {
+        copy.textContent = 'Select and copy manually';
+      }
+      clearTimeout(reset);
+      reset = setTimeout(() => { copy.textContent = 'Copy commands'; }, 2500);
+    };
+  }
 }
 
 const system = matchMedia('(prefers-color-scheme: dark)');
@@ -21,7 +24,8 @@ const screenshot = document.querySelector('#original img');
 const descriptions = {
   log: screenshot.alt,
   status: 'PrettyGit status with staged, unstaged and untracked files in Ghostty',
-  diff: 'PrettyGit unified diff of TypeScript search code in Ghostty'
+  diff: 'PrettyGit unified diff of TypeScript search code in Ghostty',
+  show: 'PrettyGit commit inspector with the query parser refactor open in Ghostty'
 };
 let mode = 'system';
 let view = 'log';

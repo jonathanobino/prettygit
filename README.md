@@ -158,6 +158,13 @@ Press `1`, `2` or `3` to switch between views.
   <img alt="Unified TypeScript diff highlighting the new result limit and changes to search term handling" src="docs/screenshots/diff.png">
 </picture>
 
+### Show · `prettygit show`
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/show-dark.png">
+  <img alt="Commit inspector for the query parser refactor, with hash, author, subject, message line and a TypeScript diff pane" src="docs/screenshots/show.png">
+</picture>
+
 ## PrettyGit vs Hunk and Lazygit
 
 Medians from 20 runs per tool on macOS arm64 after three warm-ups.

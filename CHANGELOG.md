@@ -30,6 +30,15 @@ older version, so use the tag and commit to identify a build.
   sample repository with the shared branch header, updated footer and unified
   diff layout; use matching 1780×1780 images and align README and landing page
   descriptions and dimensions.
+- Add the commit inspector to the landing page gallery and feature cards and to
+  the README screenshots, with new light and dark `prettygit show` captures.
+- Keep the landing page install copy button at its full label after it resets.
+- Lead the landing page benchmarks with hero stats (41× faster log startup than
+  Lazygit, 51× less log memory than Hunk, 0.89 ms per commit move), highlight
+  the PrettyGit column and drop the jump-to-oldest row from the summary;
+  BENCHMARKS.md keeps the measure and explains why it is slower.
+- Add an uninstall section with its own copyable command to the landing page
+  next to the install steps.
 
 ## v0.8.0 — UI polish
 
