@@ -79,7 +79,6 @@ void draw_status(const App *app)
                 &app->status.entries[row->entry_index];
             attr_t base = selected ? (attr_t)A_UNDERLINE : 0;
             int x = 0;
-            char *display_path = NULL;
 
             x = draw_segment(y, x, right - x, "  ", base);
             if (x < right) {
@@ -90,28 +89,27 @@ void draw_status(const App *app)
                                  status_code_attr(&app->theme, entry->code, 0) |
                                      (selected ? (attr_t)A_UNDERLINE : 0));
             }
-            if (entry->orig_path) {
-                display_path = dup_printf("%s -> %s", entry->orig_path,
-                                          entry->path);
-            }
+            x = draw_segment(y, x, right - x, "  ", base);
             if (x < right) {
-                x = draw_segment(y, x, right - x, "  ", base);
-            }
-            if (x < right) {
-                const char *text =
-                    display_path ? display_path : entry->path;
-
-                if ((long long)pg_text_width(text) >
-                    (long long)(right - x)) {
-                    const char *slash = strrchr(entry->path, '/');
-                    text = slash ? slash + 1 : entry->path;
+                const char *path = entry->path;
+                size_t width = pg_text_width(path);
+                if (entry->group == PG_STATUS_GROUP_UNTRACKED) {
+                    base |= A_DIM;
                 }
-                draw_segment(y, x, right - x, text,
-                             base | (entry->group == PG_STATUS_GROUP_UNTRACKED
-                                         ? (attr_t)A_DIM
-                                         : 0));
+                if (entry->orig_path) {
+                    width += pg_text_width(entry->orig_path) + 4;
+                }
+                if (width > (size_t)(right - x)) {
+                    const char *slash = strrchr(path, '/');
+                    path = slash ? slash + 1 : path;
+                } else if (entry->orig_path) {
+                    x = draw_search_segment(y, x, right - x, entry->orig_path,
+                                            base, app->confirmed_query, selected);
+                    x = draw_segment(y, x, right - x, " -> ", base);
+                }
+                draw_search_segment(y, x, right - x, path, base,
+                                    app->confirmed_query, selected);
             }
-            free(display_path);
         }
         y++;
     }

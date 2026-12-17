@@ -132,7 +132,7 @@ Acceptance criteria:
 - [x] Use a single version definition for `--version` and in-app help. Update tests and documentation to reflect the current development milestone.
 - [x] Add `--no-group-by-day` to start the log without date headers. Keep grouping enabled by default and preserve the `d` toggle. Document and test both startup modes.
 - [x] Show the current branch in a shared single-line header across log, status and diff. Handle detached and unborn HEAD, shorten long names and reclaim the row on small terminals.
-- [ ] Highlight search matches in log, status and diff. Distinguish the current match in light, dark and reduced-color themes while preserving syntax highlighting and diff line tints.
+- [x] Highlight search matches in log, status and diff. Distinguish the current match in light, dark and reduced-color themes while preserving syntax highlighting and diff line tints.
 - [ ] Search paths and patch text across all files in the current diff, including unopened files. Keep the search asynchronous, cancellable and bounded in memory.
 - [ ] Navigate individual diff matches with `n` and `N`, including multiple occurrences on one line. Open the matching file and scroll the occurrence into view in both unified and side-by-side layouts.
 - [ ] Show the current match and total in the footer (e.g. `3/27`). Indicate when the search is still running and the count is partial.

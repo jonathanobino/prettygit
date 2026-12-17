@@ -69,6 +69,8 @@ Log, status and diff share a single-line header showing the current worktree bra
 
 Keep the visible selection and scroll position stable across resize and refresh when the item still exists. Do not refresh unrelated views on every action. Use keyboard equivalents for all mouse actions; handle terminal mouse support differences gracefully. The footer highlights keys separately from their descriptions. Show only complete shortcuts that fit after the search prompt, status or loading message. Errors take the full footer row.
 
+After search confirmation, underline visible matches in log, status and diff. Also use bold for matches in the current result (commit, status entry, diff path or patch line). Preserve syntax colors, line backgrounds and inline tints in both diff layouts. On reduced palettes, use bold for inline changes on lines with visible matches so underline remains available for search.
+
 Use terminal-default background, limited semantic colors (add/delete/selection/metadata), and readable monochrome fallbacks. No mandatory borders or decorative panels. Do not emit untrusted terminal control sequences from repository content. Sanitize control characters before rendering, without altering paths passed to Git.
 
 Responsive defaults (columns): below 80, one pane with a toggleable tree; 80–139, sidebar plus unified diff; 140 or more, sidebar plus side-by-side diff. Respect manual layout overrides when viable; fall back gracefully when space is insufficient. Support very small terminals without crashes or negative dimensions.

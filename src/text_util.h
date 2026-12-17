@@ -34,6 +34,12 @@ typedef struct {
 char *pg_text_clip_span(const char *input, size_t offset_width,
                         size_t max_width, PgTextSpan *span);
 
+/* Like pg_text_clip_span, also mapping matches to the displayed bytes.
+ * Caller frees both the string and *mask (NULL when no match is visible). */
+char *pg_text_clip_search(const char *input, size_t offset_width,
+                          size_t max_width, PgTextSpan *span,
+                          const char *query, char **mask);
+
 /* Convert a (valid UTF-8) string to a wide string, locale independently.
  * Invalid bytes become L'?'. Returns newly allocated buffer or NULL. */
 wchar_t *pg_text_to_wide(const char *input);

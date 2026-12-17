@@ -369,9 +369,31 @@ static size_t remaining_display_width(const unsigned char *s, size_t remaining)
     return width;
 }
 
-char *pg_text_clip_span(const char *input, size_t offset_width,
-                        size_t max_width, PgTextSpan *span)
+static char ascii_lower(char c)
 {
+    if (c >= 'A' && c <= 'Z') {
+        return (char)(c - 'A' + 'a');
+    }
+    return c;
+}
+
+static int ascii_equal(const char *a, const char *b, size_t len)
+{
+    for (size_t i = 0; i < len; i++) {
+        if (ascii_lower(a[i]) != ascii_lower(b[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+char *pg_text_clip_search(const char *input, size_t offset_width,
+                          size_t max_width, PgTextSpan *span,
+                          const char *query, char **mask)
+{
+    size_t query_len = query && mask ? strlen(query) : 0;
+    size_t match_end = 0, mask_cap = 0;
+    int first_visible = 1;
     PgTextSpan original = {0};
     size_t cluster_start = 0;
     static const char ellipsis[] = "\xE2\x80\xA6"; /* U+2026 */
@@ -383,6 +405,9 @@ char *pg_text_clip_span(const char *input, size_t offset_width,
     size_t budget;
     int truncated = 0;
 
+    if (mask) {
+        *mask = NULL;
+    }
     if (span) {
         original = *span;
         *span = (PgTextSpan){0};
@@ -403,6 +428,7 @@ char *pg_text_clip_span(const char *input, size_t offset_width,
     budget = max_width - 1; /* reserve one cell for the ellipsis */
     s = (const unsigned char *)input;
     remaining = strlen(input);
+    const size_t input_len = remaining;
     {
         PgWidthState state = {0, 0, 0, 0};
 
@@ -473,11 +499,39 @@ char *pg_text_clip_span(const char *input, size_t offset_width,
             s += consumed;
             remaining -= (size_t)consumed;
         }
-        if (span) {
-            /* Keep combining marks and joined emoji with their base. */
-            if (cp_width && cp != 0xFE0F && cp != 0x20E3) {
-                cluster_start = output_start;
+        /* Keep combining marks and joined emoji with their base. */
+        if (cp_width && cp != 0xFE0F && cp != 0x20E3) {
+            cluster_start = output_start;
+        }
+        if (query_len) {
+            /* Include matches crossing the left edge, without searching
+             * the whole off-screen prefix. Never match synthetic padding. */
+            size_t start = source_start;
+            if (first_visible) {
+                start = start >= query_len ? start - query_len + 1 : 0;
+                first_visible = 0;
             }
+            for (size_t i = start; i <= source_start && i + query_len <= input_len; i++) {
+                if (ascii_equal(input + i, query, query_len)) {
+                    match_end = i + query_len;
+                }
+            }
+            if ((match_end > source_start || *mask) && mask_cap < buf.len + 3) {
+                /* Leave room for an unmarked trailing ellipsis. */
+                char *next = realloc(*mask, buf.cap + 3);
+                if (!next) {
+                    goto oom;
+                }
+                memset(next + mask_cap, 0, buf.cap + 3 - mask_cap);
+                *mask = next;
+                mask_cap = buf.cap + 3;
+            }
+            if (*mask && ((*mask)[cluster_start] || match_end > source_start)) {
+                size_t from = (*mask)[cluster_start] ? output_start : cluster_start;
+                memset(*mask + from, 1, buf.len - from);
+            }
+        }
+        if (span) {
             if (source_start >= original.start && source_start < original.end) {
                 if (!span->end) {
                     span->start = cluster_start;
@@ -505,8 +559,18 @@ char *pg_text_clip_span(const char *input, size_t offset_width,
     return buf.data;
 
 oom:
+    if (mask) {
+        free(*mask);
+        *mask = NULL;
+    }
     free(buf.data);
     return NULL;
+}
+
+char *pg_text_clip_span(const char *input, size_t offset_width,
+                        size_t max_width, PgTextSpan *span)
+{
+    return pg_text_clip_search(input, offset_width, max_width, span, NULL, NULL);
 }
 
 char *pg_text_clip(const char *input, size_t max_width)
@@ -644,14 +708,6 @@ void pg_format_relative_time(long long timestamp, long long now,
     }
 }
 
-static char ascii_lower(char c)
-{
-    if (c >= 'A' && c <= 'Z') {
-        return (char)(c - 'A' + 'a');
-    }
-    return c;
-}
-
 int pg_ascii_case_insensitive_contains(const char *haystack,
                                        const char *needle)
 {
@@ -671,12 +727,7 @@ int pg_ascii_case_insensitive_contains(const char *haystack,
         return 0;
     }
     for (i = 0; i + needle_len <= hay_len; i++) {
-        size_t j = 0;
-        while (j < needle_len &&
-               ascii_lower(haystack[i + j]) == ascii_lower(needle[j])) {
-            j++;
-        }
-        if (j == needle_len) {
+        if (ascii_equal(haystack + i, needle, needle_len)) {
             return 1;
         }
     }

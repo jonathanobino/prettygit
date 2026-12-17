@@ -359,6 +359,28 @@ static void test_text(void)
     CHECK_STREQ(result, "👨‍👩‍👧a\xE2\x80\xA6");
     free(result);
 
+    /* Search maps raw matches through sanitization and both clip edges. */
+    char *mask;
+    result = pg_text_clip_search("AbAbaX", 1, 4, NULL, "aba", &mask);
+    CHECK_STREQ(result, "bAb…");
+    CHECK(mask && !memcmp(mask, "\1\1\1\0\0\0", 6));
+    free(mask);
+    free(result);
+    result = pg_text_clip_search("界Ae\xCC\x81 A", 1, 8, NULL, "a", &mask);
+    CHECK_STREQ(result, " Ae\xCC\x81 A");
+    CHECK(mask && !memcmp(mask, "\0\1\0\0\0\0\1", 7));
+    free(mask);
+    free(result);
+    result = pg_text_clip_search("e\xCC\x81!", 0, 4, NULL, "\xCC\x81", &mask);
+    CHECK(mask && !memcmp(mask, "\1\1\1\0", 4));
+    free(mask);
+    free(result);
+    result = pg_text_clip_search("x\ty\033", 0, 8, NULL, " ", &mask);
+    CHECK_STREQ(result, "x y?");
+    CHECK(!mask);
+    free(mask);
+    free(result);
+
     /* Local readable dates (TZ pinned to UTC in main). */
     pg_format_local_date(1700000000LL, buffer_ok, sizeof(buffer_ok));
     CHECK_STREQ(buffer_ok, "Nov 14, 2023");

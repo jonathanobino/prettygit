@@ -7,6 +7,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 #if defined(__APPLE__)
 #include <term.h>
@@ -98,21 +99,12 @@ void draw_refresh(void)
     pending_count = pending_capacity = 0;
 }
 
-/* Draw a clipped UTF-8 segment; returns the next x cursor position. */
-int draw_segment_offset(int y, int x, int max_width, const char *text,
-                        attr_t attr, size_t offset_width)
+static int draw_clipped(int y, int x, int max_width, const char *clipped,
+                        attr_t attr)
 {
-    char *clipped;
     wchar_t *wide;
     size_t width;
 
-    if (!text || max_width <= 0 || y < 0 || x < 0 || COLS <= 0) {
-        return x;
-    }
-    clipped = pg_text_clip_offset(text, offset_width, (size_t)max_width);
-    if (!clipped) {
-        return x;
-    }
     width = pg_text_width(clipped);
     wide = pg_text_to_wide(clipped);
     wattron(stdscr, attr);
@@ -125,11 +117,70 @@ int draw_segment_offset(int y, int x, int max_width, const char *text,
     }
     wattroff(stdscr, attr);
     free(wide);
-    free(clipped);
     if (width > (size_t)(COLS - x) && COLS - x > 0) {
         return COLS;
     }
     return x + (int)width;
+}
+
+/* Split a clipped, writable run without changing its syntax color pair. */
+int draw_search_run(int y, int x, int width, char *text, attr_t attr,
+                    const char *mask, int current)
+{
+    int end = x + width;
+
+    if (!mask) {
+        return draw_clipped(y, x, width, text, attr);
+    }
+    while (*text && x < end) {
+        size_t n = 1;
+        attr_t style = attr;
+        if (*mask) {
+            style = (attr & ~(attr_t)(A_DIM | A_BOLD)) | A_UNDERLINE;
+            if (current) {
+                style |= A_BOLD;
+            }
+        }
+        while (text[n] && mask[n] == *mask) {
+            n++;
+        }
+        char saved = text[n];
+        text[n] = '\0';
+        x = draw_clipped(y, x, end - x, text, style);
+        text[n] = saved;
+        text += n;
+        mask += n;
+    }
+    return x;
+}
+
+static int draw_text(int y, int x, int width, const char *text, attr_t attr,
+                     size_t offset, const char *query, int current)
+{
+    char *mask;
+    if (!text || width <= 0 || y < 0 || x < 0 || COLS <= 0) {
+        return x;
+    }
+    char *clipped = pg_text_clip_search(text, offset, (size_t)width, NULL,
+                                        query, &mask);
+    if (clipped) {
+        x = draw_search_run(y, x, width, clipped, attr, mask, current);
+        free(clipped);
+        free(mask);
+    }
+    return x;
+}
+
+int draw_search_segment(int y, int x, int width, const char *text, attr_t attr,
+                        const char *query, int current)
+{
+    return draw_text(y, x, width, text, attr, 0, query, current);
+}
+
+int draw_segment_offset(int y, int x, int max_width, const char *text,
+                        attr_t attr, size_t offset_width)
+{
+    return draw_text(y, x, max_width, text, attr, offset_width, NULL, 0);
 }
 
 int draw_segment(int y, int x, int max_width, const char *text,

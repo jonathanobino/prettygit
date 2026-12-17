@@ -53,6 +53,16 @@ static int diff_highlight_active(const App *app)
            app->diff_patch_loaded;
 }
 
+static int current_match(const App *app, int patch, size_t index)
+{
+    long long cursor = app->diff_search_cursor;
+    if (cursor < 0 || (size_t)cursor >= app->diff_match_count) {
+        return 0;
+    }
+    const DiffMatch *match = &app->diff_matches[cursor];
+    return match->is_patch_line == patch && match->index == index;
+}
+
 /* Intersect syntax runs and the changed span after viewport clipping.
  * Split the local copy in place so the patch and token offsets stay intact. */
 static int draw_diff_text(const App *app, int y, int x, int budget,
@@ -72,10 +82,13 @@ static int draw_diff_text(const App *app, int y, int x, int budget,
         change = pg_diff_change_span(&app->diff_patch, hunk, line);
     }
     size_t offset = diff_line_hscroll_offset(app, line->text, budget);
-    if (!highlight && change.start == change.end) {
+    if (!app->confirmed_query && !highlight && change.start == change.end) {
         return draw_segment_offset(y, x, budget, line->text, plain, offset);
     }
-    char *text = pg_text_clip_span(line->text, offset, (size_t)budget, &change);
+    char *mask;
+    char *text = pg_text_clip_search(line->text, offset, (size_t)budget, &change,
+                                     app->confirmed_query, &mask);
+    int current = current_match(app, 1, (size_t)(line - app->diff_patch.lines));
     if (!text) {
         return x;
     }
@@ -104,17 +117,24 @@ static int draw_diff_text(const App *app, int y, int x, int budget,
                 end = change.start;
             }
         } else if (pos < change.end) {
-            attr = inline_change_attr(&app->theme, attr);
+            /* On reduced palettes reserve underline for search hits. */
+            if (mask && !app->theme.inline_colors) {
+                attr |= A_BOLD;
+            } else {
+                attr = inline_change_attr(&app->theme, attr);
+            }
             if (change.end < end) {
                 end = change.end;
             }
         }
         char saved = text[end];
         text[end] = '\0';
-        cur_x = draw_segment(y, cur_x, budget - (cur_x - x), text + pos, attr);
+        cur_x = draw_search_run(y, cur_x, budget - (cur_x - x), text + pos,
+                                attr, mask ? mask + pos : NULL, current);
         text[end] = saved;
         pos = end;
     }
+    free(mask);
     free(text);
     return cur_x;
 }
@@ -512,12 +532,14 @@ static void draw_diff_sbs(const App *app, int pane_x, int pane_w, int visible)
             }
             if (kind == PG_DIFF_LINE_MARKER) {
                 if (in_view && old_end >= pane_x) {
-                    draw_segment(screen_y, old_end, pane_x + left_w - old_end,
-                                 line->text, (attr_t)A_DIM);
+                    draw_search_segment(screen_y, old_end, pane_x + left_w - old_end,
+                                 line->text, A_DIM, app->confirmed_query,
+                                 current_match(app, 1, idx));
                 }
                 if (in_view && new_end >= right_x) {
-                    draw_segment(screen_y, new_end, right_x + right_w - new_end,
-                                 line->text, (attr_t)A_DIM);
+                    draw_search_segment(screen_y, new_end, right_x + right_w - new_end,
+                                 line->text, A_DIM, app->confirmed_query,
+                                 current_match(app, 1, idx));
                 }
                 continue;
             }
@@ -609,7 +631,7 @@ static void draw_counts(const App *app, int y, int width, int del_width,
 }
 
 static void draw_file_name(int y, int x, int budget, const PgDiffFileEntry *file,
-                           int grouped, attr_t base)
+                           int grouped, attr_t base, const char *query, int current)
 {
     const char *slash = strrchr(file->path, '/');
     const char *name = slash ? slash + 1 : file->path;
@@ -617,7 +639,15 @@ static void draw_file_name(int y, int x, int budget, const PgDiffFileEntry *file
     const char *source = file->orig_path;
     int end = x + budget;
 
-    if (source && grouped && slash) {
+    /* Keep a matching directory or slash visible in grouped paths. */
+    int path_match = query && *query && slash &&
+                     pg_ascii_case_insensitive_contains(file->path, query) &&
+                     (!pg_ascii_case_insensitive_contains(name, query) ||
+                      strchr(query, '/'));
+    if (path_match) {
+        target = file->path;
+    }
+    if (source && grouped && slash && target == name) {
         size_t prefix = (size_t)(name - file->path);
         if (strncmp(source, file->path, prefix) == 0 &&
             !strchr(source + prefix, '/')) {
@@ -626,17 +656,21 @@ static void draw_file_name(int y, int x, int budget, const PgDiffFileEntry *file
     }
     if (source && pg_text_width(source) + 4 + pg_text_width(target) <=
                       (size_t)budget) {
-        x = draw_segment(y, x, end - x, source, base | A_DIM);
+        x = draw_search_segment(y, x, end - x, source, base | A_DIM, query, current);
         x = draw_segment(y, x, end - x, " -> ", base | A_DIM);
+    }
+    if (path_match) {
+        draw_search_segment(y, x, end - x, target, base | A_BOLD, query, current);
+        return;
     }
     if (target != name && pg_text_width(target) <= (size_t)(end - x)) {
         char *dir = strndup(target, (size_t)(name - target));
         if (dir) {
-            x = draw_segment(y, x, end - x, dir, base | A_DIM);
+            x = draw_search_segment(y, x, end - x, dir, base | A_DIM, query, current);
             free(dir);
         }
     }
-    draw_segment(y, x, end - x, name, base | A_BOLD);
+    draw_search_segment(y, x, end - x, name, base | A_BOLD, query, current);
 }
 
 static void draw_diff_file_list(const App *app, int area_w)
@@ -735,7 +769,8 @@ static void draw_diff_file_list(const App *app, int area_w)
         } else {
             suffix = 0;
         }
-        draw_file_name(y, x, width - x - suffix, file, app->diff_show_headers, base);
+        draw_file_name(y, x, width - x - suffix, file, app->diff_show_headers,
+                       base, app->confirmed_query, current_match(app, 0, item->entry_index));
     }
     draw_scrollbar_at(area_w - 1, app->diff_top_offset + 1, rows,
                       (long long)app->diff_row_count, rows, app->diff_file_scroll);

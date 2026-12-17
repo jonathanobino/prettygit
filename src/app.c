@@ -1817,7 +1817,15 @@ static void install_diff_job(App *app, PgDiffJob *job)
         job->error = NULL;
     }
     pg_diff_job_free(job);
-    recompute_diff_matches(app);
+    /* File matches precede patch lines and keep their positions when the
+     * selected file finishes loading. */
+    long long cursor = app->diff_search_cursor;
+    if (recompute_diff_matches(app) && cursor >= 0 &&
+        (size_t)cursor < app->diff_match_count &&
+        !app->diff_matches[cursor].is_patch_line &&
+        app->diff_matches[cursor].index == app->diff_selected) {
+        app->diff_search_cursor = cursor;
+    }
 }
 
 static void start_diff_load_for_selected(App *app)

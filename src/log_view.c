@@ -88,19 +88,21 @@ static void draw_commit_line1(const App *app, int y, const PgCommit *commit,
         subject_budget--;
     }
     if (subject_budget >= 8) {
-        draw_segment(y, x, subject_budget, commit->subject, base);
-        draw_segment(y, right - (int)hash_width, (int)hash_width,
-                     commit->short_hash,
-                     selected ? (app->theme.selection_custom
-                                     ? (pair_attr(&app->theme, PG_PAIR_SELECTED_HASH) |
-                                        (attr_t)A_BOLD)
-                                     : (base | pair_attr(&app->theme, PG_PAIR_HASH) |
-                                        (attr_t)A_BOLD))
-                              : (app->theme.diff_light_theme
-                                     ? muted_light_attr(&app->theme)
-                                     : pair_attr(&app->theme, PG_PAIR_HASH) | A_DIM));
+        draw_search_segment(y, x, subject_budget, commit->subject, base,
+                            app->confirmed_query, selected);
+        attr_t hash = pair_attr(&app->theme, PG_PAIR_HASH) | A_DIM;
+        if (selected) {
+            hash = app->theme.selection_custom
+                       ? pair_attr(&app->theme, PG_PAIR_SELECTED_HASH) | A_BOLD
+                       : base | pair_attr(&app->theme, PG_PAIR_HASH) | A_BOLD;
+        } else if (app->theme.diff_light_theme) {
+            hash = muted_light_attr(&app->theme);
+        }
+        draw_search_segment(y, right - (int)hash_width, (int)hash_width,
+                            commit->short_hash, hash, app->confirmed_query, selected);
     } else {
-        draw_segment(y, x, remaining, commit->subject, base);
+        draw_search_segment(y, x, remaining, commit->subject, base,
+                            app->confirmed_query, selected);
     }
 }
 
@@ -129,7 +131,8 @@ static void draw_commit_line2(const App *app, int y, const PgCommit *commit,
     if (x >= right) {
         return;
     }
-    x = draw_segment(y, x, right - x, commit->author, meta);
+    x = draw_search_segment(y, x, right - x, commit->author, meta,
+                            app->confirmed_query, selected);
     if (x >= right) {
         return;
     }
@@ -148,16 +151,11 @@ static void draw_commit_line2(const App *app, int y, const PgCommit *commit,
         if (x >= right) {
             return;
         }
-        x = draw_segment(y, x, right - x, commit->decorations,
-                         selected ? (app->theme.selection_custom
-                                         ? (pair_attr(&app->theme,
-                                                    PG_PAIR_SELECTED_HASH) |
-                                            (attr_t)A_BOLD)
-                                         : (base |
-                                            pair_attr(&app->theme, PG_PAIR_HASH) |
-                                            (attr_t)A_BOLD))
-                                  : (pair_attr(&app->theme, PG_PAIR_HASH) |
-                                     (attr_t)A_BOLD));
+        attr_t refs = selected && app->theme.selection_custom
+                          ? pair_attr(&app->theme, PG_PAIR_SELECTED_HASH)
+                          : base | pair_attr(&app->theme, PG_PAIR_HASH);
+        x = draw_search_segment(y, x, right - x, commit->decorations,
+                                refs | A_BOLD, app->confirmed_query, selected);
         if (x >= right) {
             return;
         }

@@ -210,16 +210,19 @@ class PtySession:
         except OSError:
             pass
 
-    def read_until(self, needle, timeout=6.0):
+    def read_until(self, needle, timeout=6.0, *, plain=False):
         if isinstance(needle, str):
             needle = needle.encode("utf-8")
+        def found():
+            return needle in (without_styles(self.output) if plain else self.output)
+
         deadline = time.time() + timeout
         while time.time() < deadline:
-            if needle in self.output:
+            if found():
                 return True
             if self.proc.poll() is not None:
                 self.drain(0.3)
-                return needle in self.output
+                return found()
             r, _, _ = select.select([self.master], [], [], 0.15)
             if r:
                 try:
@@ -230,7 +233,7 @@ class PtySession:
                     self.output += data
                 elif self.proc.poll() is not None:
                     break
-        return needle in self.output
+        return found()
 
     def drain(self, seconds=0.45):
         deadline = time.time() + seconds
@@ -539,7 +542,7 @@ def test_log_redraw(root):
         session.send("/tailref\r")
         check(session.read_until("1 match"), "search finds the clipped ref suffix")
         session.resize(220, 24)
-        check(session.read_until("-tailref"), "wider log restores the full ref")
+        check(session.read_until("-tailref", plain=True), "wider log restores the full ref")
         session.quit()
         check(before > 0 and os.path.getsize(trace) == before,
               "log navigation, local search and resize run no more Git commands")
@@ -2156,7 +2159,7 @@ def test_diff_dir_collapse(root):
               "collapsed group sums both files and excludes root changes")
         session.output = b""
         session.send("/nested\r")  # search must expand + select the match
-        check(session.read_until("nested.txt"),
+        check(session.read_until("nested.txt", plain=True),
               "search expands the matching file's directory")
         session.drain(0.4)
         session.output = b""
@@ -2165,17 +2168,98 @@ def test_diff_dir_collapse(root):
         session.output = b""
         session.send("\r")  # collapse it from the keyboard
         session.drain(0.5)
-        check("nested.txt" not in
-              session.output.decode("utf-8", "replace"),
+        check(b"nested.txt" not in without_styles(session.output),
               "Enter on a directory header collapses it")
         session.output = b""
         session.send("\r")  # cursor stayed on the header: reopen it
-        check(session.read_until("nested.txt"),
+        check(session.read_until("nested.txt", plain=True),
               "Enter on the collapsed header reopens it")
         rc = session.quit()
         check(rc == 0, "dir-collapse session exits cleanly")
     finally:
         session.close()
+
+
+def test_search_highlights(root):
+    repo = make_diff_repo(os.path.join(root, "highlight-search"))
+
+    def marked(output, word, current):
+        # ncurses may emit foreground and background separately.
+        attrs = rb"(?:0;)?(?:1;4|4;1)" if current else rb"(?:0;)?4"
+        return re.search(rb"\x1b\[" + attrs + rb"m(?:\x1b\[[0-9;]*m)*" +
+                         re.escape(word), output) is not None
+
+    for args, ready, query, word in [
+            (["log"], "feature change", "CHANGE", b"change"),
+            (["status"], "oldname.txt", "txt", b"txt"),
+            (["diff"], "Binary files", "code.ts", b"code.ts")]:
+        session = PtySession(args, repo, cols=120)
+        try:
+            check(session.read_until(ready), args[0] + " ready for highlighting")
+            session.output = b""
+            session.send("/" + query + "\r")
+            check(session.read_until("match(es)") and marked(session.output, word, True),
+                  args[0] + " emphasizes the current match")
+            if args[0] == "status":
+                check(marked(session.output, word, False), "other paths are underlined")
+            if args[0] == "diff":
+                check(session.read_until("changed"), "matched file loads")
+                # Cover the list first so ncurses repaints unchanged cells.
+                session.send("?")
+                session.read_until(" - diff view")
+                session.resize(128, 26)
+                session.output = b""
+                session.send("?")
+                check(session.read_until("Files (7)") and session.read_until(word)
+                      and marked(session.output, word, True),
+                      "file match remains current after patch load and resize")
+            session.quit()
+        finally:
+            session.close()
+
+    with open(os.path.join(repo, "mod.txt"), "a") as handle:
+        handle.write("HiT + hit\n")
+    session = PtySession(["diff", "--no-highlight", "--", "mod.txt"], repo, cols=110)
+    try:
+        check(session.read_until("HiT + hit"), "plain patch loads repeated text")
+        session.output = b""
+        session.send("/hit\r")
+        check(session.read_until("1 match") and marked(session.output, b"HiT", True)
+              and marked(session.output, b"hit", True),
+              "both occurrences on the current line stand out without syntax colors")
+        session.quit()
+    finally:
+        session.close()
+
+    for cols, term, background in [(110, "xterm-256color", "15;0"),
+                                    (160, "xterm-256color", "0;15"),
+                                    (110, "xterm", "15;0")]:
+        label = "%s %s %d" % (term, background, cols)
+        session = PtySession(["diff", "--", "code.ts"], repo, cols=cols,
+                             env_extra={"TERM": term, "COLORFGBG": background})
+        try:
+            check(session.read_until("changed"), label + " loads syntax fixture")
+            session.output = b""
+            session.send("/const\r")
+            check(session.read_until("match(es)") and
+                  marked(session.output, b"const", True) and
+                  marked(session.output, b"const", False),
+                  label + " distinguishes current and other keywords")
+            if term == "xterm-256color":
+                for bg in (16, 17):
+                    check(re.search(rb"38;5;19m\x1b\[48;5;%dmconst" % bg, session.output),
+                          label + " keeps keyword foreground and tint %d" % bg)
+            session.output = b""
+            session.send("n")
+            session.drain(0.3)
+            check(marked(session.output, b"const", True) and
+                  marked(session.output, b"const", False),
+                  label + " moves emphasis to the next line")
+            session.send("\x1b")
+            check(session.read_until("cleared"), label + " clears highlights")
+            session.quit()
+        finally:
+            session.close()
 
 
 def test_search(repo):
@@ -2416,6 +2500,7 @@ def main():
             test_diff_gutters(root)
             test_focus_selection(root)
             test_diff_dir_collapse(root)
+            test_search_highlights(root)
             test_search(repo)
             test_refresh_and_readonly(repo)
             test_resize_and_small(repo)

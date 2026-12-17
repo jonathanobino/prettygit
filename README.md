@@ -149,6 +149,10 @@ Log, status and diff show the current branch at the top, even when viewing
 other revisions. Press `r` after switching branches. The header disappears
 on small terminals to leave room for content.
 
+After you confirm a search with Enter, matches are underlined. Matches in
+the current result are also bold. In a patch, each matching line is one
+result, even if the text occurs several times on that line.
+
 In the log, Enter or clicking a commit opens the inspector for exactly
 that commit (by full object ID); in the inspector, `m` toggles the full
 commit message, clicking the hash (or pressing `y`) copies the full hash
