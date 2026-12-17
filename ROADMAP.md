@@ -138,7 +138,7 @@ Acceptance criteria:
 - [x] Add a README quick start with prerequisites, build, install, first run, uninstall and known limitations. Verify the instructions from a fresh clone and align the landing page.
 - [ ] Refresh light and dark screenshots of log, status and diff using the sample repository and the updated footer.
 - [x] Summarize completed milestones in `CHANGELOG.md`.
-- [ ] Document contribution and testing steps in `CONTRIBUTING.md` and private vulnerability reporting in `SECURITY.md`.
+- [x] Document contribution and testing steps in `CONTRIBUTING.md` and private vulnerability reporting in `SECURITY.md`.
 - [ ] Make the repository public as a development preview. Verify anonymous access to the repository, documentation and screenshots.
 
 ## v1.0 — First stable release

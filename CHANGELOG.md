@@ -24,6 +24,8 @@ older version, so use the tag and commit to identify a build.
   benchmarks omit them, and all screenshots show only the synthetic fixture
   with dimension-only image metadata. Retain history unchanged to keep
   milestone tags and recorded commit IDs stable.
+- Document contribution and testing workflow in `CONTRIBUTING.md` and private
+  vulnerability reporting in `SECURITY.md`; link both from the README.
 
 ## v0.8.0 — UI polish
 

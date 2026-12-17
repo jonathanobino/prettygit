@@ -396,8 +396,10 @@ Markdown, detected by extension or shebang. Multiline tokens are tracked
 within a hunk; context omitted by a hunk resets that state. `H`/`h` (or
 `--no-highlight`) disables it, keeping the semantic add/delete colors.
 
-See [SPEC.md](SPEC.md) for requirements, [ROADMAP.md](ROADMAP.md) for
-milestones, and [AGENTS.md](AGENTS.md) for contributor/agent rules.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution and testing steps,
+[SECURITY.md](SECURITY.md) for private vulnerability reporting,
+[SPEC.md](SPEC.md) for requirements, [ROADMAP.md](ROADMAP.md) for milestones,
+and [AGENTS.md](AGENTS.md) for agent rules.
 
 ## License
 
