@@ -6,7 +6,7 @@ PrettyGit is a lightweight, read-only Git viewer for the terminal. It aims to
 make commit history, working tree status and code review easier to navigate,
 even in large repositories.
 
-**Status: v0.9.0 in development — log, status, diff and commit inspector through v0.8; public repository readiness in progress.**
+**Status: v0.9.0 — public development preview; v1.0 (CI, Linux terminal validation, packaged releases) in development.**
 
 ## Why PrettyGit?
 

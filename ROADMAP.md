@@ -138,7 +138,7 @@ Acceptance criteria:
 - [x] Refresh light and dark screenshots of log, status and diff using the sample repository and the updated footer.
 - [x] Summarize completed milestones in `CHANGELOG.md`.
 - [x] Document contribution and testing steps in `CONTRIBUTING.md` and private vulnerability reporting in `SECURITY.md`.
-- [ ] Make the repository public as a development preview. Verify anonymous access to the repository, documentation and screenshots.
+- [x] Make the repository public as a development preview. Verify anonymous access to the repository, documentation and screenshots.
 
 ## v1.0 — First stable release
 

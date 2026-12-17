@@ -4,7 +4,7 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
-## Unreleased — v0.9.0 in development
+## v0.9.0 — Public repository readiness
 
 - Report the version from one definition (`src/version.h`) in `--version`,
   CLI help and in-app help, and refresh milestone references in documentation.
@@ -39,6 +39,7 @@ older version, so use the tag and commit to identify a build.
   BENCHMARKS.md keeps the measure and explains why it is slower.
 - Add an uninstall section with its own copyable command to the landing page
   next to the install steps.
+- Make the repository public as a development preview and tag v0.9.0.
 
 ## v0.8.0 — UI polish
 
