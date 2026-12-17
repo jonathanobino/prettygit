@@ -127,7 +127,7 @@ Acceptance criteria:
 
 Acceptance criteria:
 - [ ] Confirm project and executable name availability and the copyright holder. Add the MIT license in `LICENSE` and link it from the README.
-- [ ] Scan tracked files and the full Git history with Gitleaks. Review findings and resolve any exposed credentials before publication.
+- [x] Scan tracked files and the full Git history with Gitleaks. Review findings and resolve any exposed credentials before publication.
 - [ ] Review commit email addresses, local paths in historical benchmarks and current and past screenshots for personal or private information. Decide what to retain before making the history public.
 - [x] Use a single version definition for `--version` and in-app help. Update tests and documentation to reflect the current development milestone.
 - [x] Add `--no-group-by-day` to start the log without date headers. Keep grouping enabled by default and preserve the `d` toggle. Document and test both startup modes.
