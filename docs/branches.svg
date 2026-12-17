@@ -1,26 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="600" preserveAspectRatio="none" viewBox="0 0 1440 600" fill="none" stroke-width="3">
-  <g stroke="#eb562d">
-    <path d="M0 126h96c76 0 76 164 152 164h48c82 0 82 176 164 176"/>
-    <g fill="#fa815b"><circle cx="96" cy="126" r="8"/><circle cx="296" cy="290" r="8"/></g>
-  </g>
-  <g stroke="#269b92">
-    <path d="M0 290h248"/>
-    <circle cx="158" cy="290" r="8" fill="#61caba"/>
-  </g>
-  <g stroke="#e9a323">
-    <path d="M0 372h134c70 0 70 94 140 94h170"/>
-    <circle cx="90" cy="372" r="8" fill="#ffc95c"/>
-  </g>
-  <g stroke="#8274de">
-    <path d="M1440 166h-114c-76 0-76 164-152 164h-42c-72 0-72 136-144 136"/>
-    <g fill="#aa9cff"><circle cx="1326" cy="166" r="8"/><circle cx="1132" cy="330" r="8"/></g>
-  </g>
-  <g stroke="#eb562d">
-    <path d="M1440 330h-266"/>
-    <circle cx="1300" cy="330" r="8" fill="#fa815b"/>
-  </g>
-  <g stroke="#269b92">
-    <path d="M1440 248h-56c-90 0-90 218-180 218h-200"/>
-    <circle cx="1384" cy="248" r="8" fill="#61caba"/>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1440 340" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="tint">
+      <stop stop-color="#47edc6"/>
+      <stop offset=".29" stop-color="#188877"/>
+      <stop offset=".57" stop-color="#4efbd2"/>
+      <stop offset="1" stop-color="#4eacff"/>
+    </linearGradient>
+    <path id="line" d="M-400 250 C-100 -120 92 410 415 236 S770 370 1090 180 S1370 -90 1770 190"/>
+    <g id="four">
+      <use xlink:href="#line"/>
+      <use xlink:href="#line" transform="translate(6 4)"/>
+      <use xlink:href="#line" transform="translate(12 8)"/>
+      <use xlink:href="#line" transform="translate(18 12)"/>
+    </g>
+    <g id="band">
+      <use xlink:href="#four"/>
+      <use xlink:href="#four" transform="translate(24 16)"/>
+      <use xlink:href="#four" transform="translate(48 32)"/>
+      <use xlink:href="#four" transform="translate(72 48)"/>
+    </g>
+  </defs>
+  <g stroke="url(#tint)" stroke-width=".85" fill="none">
+    <use xlink:href="#band" opacity=".52"/>
+    <use xlink:href="#band" opacity=".35" transform="translate(96 64)"/>
+    <use xlink:href="#band" opacity=".18" transform="translate(192 128)"/>
+    <use xlink:href="#band" opacity=".26" transform="translate(130 50) scale(1 .86)"/>
   </g>
 </svg>

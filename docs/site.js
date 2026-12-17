@@ -1,34 +1,3 @@
-const theme = document.querySelector('#theme');
-theme.hidden = false;
-theme.onclick = () => {
-  const dark = document.body.classList.toggle('dark');
-  theme.setAttribute('aria-pressed', dark);
-};
-
-const views = {
-  log: ['PrettyGit log grouped by day, with the query parser refactor selected',
-    'Browse commits by day. Press Enter to inspect a commit.'],
-  status: ['Staged, unstaged and untracked files on the trail search branch',
-    'Open a staged or unstaged file to review its changes.'],
-  diff: ['Side-by-side TypeScript diff showing changes to search terms and result limits',
-    'Press s to switch between unified and side-by-side diffs.']
-};
-
-const preview = document.querySelector('#preview');
-const caption = document.querySelector('figcaption');
-document.querySelector('.switch').hidden = false;
-const buttons = document.querySelectorAll('[data-view]');
-for (const button of buttons) {
-  button.onclick = () => {
-    const view = button.dataset.view;
-    for (const item of buttons) item.setAttribute('aria-pressed', item === button);
-    preview.src = document.querySelector('#zoom').href = `screenshots/${view}-dark.png`;
-    preview.alt = views[view][0];
-    caption.replaceChildren(caption.querySelector('code'), views[view][1]);
-    caption.firstElementChild.textContent = `prettygit ${view}`;
-  };
-}
-
 const copy = document.querySelector('#copy');
 if (navigator.clipboard) {
   copy.hidden = false;
@@ -44,3 +13,92 @@ if (navigator.clipboard) {
     reset = setTimeout(() => { copy.textContent = 'Copy'; }, 2500);
   };
 }
+
+const system = matchMedia('(prefers-color-scheme: dark)');
+const modes = document.querySelectorAll('#theme button');
+const views = document.querySelectorAll('.gallery button');
+const screenshot = document.querySelector('#original img');
+const descriptions = {
+  log: screenshot.alt,
+  status: 'PrettyGit status with staged, unstaged and untracked files in Ghostty',
+  diff: 'PrettyGit side-by-side diff of TypeScript search code in Ghostty'
+};
+let mode = 'system';
+let view = 'log';
+try {
+  mode = localStorage.getItem('prettygit-theme') || mode;
+} catch { /* Storage is optional. */ }
+
+function imagePath(name) {
+  return `screenshots/${name}${document.body.classList.contains('light') ? '' : '-dark'}.png`;
+}
+
+function showScreenshot() {
+  const path = imagePath(view);
+  screenshot.src = path;
+  screenshot.alt = descriptions[view];
+  document.querySelector('#original').href = path;
+  document.querySelector('#full').href = path;
+  document.querySelector('figcaption code').textContent = `prettygit ${view}`;
+  for (const button of views) button.setAttribute('aria-pressed', button.dataset.view === view);
+}
+
+function applyTheme() {
+  const light = mode === 'light' || (mode === 'system' && !system.matches);
+  document.body.classList.toggle('light', light);
+  for (const button of modes) button.setAttribute('aria-pressed', button.dataset.theme === mode);
+  for (const link of document.querySelectorAll('[data-image]')) link.href = imagePath(link.dataset.image);
+  showScreenshot();
+}
+
+for (const button of modes) {
+  button.onclick = () => {
+    mode = button.dataset.theme;
+    applyTheme();
+    try {
+      localStorage.setItem('prettygit-theme', mode);
+    } catch { /* Keep the choice for this page. */ }
+  };
+}
+for (const button of views) {
+  button.onclick = () => {
+    view = button.dataset.view;
+    document.querySelector(".capture").scrollLeft = 0;
+    showScreenshot();
+  };
+}
+system.addEventListener('change', () => {
+  if (mode === 'system') applyTheme();
+});
+applyTheme();
+document.querySelector('#theme').hidden = false;
+document.querySelector('.gallery').hidden = false;
+
+const viewer = document.querySelector('dialog');
+const viewport = viewer.querySelector('.viewport');
+const enlarged = viewer.querySelector('img');
+const scale = viewer.querySelector('#scale');
+
+function setScale(actual) {
+  viewport.classList.toggle('actual', actual);
+  scale.textContent = actual ? 'Fit' : 'Actual size';
+  viewport.scrollTo(0, 0);
+}
+
+for (const link of document.querySelectorAll('#original, #full, [data-image]')) {
+  link.setAttribute('aria-haspopup', 'dialog');
+  link.onclick = event => {
+    event.preventDefault();
+    const name = link.dataset.image || view;
+    enlarged.src = imagePath(name);
+    enlarged.alt = descriptions[name];
+    viewer.querySelector('code').textContent = `prettygit ${name}`;
+    viewer.showModal();
+    setScale(false);
+  };
+}
+scale.onclick = enlarged.onclick = () => setScale(!viewport.classList.contains('actual'));
+viewer.querySelector('#close').onclick = () => viewer.close();
+viewer.onclick = event => {
+  if (event.target === viewer) viewer.close();
+};
