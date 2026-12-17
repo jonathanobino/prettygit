@@ -2,3 +2,4 @@
 /build-release/
 /build-sanitize/
 /prettygit
+.DS_Store
