@@ -401,5 +401,5 @@ milestones, and [AGENTS.md](AGENTS.md) for contributor/agent rules.
 
 ## License
 
-MIT is the proposed license. Add a LICENSE file with the correct copyright
-holder before public distribution.
+PrettyGit is released under the [MIT License](LICENSE).
+Copyright (c) 2026 Jonathan Obino.

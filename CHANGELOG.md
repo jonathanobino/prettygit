@@ -17,6 +17,8 @@ older version, so use the tag and commit to identify a build.
 - Expand the README quick start with prerequisites, build, install, first run,
   uninstall and known limitations; verify it from a fresh clone and align the
   landing page installer text.
+- Confirm the PrettyGit/prettygit name and copyright holder, add the MIT
+  `LICENSE` (Copyright (c) 2026 Jonathan Obino) and link it from the README.
 
 ## v0.8.0 — UI polish
 
