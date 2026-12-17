@@ -4,6 +4,11 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## Unreleased — v0.9.0 in development
+
+- Report the version from one definition (`src/version.h`) in `--version`,
+  CLI help and in-app help, and refresh milestone references in documentation.
+
 ## v0.8.0 — UI polish
 
 - Group commits by local day by default. Press `d` to toggle headers.

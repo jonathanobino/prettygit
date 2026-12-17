@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integration tests for PrettyGit v0.1 (log view).
+"""Integration tests for PrettyGit.
 
 Runs the built binary in a pseudo-terminal against temporary Git repositories
 (never a real one) and checks CLI behaviour, scope handling, search, graph,
@@ -32,6 +32,23 @@ BIN = os.path.abspath(
     or (sys.argv[1] if len(sys.argv) > 1 else "./prettygit")
 )
 QUICK = os.environ.get("PG_QUICK") == "1"
+
+VERSION_HEADER = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "src", "version.h"
+)
+
+
+def source_version():
+    with open(VERSION_HEADER, "r", encoding="utf-8") as handle:
+        match = re.search(
+            r'#define\s+PRETTYGIT_VERSION\s+"([^"]+)"', handle.read()
+        )
+    if not match:
+        raise RuntimeError("PRETTYGIT_VERSION not found in src/version.h")
+    return match.group(1)
+
+
+VERSION = source_version()
 
 FAILURES = []
 CHECKS = 0
@@ -289,13 +306,16 @@ def test_plain_cli(repo):
     check(result.returncode == 0, "--help exits 0 without a TUI")
     check(b"--graph" in result.stdout and b"--first-parent" in result.stdout,
           "--help documents the supported log options")
+    check(("PrettyGit %s" % VERSION).encode() in result.stdout,
+          "--help reports the shared version")
 
     result = plain_run(["log", "--help"], repo)
     check(result.returncode == 0, "log --help exits 0")
 
     result = plain_run(["--version"], repo)
-    check(result.returncode == 0 and b"prettygit 0.5.0" in result.stdout,
-          "--version prints the version")
+    check(result.returncode == 0
+          and ("prettygit %s\n" % VERSION).encode() == result.stdout,
+          "--version prints the version from src/version.h")
 
     result = plain_run(["log", "--pretty=raw"], repo)
     check(result.returncode != 0, "unsupported option fails nonzero")
@@ -1830,7 +1850,7 @@ def test_scrollbars(root):
     try:
         check(session.read_until("tiny two"), "help scrollbar log loads")
         session.send("?")
-        check(session.read_until("PrettyGit 0.5.0 - log view"),
+        check(session.read_until("PrettyGit %s - log view" % VERSION),
               "help opens for scrollbar test")
         session.drain(0.4)
         check(thumb in session.output,

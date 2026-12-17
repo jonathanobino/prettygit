@@ -10,8 +10,7 @@
 #include "app.h"
 #include "log_query.h"
 #include "status_query.h"
-
-#define PRETTYGIT_VERSION "0.5.0"
+#include "version.h"
 
 static void print_usage(FILE *stream)
 {

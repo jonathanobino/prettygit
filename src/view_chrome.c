@@ -6,6 +6,7 @@
 #include "app_internal.h"
 #include "draw.h"
 #include "text_util.h"
+#include "version.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +14,7 @@
 #include <time.h>
 
 static const char *const help_lines_log[] = {
-    "PrettyGit 0.5.0 - log view",
+    "PrettyGit " PRETTYGIT_VERSION " - log view",
     "",
     "Navigation",
     "  j / k, Up / Down        Next / previous commit",
@@ -55,7 +56,7 @@ static const char *const help_lines_log[] = {
 };
 
 static const char *const help_lines_status[] = {
-    "PrettyGit 0.5.0 - status view",
+    "PrettyGit " PRETTYGIT_VERSION " - status view",
     "",
     "Navigation",
     "  j / k, Up / Down        Next / previous row",
@@ -93,7 +94,7 @@ static const char *const help_lines_status[] = {
 };
 
 static const char *const help_lines_diff[] = {
-    "PrettyGit 0.5.0 - diff view",
+    "PrettyGit " PRETTYGIT_VERSION " - diff view",
     "",
     "Panes",
     "  Tab / Shift-Tab         Toggle focus: file list / diff",
@@ -137,7 +138,7 @@ static const char *const help_lines_diff[] = {
 };
 
 static const char *const help_lines_inspector[] = {
-    "PrettyGit 0.5.0 - commit inspector",
+    "PrettyGit " PRETTYGIT_VERSION " - commit inspector",
     "",
     "Header",
     "  Click the hash          Copy the full hash to the clipboard",
