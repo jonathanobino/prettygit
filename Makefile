@@ -42,7 +42,8 @@ CFLAGS += -fsanitize=address,undefined -fno-sanitize-recover=all -O1 -g
 LDFLAGS += -fsanitize=address,undefined
 endif
 
-CORE_SRCS := src/app.c src/log_view.c \
+CORE_SRCS := src/app.c src/app_log.c src/app_status.c \
+             src/app_diff.c src/app_events.c src/log_view.c \
              src/status_view.c src/diff_render.c src/inspector_view.c \
              src/view_chrome.c src/draw.c src/scrollbar.c src/theme.c \
              src/diff_worker.c src/diff_layout.c src/diff_model.c src/diff_query.c \

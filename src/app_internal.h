@@ -4,6 +4,7 @@
 /* Private to the UI controller and views. App owns all view storage. */
 #include "app.h"
 #include "diff_worker.h"
+#include "event_input.h"
 #include "scrollbar.h"
 #include "theme.h"
 
@@ -162,6 +163,100 @@ void diff_geometry(const App *app, int *sidebar_w, int *diff_x,
                    int *diff_w, int *tree_visible, int *sbs);
 int diff_dir_is_collapsed(const App *app, const char *dir, size_t len);
 int is_standard_diff_header(const char *line);
+
+/* Status message helpers (app.c). */
+void set_status_owned(App *app, char *message, int is_error);
+void set_status(App *app, const char *message);
+void set_status_error_owned(App *app, char *message);
+void clear_status(App *app);
+
+/* Log view (app_log.c). */
+void update_branch(App *app, const PgStatus *status);
+void clamp_scroll(App *app);
+void ensure_selected_visible(App *app);
+long long window_display_lines(const App *app);
+const PgCommit *commit_at(const App *app, size_t global_index);
+long long display_line_for_commit(const App *app, size_t global_index,
+                                  int *has_header);
+long long commit_at_display_line(const App *app, long long target_line);
+void recompute_log_matches(App *app);
+void show_log_search_status(App *app);
+void free_window_pages(App *app);
+int reload_window(App *app);
+void move_selection_by(App *app, long long delta);
+void go_home(App *app);
+void go_end(App *app);
+long long visible_commit_count(App *app);
+void wheel_scroll(App *app, long long delta);
+void search_confirm_log(App *app);
+void search_jump_log(App *app, int forward);
+
+/* Search helpers (app.c). */
+void encode_utf8(uint32_t cp, char *out, size_t *length);
+void search_start(App *app);
+void search_clear(App *app);
+void show_current_search_status(App *app);
+void search_confirm_current(App *app);
+void search_jump_current(App *app, int forward);
+
+/* Status view (app_status.c). */
+void clamp_status_scroll(App *app);
+void ensure_status_selected_visible(App *app);
+void accumulate_diff_counts(const PgDiffFileEntry *file,
+                            long long *adds, long long *dels);
+int reserve_status_rows(App *app, const PgStatus *fresh);
+void rebuild_status_rows(App *app);
+void show_status_search_status(App *app);
+int load_status(App *app);
+int ensure_log_loaded(App *app);
+void switch_view(App *app, PgView target);
+void search_confirm_status(App *app);
+void search_jump_status(App *app, int forward);
+int handle_status_char(App *app, uint32_t cp);
+void handle_status_special(App *app, PgSpecialKey special);
+void handle_status_mouse(App *app, const PgInputEvent *event);
+
+/* Diff view (app_diff.c). */
+void install_diff_job(App *app, PgDiffJob *job);
+void start_diff_load_for_selected(App *app);
+int diff_tree_effective(const App *app);
+int diff_sbs_preference(const App *app);
+long long diff_display_total(App *app, int sbs);
+const char *diff_entry_parent(const PgDiffFileEntry *entry, size_t *len);
+int reserve_diff_rows(App *app, const PgDiffMeta *fresh);
+void diff_rebuild_rows(App *app);
+long long diff_row_for_entry(App *app, size_t entry);
+void clamp_diff_scrolls(App *app);
+void diff_ensure_cursor_visible(App *app);
+void diff_toggle_directory(App *app, const char *dir, size_t len);
+void show_diff_search_status(App *app);
+void select_diff_entry(App *app, size_t index);
+long long diff_max_scroll(App *app);
+void diff_cross_to_next_file(App *app);
+void diff_cross_to_prev_file(App *app);
+void diff_go_to_last_file(App *app);
+void diff_go_to_first_file(App *app);
+void jump_diff_hunk(App *app, int forward);
+void search_confirm_diff(App *app);
+void search_jump_diff(App *app, int forward);
+int load_diff_metadata(App *app, const char *select_path);
+void clear_search_silent(App *app);
+int open_diff_for_status_entry(App *app, const PgStatusEntry *entry);
+
+/* Commit inspector (app.c). */
+int open_inspector_for_hash(App *app, const char *rev_or_hash);
+long long inspector_message_line_count(const App *app);
+void clamp_message_scroll(App *app);
+int handle_inspector_char(App *app, uint32_t cp);
+void handle_inspector_special(App *app, PgSpecialKey special);
+void handle_inspector_mouse(App *app, const PgInputEvent *event);
+
+/* Events (app_events.c). */
+void refresh_diff(App *app);
+int handle_diff_char(App *app, uint32_t cp);
+void handle_diff_special(App *app, PgSpecialKey special);
+void handle_diff_mouse(App *app, const PgInputEvent *event);
+int handle_event(App *app, const PgInputEvent *event);
 
 void draw_log(const App *app);
 void draw_status(const App *app);
