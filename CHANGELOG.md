@@ -6,68 +6,23 @@ older version, so use the tag and commit to identify a build.
 
 ## v0.9.2 — Resize corruption fix
 
-- Fix the screen corruption seen when resizing the window quickly
-  (dragging in Ghostty or iTerm): a SIGWINCH landing inside the repaint
-  interrupted the terminal update stream with EINTR, desynchronizing
-  ncurses' idea of the physical screen. SIGWINCH is now blocked across
-  each repaint and delivered right after, so a pending resize repaints
-  from a consistent state.
-- Force a full screen repaint after every resize (`clearok`), erasing
-  rows left over below the new screen height after shrinking; the branch
-  header, footer and log rows no longer show stale duplicates.
-- Reproduced the corruption with a SIGWINCH storm against the previous
-  build and verified the fix with the same test plus the existing
-  resize, small-terminal and no-extra-Git-query integration checks.
+- Fix screen corruption on rapid window resize by blocking SIGWINCH
+  during repaint and forcing a full repaint afterwards.
 
 ## v0.9.1 — Internal maintenance
 
-- Fix the macOS rebuild failure "Killed: 9": recreating the root and
-  installed binaries before copying keeps their linker signature valid
-  when the content changes between incremental builds.
-- Split the controller into per-view modules (`app_log.c`, `app_status.c`,
-  `app_diff.c`, `app_events.c`) to keep the context of each change small;
-  behavior, the `App` state and resource ownership are unchanged.
-- Generate real header dependencies with `-MMD -MP` so editing one header
-  no longer recompiles every source file.
-- No behavior changes and no re-measured benchmarks: the executable logic
-  is identical, so published measurements still apply.
+- Fix the macOS rebuild failure ("Killed: 9") by recreating the binaries
+  before copying.
+- Split the controller into per-view modules and generate header
+  dependencies with `-MMD -MP`.
 
 ## v0.9.0 — Public repository readiness
 
-- Report the version from one definition (`src/version.h`) in `--version`,
-  CLI help and in-app help, and refresh milestone references in documentation.
-- Add `--no-group-by-day` to start the log without date headers while keeping
-  grouping enabled by default and preserving the `d` toggle.
-- Scan tracked files and full Git history with Gitleaks 8.30.1; no exposed
-  credentials found.
-- Isolate clipboard tests from the system clipboard, covering copy by click
-  and keyboard plus the unavailable-clipboard message without a desktop.
-- Expand the README quick start with prerequisites, build, install, first run,
-  uninstall and known limitations; verify it from a fresh clone and align the
-  landing page installer text.
-- Confirm the PrettyGit/prettygit name and copyright holder, add the MIT
-  `LICENSE` (Copyright (c) 2026 Jonathan Obino) and link it from the README.
-- Review local paths and historical screenshots before publication: paths
-  appear only in superseded v0.7 raw benchmark logs in older commits, current
-  benchmarks omit them, and all screenshots show only the synthetic fixture
-  with dimension-only image metadata. Retain history unchanged to keep
-  milestone tags and recorded commit IDs stable.
-- Document contribution and testing workflow in `CONTRIBUTING.md` and private
-  vulnerability reporting in `SECURITY.md`; link both from the README.
-- Refresh light and dark log, status and diff screenshots in Ghostty from the
-  sample repository with the shared branch header, updated footer and unified
-  diff layout; use matching 1780×1780 images and align README and landing page
-  descriptions and dimensions.
-- Add the commit inspector to the landing page gallery and feature cards and to
-  the README screenshots, with new light and dark `prettygit show` captures.
-- Keep the landing page install copy button at its full label after it resets.
-- Lead the landing page benchmarks with hero stats (41× faster log startup than
-  Lazygit, 51× less log memory than Hunk, 0.89 ms per commit move), highlight
-  the PrettyGit column and drop the jump-to-oldest row from the summary;
-  BENCHMARKS.md keeps the measure and explains why it is slower.
-- Add an uninstall section with its own copyable command to the landing page
-  next to the install steps.
-- Make the repository public as a development preview and tag v0.9.0.
+- Add `--no-group-by-day` to start the log without date headers; grouping
+  stays on by default and the `d` toggle is unchanged.
+- Add the MIT `LICENSE`, `CONTRIBUTING.md` and `SECURITY.md`, and expand
+  the README quick start.
+- Make the repository public as a development preview.
 
 ## v0.8.0 — UI polish
 
