@@ -11,8 +11,8 @@
 #   - base modules (README, data model, units, chart v1)
 #   - 12 city handlers, one commit each (~50-line colorful diff)
 #   - city registry
-#   - refinements touching many files (mixed +/- diffs)
-#   - chart v2 rewrite (~55-line mixed diff, the commit the GIF opens)
+#   - refinements including the wind alert summaries shown in the GIF
+#   - chart v2 rewrite (~55-line mixed diff)
 #   - changelog bump as HEAD
 set -eu
 
@@ -274,17 +274,43 @@ while IFS='|' read -r name var lat lon base when; do
     tmp=$(mktemp)
     awk -v v="$var" '
         /const flag = ""/ {
-            print "  const gust = forecast.hours.reduce((max, h) => Math.max(max, h.windKph), 0);";
-            print "  const flag = gust > " v ".windAlertKph ? \" · wind alert\" : \"\";";
+            print "  const speeds = forecast.hours.map((hour) => hour.windKph);";
+            print "  const peak = speeds.reduce((max, speed) => Math.max(max, speed), 0);";
+            print "  const alertHours = forecast.hours.filter(";
+            print "    (hour) => hour.windKph >= " v ".windAlertKph,";
+            print "  );";
+            print "  const firstAlert = alertHours[0];";
+            print "  const lastAlert = alertHours[alertHours.length - 1];";
+            print "  let flag = \"\";";
+            print "  if (firstAlert && lastAlert) {";
+            print "    const window = firstAlert.time === lastAlert.time";
+            print "      ? firstAlert.time";
+            print "      : `${firstAlert.time}–${lastAlert.time}`;";
+            print "    flag = ` · wind alert ${window}, peak ${peak} km/h`;";
+            print "  }";
             next
         }
         { print }
     ' "$file" > "$tmp" && mv "$tmp" "$file"
 done < "$CITIES"
-git add src
+mkdir -p tests/cities
+while IFS='|' read -r name var lat lon base when; do
+    cat > "tests/cities/$var.test.ts" <<EOF
+import { strict as assert } from "node:assert";
+import { summarize } from "../../src/cities/$var";
+
+// Strong wind should be included in the alert window.
+export const thresholdCase = {
+  location: "$name",
+  hours: [{ time: "12:00", temperatureC: $base, condition: "wind", windKph: 45 }],
+};
+assert.match(summarize(thresholdCase), /wind alert 12:00, peak 45 km\/h/);
+EOF
+done < "$CITIES"
+git add src tests
 commit_at "2026-12-14T14:55:00" "Add wind alerts to city summaries"
 
-# --- 19. Chart module, expanded (the commit the GIF opens) -------------------
+# --- 19. Chart module, expanded -------------------
 
 cat > src/charts.ts <<'EOF'
 // Renders hourly drift charts for city forecasts.

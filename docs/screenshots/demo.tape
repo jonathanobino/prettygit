@@ -1,53 +1,75 @@
-# VHS recording script for the README demo GIF (VHS 2.x syntax).
-#
-#   1. Build the fixture:  docs/screenshots/make-fixture.sh
-#   2. Record the GIF:     vhs docs/screenshots/demo.tape
-#
-# Scenes (~13s): launch + history, commit inspector, side-by-side,
-# syntax-highlight toggle.
+# README demo. From the project root, build prettygit, then run
+#   docs/screenshots/make-fixture.sh
+#   vhs docs/screenshots/demo.tape
 
 Output docs/screenshots/prettygit-demo.gif
 Set Shell bash
 Set FontSize 20
-Set Columns 120
-Set Rows 34
+Set Columns 96
+Set Rows 17
 Set Framerate 12
-Set Padding 48
-Set TypingSpeed 55ms
+Set Theme "TokyoNight"
+Set Padding 22
+Set Margin 16
+Set MarginFill "#415679"
+Set BorderRadius 14
+Set WindowBar Colorful
+Set TypingSpeed 150ms
 
+# Start and finish in the log so the loop stays in context.
 Hide
-  Type `export PS1='$ ' PATH="$PWD:$PATH" && cd docs/screenshots/demo-repo && clear`
+  Type@1ms `cd docs/screenshots/demo-repo && LC_ALL=en_US.UTF-8 ../../../prettygit`
   Enter
-  Sleep 600ms
+  Sleep 800ms
 Show
-
-# Scene 1 — launch and history (~3s)
-Sleep 400ms
-Type "prettygit"
-Enter
-Sleep 1000ms
-Down
-Sleep 600ms
-
-# Scene 2 — open a commit and inspect the changes (~4s)
-Enter
 Sleep 1200ms
-Space
-Sleep 300ms
-Space
+
+# Find the change to wind alerts.
+Down
+Down
+Down
+Sleep 700ms
+PageDown
+Sleep 700ms
+PageUp
+Sleep 700ms
+Type@100ms "/summaries"
 Sleep 800ms
+Enter
+Sleep 1500ms
 
-# Scene 3 — switch to side-by-side (~3s)
-Type "s"
-Sleep 2500ms
-
-# Scene 4 — syntax highlighting on/off (~3s)
-Type "h"
-Sleep 1100ms
-Type "H"
+# Scroll the Cape Town patch and browse the changed files.
+Enter
 Sleep 1800ms
+Down
+Down
+Down
+Down
+Down
+Down
+Sleep 900ms
+Tab
+Sleep 500ms
+PageDown
+Sleep 1200ms
+PageDown
+Sleep 1200ms
+PageUp
+Sleep 500ms
+PageUp
+Sleep 1000ms
 
-# Quit hidden, so the GIF ends on the highlighted side-by-side view
+# Compare the patch side by side and return to history.
+Type "s"
+Sleep 1000ms
+Type "t"
+Sleep 2400ms
+Escape
+Sleep 1100ms
+Escape
+Sleep 400ms
+PageUp
+Sleep 400ms
 Hide
   Type "q"
   Sleep 400ms

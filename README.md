@@ -23,8 +23,13 @@ even in large repositories.
 PrettyGit complements Git rather than replacing it. Continue using Git for
 commits, staging, checkout, fetching, merging and other write operations.
 
-![PrettyGit demo: launch and history, commit inspection, side-by-side diff and
-the syntax highlighting toggle](docs/screenshots/prettygit-demo.gif)
+**How did wind alerts reach the city summaries?** Type `/summaries` and press `Enter` to find the commit, then press `Enter`
+again to inspect the change.
+
+![PrettyGit searches history and explores wind alert changes across city files](docs/screenshots/prettygit-demo.gif)
+
+Scroll through the patch, use `Tab` to focus the file list, and press `s` to
+compare old and new code side by side. Press `Esc` to return to history.
 
 ## Quick start
 
