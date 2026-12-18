@@ -701,6 +701,9 @@ int pg_app_run(const PgAppConfig *config)
             } else {
                 resize_term(0, 0);
             }
+            /* resize_term cannot erase physical rows below the new
+             * height, so force a full repaint of the real screen. */
+            clearok(curscr, TRUE);
             if (app.view != PG_VIEW_INSPECTOR) {
                 app.diff_top_offset = branch_rows();
             }
@@ -714,8 +717,21 @@ int pg_app_run(const PgAppConfig *config)
                 ensure_selected_visible(&app);
             }
         }
-        draw_frame(&app);
-        draw_refresh();
+        {
+            sigset_t winch_mask, old_mask;
+
+            /* A SIGWINCH interrupting the update stream leaves the
+             * terminal mid-escape-sequence while ncurses believes the
+             * physical screen is current. Block the signal across the
+             * whole repaint; it is delivered right after, and the check
+             * below restarts the loop. */
+            sigemptyset(&winch_mask);
+            sigaddset(&winch_mask, SIGWINCH);
+            sigprocmask(SIG_BLOCK, &winch_mask, &old_mask);
+            draw_frame(&app);
+            draw_refresh();
+            sigprocmask(SIG_SETMASK, &old_mask, NULL);
+        }
         /* A signal during a repaint cannot interrupt the next blocking poll. */
         if (stop_requested || resize_requested) {
             continue;
