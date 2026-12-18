@@ -12,6 +12,10 @@ startup popups and update checks.
 
 [Raw samples](benchmarks/lazygit-v0.68.0.json) · [Comparison script](benchmarks/compare.py)
 
+The benchmark table on the site shows PrettyGit 0.9.4 medians from the
+[milestone suite](#milestone-comparison); the full cross-tool table below
+remains the published run against PrettyGit 0.8.0.
+
 | Measure | PrettyGit median | P95 | IQR | Hunk median | P95 | IQR | Lazygit median | P95 | IQR |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Log startup (ms) | 30.25 | 69.31 | 37.78 | 209.18 | 252.23 | 6.59 | 1242.90 | 1276.72 | 28.07 |
@@ -68,63 +72,71 @@ python3 benchmarks/compare.py /path/to/native/hunk /path/to/lazygit /tmp/compari
 
 ## Milestone comparison
 
-[Full tables with median, P95 and IQR](benchmarks/history-v0.8.md) ·
-[Raw measurements and commit IDs](benchmarks/history-v0.8.json) ·
+[Full tables with median, P95 and IQR](benchmarks/history-v0.9.md) ·
+[Raw measurements and commit IDs](benchmarks/history-v0.9.json) ·
 [Changelog](CHANGELOG.md)
 
-![Median navigation time and viewer memory by milestone](benchmarks/history-v0.8.svg)
+![Median navigation time and viewer memory by milestone](benchmarks/history-v0.9.svg)
 
 ### Median results
 
-| Measure | v0.1.0 | v0.2.0 | v0.3.0 | v0.4.0 | v0.5.0 | v0.6.0 | v0.7.0 | v0.8.0 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Binary (bytes) | 70648 | 87336 | 139128 | 155944 | 155944 | 172520 | 156824 | 173992 |
-| Log startup (ms) | 26.12 | 28.90 | 57.36 | 59.53 | 57.16 | 58.23 | 56.63 | 26.13 |
-| Log RSS (MiB) | 2.02 | 2.11 | 2.08 | 2.17 | 2.17 | 2.17 | 2.09 | 2.17 |
-| Idle CPU (%) | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
-| Log j (ms) | 0.74 | 0.82 | 0.75 | 0.77 | 0.74 | 0.92 | 0.94 | 0.82 |
-| Disable grouping (ms) | 0.79 | 0.93 | 0.77 | 0.77 | 0.71 | 0.92 | 0.89 | 0.81 |
-| Local search (ms) | 3.11 | 4.37 | 3.73 | 3.66 | 4.41 | 5.75 | 5.78 | 5.32 |
-| End across pages (ms) | 85.94 | 87.77 | 87.53 | 87.78 | 88.30 | 87.44 | 87.52 | 88.20 |
-| Graph startup (ms) | 29.94 | 29.89 | 60.71 | 60.91 | 61.17 | 61.13 | 60.91 | 30.10 |
-| Graph RSS (MiB) | 2.09 | 2.11 | 2.16 | 2.17 | 2.16 | 2.17 | 2.16 | 2.18 |
-| Graph j (ms) | 0.23 | 0.22 | 0.23 | 0.24 | 0.24 | 0.30 | 0.31 | 0.22 |
-| Status startup (ms) | N/A | 14.13 | 48.40 | 48.32 | 48.22 | 48.53 | 48.35 | 14.48 |
-| Status RSS (MiB) | N/A | 2.25 | 2.28 | 2.30 | 2.30 | 2.30 | 2.19 | 2.19 |
-| Unified startup (ms) | N/A | N/A | 74.68 | 74.39 | 73.99 | 75.12 | 71.96 | 29.16 |
-| Unified RSS (MiB) | N/A | N/A | 2.95 | 2.97 | 2.97 | 2.94 | 2.92 | 3.06 |
-| Unified PageUp (ms) | N/A | N/A | 1.04 | 1.04 | 1.04 | 1.16 | 0.68 | 0.48 |
-| Unified startup, syntax off (ms) | N/A | N/A | 71.49 | 71.91 | 71.41 | 72.65 | 76.39 | 32.12 |
-| Unified RSS, syntax off (MiB) | N/A | N/A | 2.95 | 2.97 | 2.97 | 2.94 | 2.92 | 3.05 |
-| Unified PageUp, syntax off (ms) | N/A | N/A | 1.05 | 1.04 | 1.05 | 1.16 | 0.55 | 0.41 |
-| Side-by-side startup (ms) | N/A | N/A | 79.14 | 80.74 | 81.37 | 80.89 | 78.31 | 32.39 |
-| Side-by-side RSS (MiB) | N/A | N/A | 3.09 | 3.11 | 3.11 | 3.08 | 3.06 | 3.20 |
-| Side-by-side PageUp (ms) | N/A | N/A | 7.58 | 7.79 | 7.53 | 7.69 | 1.03 | 0.76 |
-| Inspector startup (ms) | N/A | N/A | N/A | 70.44 | 69.56 | 69.27 | 77.44 | 31.45 |
-| Inspector RSS (MiB) | N/A | N/A | N/A | 2.94 | 2.94 | 2.91 | 2.92 | 2.94 |
+| Measure | v0.1.0 | v0.2.0 | v0.3.0 | v0.4.0 | v0.5.0 | v0.6.0 | v0.7.0 | v0.8.0 | v0.9.4 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Binary (bytes) | 70648 | 87336 | 139128 | 155944 | 155944 | 172520 | 156824 | 173992 | 176200 |
+| Log startup (ms) | 26.96 | 28.59 | 58.67 | 59.48 | 58.13 | 58.60 | 58.08 | 27.96 | 33.13 |
+| Log RSS (MiB) | 2.09 | 2.11 | 2.16 | 2.18 | 2.17 | 2.17 | 2.16 | 2.19 | 2.19 |
+| Idle CPU (%) | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| Log j (ms) | 0.59 | 0.63 | 0.55 | 0.52 | 0.57 | 0.72 | 0.85 | 0.60 | 0.62 |
+| Disable grouping (ms) | 0.54 | 0.63 | 0.60 | 0.51 | 0.61 | 0.69 | 0.67 | 0.57 | 0.66 |
+| Local search (ms) | 3.47 | 3.76 | 3.51 | 3.16 | 3.31 | 3.75 | 3.93 | 3.58 | 3.69 |
+| End across pages (ms) | 77.39 | 78.61 | 77.18 | 78.06 | 76.64 | 77.33 | 77.70 | 77.22 | 51.95 |
+| Graph startup (ms) | 30.58 | 30.40 | 61.65 | 61.26 | 61.42 | 61.34 | 61.53 | 30.33 | 44.16 |
+| Graph RSS (MiB) | 2.09 | 2.11 | 2.16 | 2.17 | 2.17 | 2.17 | 2.16 | 2.19 | 2.20 |
+| Graph j (ms) | 0.24 | 0.25 | 0.26 | 0.26 | 0.25 | 0.33 | 0.35 | 0.25 | 0.25 |
+| Status startup (ms) | N/A | 15.11 | 48.32 | 48.19 | 48.36 | 48.45 | 48.05 | 15.08 | 15.31 |
+| Status RSS (MiB) | N/A | 2.25 | 2.28 | 2.30 | 2.30 | 2.30 | 2.19 | 2.19 | 2.20 |
+| Unified startup (ms) | N/A | N/A | 70.18 | 70.31 | 70.51 | 70.21 | 68.38 | 29.70 | 34.90 |
+| Unified RSS (MiB) | N/A | N/A | 2.97 | 2.97 | 2.97 | 2.99 | 2.92 | 3.02 | 2.98 |
+| Unified PageUp (ms) | N/A | N/A | 0.91 | 0.91 | 0.92 | 0.99 | 0.56 | 0.49 | 0.48 |
+| Unified startup, syntax off (ms) | N/A | N/A | 65.75 | 66.63 | 66.17 | 66.25 | 68.48 | 32.68 | 37.67 |
+| Unified RSS, syntax off (MiB) | N/A | N/A | 2.95 | 2.97 | 2.97 | 2.94 | 2.92 | 3.02 | 2.98 |
+| Unified PageUp, syntax off (ms) | N/A | N/A | 0.85 | 0.84 | 0.86 | 0.92 | 0.47 | 0.42 | 0.42 |
+| Side-by-side startup (ms) | N/A | N/A | 70.75 | 71.60 | 72.16 | 70.96 | 68.91 | 32.67 | 38.14 |
+| Side-by-side RSS (MiB) | N/A | N/A | 3.09 | 3.11 | 3.11 | 3.10 | 3.06 | 3.17 | 3.12 |
+| Side-by-side PageUp (ms) | N/A | N/A | 6.48 | 6.47 | 6.49 | 6.60 | 0.85 | 0.73 | 0.65 |
+| Inspector startup (ms) | N/A | N/A | N/A | 63.97 | 63.90 | 63.53 | 68.39 | 31.76 | 31.52 |
+| Inspector RSS (MiB) | N/A | N/A | N/A | 2.94 | 2.94 | 2.91 | 2.92 | 2.92 | 2.94 |
 
 ### What changed
 
-- Side-by-side PageUp fell from 7.69 ms in v0.6 to 1.03 ms in v0.7
-  and 0.76 ms in v0.8. The earlier single-session slowdown did not
-  repeat here. This suite times one jump per fresh session, whereas the
-  original hunk benchmark timed seven consecutive jumps in one process.
-- From v0.7 to v0.8 median viewer RSS grew by 0.08 MiB in the log and
-  0.14 MiB in both highlighted diffs. The stripped executable grew by
-  17,168 bytes. These measurements do not identify a particular allocation.
-- The log opened about 30 ms sooner in v0.8. This is consistent with the
-  removal of a blocking 30 ms background-color probe. The PTY sends no
-  color response, so real terminals may show a smaller difference.
-- Across versions the highest measured P95 for side-by-side PageUp was
-  8.59 ms, within the 16 ms redraw target. End loads additional history
-  from Git and took 88.20 ms at the median in v0.8.
+All versions were measured in this single run, so the v0.8 column differs
+slightly from the previously published v0.8-only run; compare versions
+within one run.
+
+- Jumping to the oldest commit got faster: 77.22 ms at the median in v0.8
+  and 51.95 ms in v0.9.4 (P95 81.44 → 54.23 ms). Since v0.9 the viewer
+  loads the remaining history with one Git query when it fits in a single
+  load (`166c246`), instead of paging.
+- Viewer RSS stayed flat: 2.19 MiB in the log (unchanged), 2.98 MiB in the
+  unified diff (−0.04), 3.12 MiB side-by-side (−0.05) and 2.94 MiB in the
+  inspector. The stripped executable grew by 2,208 bytes.
+- Median startup rose by roughly 5 ms (log 27.96 → 33.13, unified 29.70 →
+  34.90, side-by-side 32.67 → 38.14) and by 13.8 ms in graph mode
+  (30.33 → 44.16), while the inspector stayed at about 31.5 ms. The v0.9
+  series added search-match highlighting and a shared branch header, and
+  the spread widened (log IQR 1.56 → 3.43 ms), so part of the shift is
+  run-to-run variation. All medians remain far below the 100 ms target.
+- Navigation is unchanged: log `j` 0.60 → 0.62 ms, PageUp 0.49 → 0.48 ms
+  unified and 0.73 → 0.65 ms side-by-side, all below the 16 ms redraw
+  target. The highest side-by-side PageUp P95 across versions is 7.16 ms.
 
 ### Reproduce the historical run
 
 From a checkout containing the trusted local annotated tags `v0.1.0` through
-`v0.8.0`, run the same scripts from this checkout for all builds. The runner
+`v0.9.4`, run the same scripts from this checkout for all builds. The runner
 executes each tag's Makefile in a temporary directory. It leaves the working
-tree and its executable alone. Choose a new output filename for each run.
+tree and its executable alone. The final milestone is measured at its newest
+patch release (`v0.9.4`); choose a new output filename for each run.
 
 ```sh
 python3 benchmarks/history.py /tmp/prettygit-run.json

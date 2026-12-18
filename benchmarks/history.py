@@ -145,7 +145,7 @@ def sample(binary, minor, repos):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new JSON report")
-    parser.add_argument("--last", type=int, default=8, choices=range(1, 10))
+    parser.add_argument("--last", type=int, default=9, choices=range(1, 10))
     parser.add_argument("--candidate", help="also measure a trusted commit before tagging it")
     args = parser.parse_args()
     if args.output.exists():
@@ -153,6 +153,14 @@ def main():
     os.environ.update(LC_ALL="en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8",
                       GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", TZ="UTC")
     versions = {"v0.%d.0" % n: n for n in range(1, args.last + 1)}
+    # The final milestone is benchmarked at its newest patch release (e.g.
+    # v0.9.4 instead of v0.9.0) so the table reflects the current executable.
+    patches = [t for t in output("git", "tag", "-l", "v0.%d.*" % args.last).splitlines()
+               if t != "v0.%d.0" % args.last]
+    if patches:
+        patches.sort(key=lambda t: tuple(int(p) for p in t[1:].split(".")))
+        del versions["v0.%d.0" % args.last]
+        versions[patches[-1]] = args.last
     if args.candidate:
         versions["candidate"] = args.last + 1
     report = dict(platform=[platform.system(), platform.release(), platform.machine()],

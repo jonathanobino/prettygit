@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 320">
+<rect width="920" height="320" rx="12" fill="#171926"/>
+<g font-family="system-ui,sans-serif" fill="#edf1ff" font-size="13">
+<text x="54" y="32" font-size="17">Median navigation latency (ms)</text>
+<path d="M54 252h370" stroke="#424863"/>
+<text x="45" y="256" text-anchor="end">0</text>
+<path d="M54 210h370" stroke="#424863"/>
+<text x="45" y="214" text-anchor="end">1.75</text>
+<path d="M54 168h370" stroke="#424863"/>
+<text x="45" y="172" text-anchor="end">3.5</text>
+<path d="M54 126h370" stroke="#424863"/>
+<text x="45" y="130" text-anchor="end">5.25</text>
+<path d="M54 84h370" stroke="#424863"/>
+<text x="45" y="88" text-anchor="end">7</text>
+<text x="54.0" y="280" text-anchor="middle">v0.1</text>
+<text x="100.25" y="280" text-anchor="middle">v0.2</text>
+<text x="146.5" y="280" text-anchor="middle">v0.3</text>
+<text x="192.75" y="280" text-anchor="middle">v0.4</text>
+<text x="239.0" y="280" text-anchor="middle">v0.5</text>
+<text x="285.25" y="280" text-anchor="middle">v0.6</text>
+<text x="331.5" y="280" text-anchor="middle">v0.7</text>
+<text x="377.75" y="280" text-anchor="middle">v0.8</text>
+<text x="424.0" y="280" text-anchor="middle">v0.9</text>
+<text x="54" y="60" fill="#68d6ff">Log</text>
+<polyline points="54.0,237.8 100.2,236.9 146.5,238.8 192.8,239.4 239.0,238.3 285.2,234.6 331.5,231.6 377.8,237.6 424.0,237.2" stroke="#68d6ff" stroke-width="2.5" fill="none"/>
+<circle cx="54.0" cy="237.81096" r="4" fill="#68d6ff"/>
+<circle cx="100.25" cy="236.8536" r="4" fill="#68d6ff"/>
+<circle cx="146.5" cy="238.81788" r="4" fill="#68d6ff"/>
+<circle cx="192.75" cy="239.42652" r="4" fill="#68d6ff"/>
+<circle cx="239.0" cy="238.28496" r="4" fill="#68d6ff"/>
+<circle cx="285.25" cy="234.61848" r="4" fill="#68d6ff"/>
+<circle cx="331.5" cy="231.63948" r="4" fill="#68d6ff"/>
+<circle cx="377.75" cy="237.615" r="4" fill="#68d6ff"/>
+<circle cx="424.0" cy="237.17592" r="4" fill="#68d6ff"/>
+<text x="169" y="60" fill="#ffcb7d">Unified</text>
+<polyline points="146.5,230.2 192.8,230.2 239.0,230.0 285.2,228.2 331.5,238.6 377.8,240.3 424.0,240.4" stroke="#ffcb7d" stroke-width="2.5" fill="none"/>
+<circle cx="146.5" cy="230.24352" r="4" fill="#ffcb7d"/>
+<circle cx="192.75" cy="230.232" r="4" fill="#ffcb7d"/>
+<circle cx="239.0" cy="229.95948" r="4" fill="#ffcb7d"/>
+<circle cx="285.25" cy="228.15696" r="4" fill="#ffcb7d"/>
+<circle cx="331.5" cy="238.60596" r="4" fill="#ffcb7d"/>
+<circle cx="377.75" cy="240.33696" r="4" fill="#ffcb7d"/>
+<circle cx="424.0" cy="240.36708" r="4" fill="#ffcb7d"/>
+<text x="284" y="60" fill="#bfa2ff">Side-by-side</text>
+<polyline points="146.5,96.6 192.8,96.7 239.0,96.3 285.2,93.7 331.5,231.5 377.8,234.5 424.0,236.4" stroke="#bfa2ff" stroke-width="2.5" fill="none"/>
+<circle cx="146.5" cy="96.58608000000001" r="4" fill="#bfa2ff"/>
+<circle cx="192.75" cy="96.70895999999999" r="4" fill="#bfa2ff"/>
+<circle cx="239.0" cy="96.25595999999999" r="4" fill="#bfa2ff"/>
+<circle cx="285.25" cy="93.65304" r="4" fill="#bfa2ff"/>
+<circle cx="331.5" cy="231.53856" r="4" fill="#bfa2ff"/>
+<circle cx="377.75" cy="234.495" r="4" fill="#bfa2ff"/>
+<circle cx="424.0" cy="236.40552" r="4" fill="#bfa2ff"/>
+<text x="514" y="32" font-size="17">Median viewer RSS (MiB)</text>
+<path d="M514 252h370" stroke="#424863"/>
+<text x="505" y="256" text-anchor="end">0</text>
+<path d="M514 210h370" stroke="#424863"/>
+<text x="505" y="214" text-anchor="end">1</text>
+<path d="M514 168h370" stroke="#424863"/>
+<text x="505" y="172" text-anchor="end">2</text>
+<path d="M514 126h370" stroke="#424863"/>
+<text x="505" y="130" text-anchor="end">3</text>
+<path d="M514 84h370" stroke="#424863"/>
+<text x="505" y="88" text-anchor="end">4</text>
+<text x="514.0" y="280" text-anchor="middle">v0.1</text>
+<text x="560.25" y="280" text-anchor="middle">v0.2</text>
+<text x="606.5" y="280" text-anchor="middle">v0.3</text>
+<text x="652.75" y="280" text-anchor="middle">v0.4</text>
+<text x="699.0" y="280" text-anchor="middle">v0.5</text>
+<text x="745.25" y="280" text-anchor="middle">v0.6</text>
+<text x="791.5" y="280" text-anchor="middle">v0.7</text>
+<text x="837.75" y="280" text-anchor="middle">v0.8</text>
+<text x="884.0" y="280" text-anchor="middle">v0.9</text>
+<text x="514" y="60" fill="#68d6ff">Log</text>
+<polyline points="514.0,164.1 560.2,163.4 606.5,161.4 652.8,160.5 699.0,160.8 745.2,160.8 791.5,161.4 837.8,160.1 884.0,160.1" stroke="#68d6ff" stroke-width="2.5" fill="none"/>
+<circle cx="514.0" cy="164.0625" r="4" fill="#68d6ff"/>
+<circle cx="560.25" cy="163.40604000000002" r="4" fill="#68d6ff"/>
+<circle cx="606.5" cy="161.4375" r="4" fill="#68d6ff"/>
+<circle cx="652.75" cy="160.45302" r="4" fill="#68d6ff"/>
+<circle cx="699.0" cy="160.78104000000002" r="4" fill="#68d6ff"/>
+<circle cx="745.25" cy="160.78104000000002" r="4" fill="#68d6ff"/>
+<circle cx="791.5" cy="161.4375" r="4" fill="#68d6ff"/>
+<circle cx="837.75" cy="160.125" r="4" fill="#68d6ff"/>
+<circle cx="884.0" cy="160.125" r="4" fill="#68d6ff"/>
+<text x="629" y="60" fill="#ffcb7d">Unified</text>
+<polyline points="606.5,127.3 652.8,127.3 699.0,127.3 745.2,126.3 791.5,129.3 837.8,125.3 884.0,127.0" stroke="#ffcb7d" stroke-width="2.5" fill="none"/>
+<circle cx="606.5" cy="127.3125" r="4" fill="#ffcb7d"/>
+<circle cx="652.75" cy="127.3125" r="4" fill="#ffcb7d"/>
+<circle cx="699.0" cy="127.3125" r="4" fill="#ffcb7d"/>
+<circle cx="745.25" cy="126.32802000000001" r="4" fill="#ffcb7d"/>
+<circle cx="791.5" cy="129.28104000000002" r="4" fill="#ffcb7d"/>
+<circle cx="837.75" cy="125.34375" r="4" fill="#ffcb7d"/>
+<circle cx="884.0" cy="126.98427000000001" r="4" fill="#ffcb7d"/>
+<text x="744" y="60" fill="#bfa2ff">Side-by-side</text>
+<polyline points="606.5,122.1 652.8,121.4 699.0,121.4 745.2,121.7 791.5,123.4 837.8,118.8 884.0,121.1" stroke="#bfa2ff" stroke-width="2.5" fill="none"/>
+<circle cx="606.5" cy="122.0625" r="4" fill="#bfa2ff"/>
+<circle cx="652.75" cy="121.40604000000002" r="4" fill="#bfa2ff"/>
+<circle cx="699.0" cy="121.40604000000002" r="4" fill="#bfa2ff"/>
+<circle cx="745.25" cy="121.73427000000001" r="4" fill="#bfa2ff"/>
+<circle cx="791.5" cy="123.375" r="4" fill="#bfa2ff"/>
+<circle cx="837.75" cy="118.78104000000002" r="4" fill="#bfa2ff"/>
+<circle cx="884.0" cy="121.07802000000001" r="4" fill="#bfa2ff"/>
+</g></svg>
