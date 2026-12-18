@@ -117,20 +117,23 @@
         <p>Median results on macOS arm64 for PrettyGit, Hunk and Lazygit.</p>
         <table aria-label="Median benchmark results">
           <thead>
-            <tr><th scope="col">Median</th><th scope="col" class="pg">PrettyGit <small>0.8.0</small></th><th scope="col">Hunk <small>0.23.0</small></th><th scope="col">Lazygit <small>0.68.0</small></th></tr>
+            <tr><th scope="col">Median</th><th scope="col" class="pg">PrettyGit <small>0.9.4</small></th><th scope="col">Hunk <small>0.23.0</small></th><th scope="col">Lazygit <small>0.68.0</small></th></tr>
           </thead>
           <tbody>
-            <tr><th scope="row">Log startup</th><td class="pg">30.25 ms</td><td>209.18 ms</td><td>1242.90 ms</td></tr>
-            <tr><th scope="row">Log RSS</th><td class="pg">2.21 MiB</td><td>113.70 MiB</td><td>26.34 MiB</td></tr>
-            <tr><th scope="row">Move one commit</th><td class="pg">0.89 ms</td><td>23.02 ms</td><td>3.93 ms</td></tr>
-            <tr><th scope="row">Confirm search</th><td class="pg">1.22 ms</td><td>19.41 ms</td><td>7.70 ms</td></tr>
-            <tr><th scope="row">Unified diff startup</th><td class="pg">30.87 ms</td><td>1025.18 ms</td><td>1130.64 ms</td></tr>
-            <tr><th scope="row">Split diff startup</th><td class="pg">66.91 ms</td><td>1015.61 ms</td><td>N/A</td></tr>
-            <tr><th scope="row">Show commit subject</th><td class="pg">64.82 ms</td><td>1053.54 ms</td><td>1212.28 ms</td></tr>
+            <tr><th scope="row">Log startup</th><td class="pg">33.13 ms</td><td>209.18 ms</td><td>1242.90 ms</td></tr>
+            <tr><th scope="row">Log RSS</th><td class="pg">2.19 MiB</td><td>113.70 MiB</td><td>26.34 MiB</td></tr>
+            <tr><th scope="row">Move one commit</th><td class="pg">0.62 ms</td><td>23.02 ms</td><td>3.93 ms</td></tr>
+            <tr><th scope="row">Confirm search</th><td class="pg">3.69 ms</td><td>19.41 ms</td><td>7.70 ms</td></tr>
+            <tr><th scope="row">Unified diff startup</th><td class="pg">34.90 ms</td><td>1025.18 ms</td><td>1130.64 ms</td></tr>
+            <tr><th scope="row">Split diff startup</th><td class="pg">38.14 ms</td><td>1015.61 ms</td><td>N/A</td></tr>
+            <tr><th scope="row">Show commit subject</th><td class="pg">31.52 ms</td><td>1053.54 ms</td><td>1212.28 ms</td></tr>
           </tbody>
         </table>
         <p>20 runs per tool after three warm-ups, with 620 commits and a 1,000-hunk diff.
           Startup measures time to expected terminal content. RSS covers only the native viewer.
+          PrettyGit medians come from the v0.9.4 milestone suite, where search includes
+          typing the query and ends on the search status; Hunk and Lazygit keep their
+          medians from the earlier cross-tool run, timed from Enter to the match.
           Lazygit has no built-in side-by-side diff view and no <code>show</code> subcommand. We measured the commit subject in its log view.
           <a href="https://github.com/jonathanobino/prettygit/blob/main/BENCHMARKS.md#prettygit-vs-hunk-and-lazygit">Full results and methodology ↗</a>
         </p>
