@@ -1649,7 +1649,7 @@ static void test_process_write_stdin_and_clipboard(void)
         CHECK(mkdir(bin_dir, 0700) == 0);
         CHECK(mkdir(empty_dir, 0700) == 0);
         for (i = 0; i < sizeof(tools) / sizeof(tools[0]); i++) {
-            char path[PATH_MAX];
+            char path[PATH_MAX + 2]; /* bin_dir + '/' + tool name + NUL */
             FILE *script;
             snprintf(path, sizeof(path), "%s/%s", bin_dir, tools[i]);
             script = fopen(path, "w");

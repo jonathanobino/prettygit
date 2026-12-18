@@ -155,6 +155,14 @@ static int number_width(long long value)
     return width;
 }
 
+/* Gutter fields are formatted into a 32-byte buffer with "%*lld"; a long long
+ * has at most 20 digits, so cap the widths there and keep every snprintf and
+ * memset in bounds. */
+static int gutter_width(int width)
+{
+    return width > 20 ? 20 : width;
+}
+
 /* Advance the lexer over a line that is not being drawn. */
 static void lex_advance_discard(const App *app, const char *text,
                                 PgLexState *state)
@@ -238,8 +246,8 @@ static void draw_diff_unified(const App *app, int pane_x, int pane_w, int visibl
         const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
         long long old_end = hunk->old_start + hunk->old_count;
         long long new_end = hunk->new_start + hunk->new_count;
-        int ow = number_width(old_end > 0 ? old_end : 1);
-        int nw = number_width(new_end > 0 ? new_end : 1);
+        int ow = gutter_width(number_width(old_end > 0 ? old_end : 1));
+        int nw = gutter_width(number_width(new_end > 0 ? new_end : 1));
         if (ow > old_width) {
             old_width = ow;
         }
@@ -265,8 +273,9 @@ static void draw_diff_unified(const App *app, int pane_x, int pane_w, int visibl
                             app->diff_patch
                                 .lines[app->diff_patch.line_count - 1]
                                 .new_no)) {
-            new_width = number_width(
-                app->diff_patch.lines[app->diff_patch.line_count - 1].new_no);
+            new_width = gutter_width(number_width(
+                app->diff_patch.lines[app->diff_patch.line_count - 1]
+                    .new_no));
         }
         pg_highlight_init_state(&preview_state);
         for (i = 0; i < app->diff_patch.line_count && y < visible; i++) {
@@ -428,6 +437,9 @@ static int draw_sbs_side(const App *app, int y, int x, int width,
     if (width <= 0) {
         return x;
     }
+    if (num_width > 20) {
+        num_width = 20;
+    }
     if (number > 0) {
         snprintf(field, sizeof(field), "%*lld", num_width, number);
     } else {
@@ -471,8 +483,8 @@ static void draw_diff_sbs(const App *app, int pane_x, int pane_w, int visible)
     right_w = pane_w - left_w - 1;
     for (i = 0; i < app->diff_patch.hunk_count; i++) {
         const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
-        int ow = number_width(hunk->old_start + hunk->old_count);
-        int nw = number_width(hunk->new_start + hunk->new_count);
+        int ow = gutter_width(number_width(hunk->old_start + hunk->old_count));
+        int nw = gutter_width(number_width(hunk->new_start + hunk->new_count));
         if (ow > num_width) {
             num_width = ow;
         }

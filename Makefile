@@ -36,6 +36,9 @@ endif
 ifeq ($(origin NCURSES_CFLAGS),undefined)
 NCURSES_CFLAGS :=
 endif
+# The .c files define _XOPEN_SOURCE 700 themselves; drop the -D_XOPEN_SOURCE
+# the ncurses config scripts emit (600) to avoid "redefined" warnings.
+NCURSES_CFLAGS := $(filter-out -D_XOPEN_SOURCE%,$(NCURSES_CFLAGS))
 
 ifeq ($(SANITIZE),1)
 CFLAGS += -fsanitize=address,undefined -fno-sanitize-recover=all -O1 -g

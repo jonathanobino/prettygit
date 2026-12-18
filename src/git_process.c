@@ -467,8 +467,9 @@ int pg_process_write_stdin(char *const argv[], const char *input,
 
 int pg_clipboard_copy(const char *text)
 {
+#if defined(__APPLE__)
     static const char *const pbcopy_argv[] = {"pbcopy", NULL};
-#if !defined(__APPLE__)
+#else
     static const char *const wl_copy_argv[] = {"wl-copy", NULL};
     static const char *const xclip_argv[] = {"xclip", "-selection",
                                               "clipboard", NULL};
