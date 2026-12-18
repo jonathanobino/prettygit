@@ -77,7 +77,7 @@ Responsive defaults (columns): below 80, one pane with a toggleable tree; 80–1
 
 ## 5. Log
 
-Default: graph off, all refs, newest-first Git history, first 500 commits at most. Fetch further history on demand only when not constrained by an explicit `-n` limit. Do not promise constant memory if retaining all previously loaded pages; use a bounded page window or evict old pages. Graph mode may use native Git graph output with a separate bounded representation that retains connector lines and commit association. Clearly distinguish graph rows from commit rows. Preserve revision ordering and consistent pagination for the selected mode.
+Default: graph off, all refs, newest-first Git history, first 500 commits at most. Fetch further history on demand only when not constrained by an explicit `-n` limit. Do not promise constant memory if retaining all previously loaded pages; use a bounded page window or evict old pages. Graph mode may use native Git graph output with a separate bounded representation that retains connector lines and commit association. When the locale is UTF-8, connectors and markers are rendered as rounded box-drawing glyphs with per-lane colors from a small palette, while Git's ASCII graph stays the fallback for other terminals. Clearly distinguish graph rows from commit rows. Preserve revision ordering and consistent pagination for the selected mode.
 
 Each commit uses exactly two content lines, with an optional blank separator.
 

@@ -17,6 +17,14 @@ attr_t pair_attr(const PgTheme *theme, int pair)
     return (attr_t)COLOR_PAIR(pair);
 }
 
+attr_t pg_graph_lane_attr(const PgTheme *theme, int hue)
+{
+    if (!theme->graph_lane_ready || hue < 0 || hue >= PG_GRAPH_HUES) {
+        return 0;
+    }
+    return pair_attr(theme, PG_PAIR_GRAPH_LANE_0 + hue);
+}
+
 attr_t muted_light_attr(const PgTheme *theme)
 {
     return theme->selection_custom ? pair_attr(theme, PG_PAIR_GRAPH_LOG) : A_NORMAL;
@@ -211,6 +219,52 @@ void pg_theme_init(PgTheme *theme)
                     init_pair(PG_PAIR_SELECTED_HASH, PG_COLOR_HASH_FG,
                               PG_COLOR_SELECT_BG);
                 }
+            }
+            {
+                /* Graph lane hues. The primary lane keeps the muted
+                 * slate/dim base style, so linear history stays quiet;
+                 * branch and merge lanes get distinct colors that
+                 * follow the lane, not the screen column. Custom RGB
+                 * when the terminal allows it, basic ANSI otherwise. */
+                static const short ansi_hues[PG_GRAPH_HUES] = {
+                    COLOR_RED, COLOR_GREEN, COLOR_YELLOW, COLOR_BLUE,
+                    COLOR_MAGENTA
+                };
+                int hue;
+                int lane_ok = COLOR_PAIRS >
+                              PG_PAIR_GRAPH_LANE_0 + PG_GRAPH_HUES - 1;
+
+                for (hue = 0; lane_ok && hue < PG_GRAPH_HUES; hue++) {
+                    lane_ok = init_pair(PG_PAIR_GRAPH_LANE_0 + hue,
+                                        ansi_hues[hue], -1) == OK;
+                }
+                if (lane_ok && can_change_color() &&
+                    COLORS > PG_COLOR_GRAPH_LANE_0 + PG_GRAPH_HUES - 1) {
+                    /* Dark themes: bright, saturated; light themes:
+                     * deeper, readable against a bright background. */
+                    static const short dark_hues[PG_GRAPH_HUES][3] = {
+                        {960, 340, 340}, {430, 800, 480}, {930, 780, 420},
+                        {480, 690, 1000}, {890, 530, 980}
+                    };
+                    static const short light_hues[PG_GRAPH_HUES][3] = {
+                        {740, 160, 200}, {160, 560, 300}, {800, 620, 120},
+                        {220, 420, 780}, {700, 300, 720}
+                    };
+                    const short (*pick)[3] = theme->diff_light_theme
+                                                 ? light_hues
+                                                 : dark_hues;
+
+                    for (hue = 0; hue < PG_GRAPH_HUES; hue++) {
+                        if (init_color(PG_COLOR_GRAPH_LANE_0 + hue,
+                                       pick[hue][0], pick[hue][1],
+                                       pick[hue][2]) != OK) {
+                            break;
+                        }
+                        init_pair(PG_PAIR_GRAPH_LANE_0 + hue,
+                                  PG_COLOR_GRAPH_LANE_0 + hue, -1);
+                    }
+                }
+                theme->graph_lane_ready = lane_ok;
             }
         }
         if (theme->selection_custom && theme->diff_bg_custom &&

@@ -52,7 +52,8 @@ CORE_SRCS := src/app.c src/app_log.c src/app_status.c \
              src/diff_worker.c src/diff_layout.c src/diff_model.c src/diff_query.c \
              src/event_input.c src/git_argv.c src/git_error.c \
              src/git_process.c src/highlight.c \
-             src/inspect_query.c src/log_model.c src/log_query.c \
+             src/inspect_query.c src/log_graph.c src/log_model.c \
+             src/log_query.c \
              src/status_model.c src/status_query.c src/text_util.c
 SRCS := src/main.c $(CORE_SRCS)
 

@@ -11,6 +11,7 @@ typedef struct {
     int inline_colors;
     int selection_custom;
     int diff_light_theme;
+    int graph_lane_ready;
 } PgTheme;
 
 #define PG_PAIR_HASH 1
@@ -62,6 +63,12 @@ typedef struct {
 #define PG_COLOR_INLINE_DEL 33
 #define PG_PAIR_INLINE_ADD 32
 #define PG_PAIR_INLINE_DEL 37
+/* Graph lane palette: slot 0 (the primary lane) keeps the muted
+ * slate/dim base style; slots 1..5 are distinct hues. Pairs start
+ * after the inline-change range (PG_PAIR_INLINE_DEL + 4). */
+#define PG_GRAPH_HUES 5
+#define PG_PAIR_GRAPH_LANE_0 42
+#define PG_COLOR_GRAPH_LANE_0 34
 #define PG_DIFF_BG_NORMAL 0
 #define PG_DIFF_BG_ADD 1
 #define PG_DIFF_BG_DELETE 2
@@ -71,6 +78,9 @@ void request_terminal_background(void);
 void pg_theme_init(PgTheme *theme);
 attr_t muted_light_attr(const PgTheme *theme);
 attr_t pair_attr(const PgTheme *theme, int pair);
+/* Hue 0..PG_GRAPH_HUES-1 for a translated graph lane; 0 when the
+ * palette is unavailable (caller falls back to the base style). */
+attr_t pg_graph_lane_attr(const PgTheme *theme, int hue);
 attr_t inline_change_attr(const PgTheme *theme, attr_t attr);
 attr_t diff_bg_plain_attr(const PgTheme *theme, int bg, attr_t fallback);
 attr_t syntax_token_attr(const PgTheme *theme, PgTokenKind kind,

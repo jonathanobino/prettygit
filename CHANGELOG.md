@@ -4,6 +4,15 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## Unreleased
+
+- Render the log graph with rounded box-drawing connectors, `●` commit
+  markers and per-lane colors from a small palette when the locale is
+  UTF-8. Colors follow the logical branch rather than the screen
+  column and the primary lane keeps the muted slate look; Git's ASCII
+  graph remains the fallback for terminals without a UTF-8 locale.
+  Topology, ordering, paging and alignment are unchanged.
+
 ## v0.9.4 — Quiet installer build
 
 - Silence every warning shown while the installer compiles: the

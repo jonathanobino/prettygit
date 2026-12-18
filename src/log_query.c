@@ -12,6 +12,7 @@
 #include "git_argv.h"
 #include "git_error.h"
 #include "git_process.h"
+#include "log_graph.h"
 #include "text_util.h"
 
 /* Field 4 is %ct (committer timestamp): relative dates and day-group
@@ -389,6 +390,10 @@ int pg_log_fetch_page(const PgLogOptions *options, size_t offset,
         pg_page_free(page);
         pg_set_error(error_out, "could not parse git log output");
         return -1;
+    }
+    if (options->graph) {
+        /* Best effort: untranslated rows keep Git's ASCII text. */
+        pg_graph_decorate_page(page);
     }
     if (page->commit_count == requested &&
         (options->max_count < 0 ||

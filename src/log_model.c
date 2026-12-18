@@ -41,6 +41,7 @@ void pg_page_free(PgPage *page)
     free(page->commits);
     for (i = 0; i < page->row_count; i++) {
         free(page->rows[i].graph);
+        free(page->rows[i].graph_lanes);
     }
     free(page->rows);
     pg_page_init(page);
@@ -109,6 +110,7 @@ static int append_row(PgPage *page, int is_commit, size_t commit_index,
     page->rows[page->row_count].is_commit = is_commit;
     page->rows[page->row_count].commit_index = commit_index;
     page->rows[page->row_count].graph = graph;
+    page->rows[page->row_count].graph_lanes = NULL;
     page->row_count++;
     return 0;
 }

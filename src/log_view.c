@@ -5,37 +5,13 @@
 
 #include "app_internal.h"
 #include "draw.h"
+#include "log_graph.h"
 #include "text_util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
-/* Graph prefix for a commit's second line: '*' becomes '|', transient
- * edge characters become spaces, verticals are preserved. */
-static char *graph_continuation(const char *graph)
-{
-    char *copy;
-    size_t i;
-
-    if (!graph) {
-        graph = "";
-    }
-    copy = strdup(graph);
-    if (!copy) {
-        return NULL;
-    }
-    for (i = 0; copy[i] != '\0'; i++) {
-        if (copy[i] == '*') {
-            copy[i] = '|';
-        } else if (copy[i] == '\\' || copy[i] == '/' || copy[i] == '_' ||
-                   copy[i] == '-') {
-            copy[i] = ' ';
-        }
-    }
-    return copy;
-}
 
 static attr_t graph_style(const PgTheme *theme)
 {
@@ -44,8 +20,86 @@ static attr_t graph_style(const PgTheme *theme)
                : pair_attr(theme, PG_PAIR_GRAPH) | A_DIM;
 }
 
+/* Style for one graph glyph: palette hues follow the logical lane,
+ * while the base and primary-lane bytes keep the muted look. Commit
+ * dots are bold. */
+static attr_t lane_attr(const PgTheme *theme, unsigned char lane)
+{
+    int hue = (lane & 0x7f) - 2;
+    attr_t attr = hue >= 0 ? pg_graph_lane_attr(theme, hue) : 0;
+
+    if (!attr) {
+        attr = graph_style(theme);
+    }
+    if (lane & 0x80) {
+        attr |= A_BOLD;
+    }
+    return attr;
+}
+
+static size_t utf8_glyph_len(const char *s)
+{
+    unsigned char b = (unsigned char)*s;
+
+    if (b < 0x80) {
+        return 1;
+    }
+    if ((b & 0xE0) == 0xC0) {
+        return 2;
+    }
+    if ((b & 0xF0) == 0xE0) {
+        return 3;
+    }
+    if ((b & 0xF8) == 0xF0) {
+        return 4;
+    }
+    return 1;
+}
+
+/* Draw one graph row, splitting it into runs of one lane color. The
+ * glyphs are single-cell, so the lane byte indexes glyphs directly. */
+static int draw_graph_row(const PgTheme *theme, int y, int x, int max_width,
+                          const char *graph, const unsigned char *lanes)
+{
+    /* One run of a single lane color. Translated rows are bounded by
+     * PG_GRAPH_ROW_CELLS single-cell glyphs of at most three bytes. */
+    char run[PG_GRAPH_ROW_CELLS * 3 + 1];
+    size_t byte = 0;
+    int cells = 0;
+
+    if (!graph || !*graph) {
+        return x;
+    }
+    if (!lanes) {
+        return draw_segment(y, x, max_width, graph, graph_style(theme));
+    }
+    while (graph[byte] && cells < max_width) {
+        unsigned char lane = lanes[cells];
+        size_t run_start = byte;
+        size_t run_bytes;
+        int run_cells = 0;
+
+        do {
+            byte += utf8_glyph_len(graph + byte);
+            cells++;
+            run_cells++;
+        } while (graph[byte] && cells < max_width &&
+                 lanes[cells] == lane);
+        run_bytes = byte - run_start;
+        if (run_bytes >= sizeof(run)) {
+            break; /* defensive: never draw a corrupted glyph */
+        }
+        memcpy(run, graph + run_start, run_bytes);
+        run[run_bytes] = '\0';
+        x = draw_segment(y, x, max_width - cells + run_cells, run,
+                         lane_attr(theme, lane));
+    }
+    return x;
+}
+
 static int draw_commit_prefix(const PgTheme *theme, int y, int left, int right,
-                              const char *graph, int selected, attr_t base)
+                              const char *graph, const unsigned char *lanes,
+                              int selected, attr_t base)
 {
     int x = left;
 
@@ -53,7 +107,7 @@ static int draw_commit_prefix(const PgTheme *theme, int y, int left, int right,
         draw_segment(y, 0, 1, "▎", pair_attr(theme, PG_PAIR_HASH) | A_BOLD);
     }
     if (graph && *graph) {
-        x = draw_segment(y, x, right - x, graph, graph_style(theme));
+        x = draw_graph_row(theme, y, x, right - x, graph, lanes);
         if (x < right) {
             x++;
         }
@@ -65,7 +119,8 @@ static int draw_commit_prefix(const PgTheme *theme, int y, int left, int right,
 }
 
 static void draw_commit_line1(const App *app, int y, const PgCommit *commit,
-                              const char *graph, int selected, int left, int right)
+                              const char *graph, const unsigned char *lanes,
+                              int selected, int left, int right)
 {
     attr_t base = selected ? (app->theme.selection_custom
                                 ? pair_attr(&app->theme, PG_PAIR_SELECTED)
@@ -74,7 +129,8 @@ static void draw_commit_line1(const App *app, int y, const PgCommit *commit,
     size_t hash_width = pg_text_width(commit->short_hash);
     int remaining;
     int subject_budget;
-    int x = draw_commit_prefix(&app->theme, y, left, right, graph, selected, base);
+    int x = draw_commit_prefix(&app->theme, y, left, right, graph, lanes,
+                               selected, base);
 
     remaining = right - x;
     if (remaining <= 0) {
@@ -107,7 +163,8 @@ static void draw_commit_line1(const App *app, int y, const PgCommit *commit,
 }
 
 static void draw_commit_line2(const App *app, int y, const PgCommit *commit,
-                              const char *graph, int selected, int left, int right)
+                              const char *graph, const unsigned char *lanes,
+                              int selected, int left, int right)
 {
     attr_t base = selected ? (app->theme.selection_custom
                                 ? pair_attr(&app->theme, PG_PAIR_SELECTED)
@@ -120,9 +177,10 @@ static void draw_commit_line2(const App *app, int y, const PgCommit *commit,
                                   ? pair_attr(&app->theme, PG_PAIR_LOG_META)
                                   : A_NORMAL);
     char relative[64];
-    char *continuation = graph && *graph ? graph_continuation(graph) : NULL;
+    char *continuation = graph && *graph ? pg_graph_continuation(graph)
+                                         : NULL;
     int x = draw_commit_prefix(&app->theme, y, left, right, continuation,
-                               selected, base);
+                               lanes, selected, base);
 
     free(continuation);
     if (!graph || !*graph) {
@@ -250,8 +308,8 @@ void draw_log(const App *app)
             PgLogRow *row = &app->pages[p].rows[r];
             if (!row->is_commit) {
                 if (line >= app->scroll_line && y < visible) {
-                    draw_segment(y, left, right - left, row->graph,
-                                 graph_style(&app->theme));
+                    draw_graph_row(&app->theme, y, left, right - left,
+                                   row->graph, row->graph_lanes);
                     y++;
                 }
                 line++;
@@ -269,14 +327,16 @@ void draw_log(const App *app)
                     line++;
                 }
                 if (line >= app->scroll_line && y < visible) {
-                    draw_commit_line1(app, y, commit, row->graph, selected,
-                                      left, right);
+                    draw_commit_line1(app, y, commit, row->graph,
+                                      row->graph_lanes, selected, left,
+                                      right);
                     y++;
                 }
                 line++;
                 if (line >= app->scroll_line && y < visible) {
-                    draw_commit_line2(app, y, commit, row->graph, selected,
-                                      left, right);
+                    draw_commit_line2(app, y, commit, row->graph,
+                                      row->graph_lanes, selected, left,
+                                      right);
                     y++;
                 }
                 line++;

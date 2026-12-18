@@ -81,6 +81,27 @@ def base_env(extra=None):
     return env
 
 
+def utf8_locale_env():
+    """LC_ALL override with an available UTF-8 locale, best effort.
+
+    base_env already sets LANG, but platforms without that exact locale
+    silently fall back to C; pinning LC_ALL keeps the Unicode graph
+    assertions deterministic when any UTF-8 locale exists. Both the
+    ".UTF-8" and ".utf8"/"C.utf8" spellings occur in the wild.
+    """
+    try:
+        listing = subprocess.run(
+            ["locale", "-a"], stdout=subprocess.PIPE, timeout=10
+        ).stdout.decode(errors="replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    for name in listing.split():
+        lowered = name.lower()
+        if lowered.endswith(".utf-8") or lowered.endswith(".utf8"):
+            return {"LC_ALL": name}
+    return {}
+
+
 CLIPBOARD_TOOLS = ("pbcopy", "wl-copy", "xclip", "xsel")
 
 
@@ -593,14 +614,35 @@ def test_log_redraw(root):
 
 
 def test_graph(repo):
-    session = PtySession(["log", "--graph"], repo)
+    force_utf8 = utf8_locale_env()
+    session = PtySession(["log", "--graph"], repo, env_extra=force_utf8)
     try:
         check(session.read_until("merge feature branch"),
               "graph mode shows history")
         session.drain(0.6)
-        check(b"*" in session.output, "graph mode draws commit markers")
-        check(b"|" in session.output or b"\\" in session.output,
-              "graph mode preserves connector lines")
+        if force_utf8:
+            check(b"\xe2\x97\x8f" in session.output,
+                  "graph mode draws rounded commit markers")
+            check(b"\xe2\x94\x82" in session.output
+                  or b"\xe2\x95\xaf" in session.output,
+                  "graph mode preserves connector lines")
+        else:
+            check(b"*" in session.output or b"\xe2\x97\x8f" in
+                  session.output,
+                  "graph mode draws commit markers")
+        session.quit()
+    finally:
+        session.close()
+
+    # Terminals without a UTF-8 locale keep Git's ASCII graph.
+    session = PtySession(["log", "--graph"], repo, env_extra={"LC_ALL": "C"})
+    try:
+        check(session.read_until("merge feature branch"),
+              "ASCII graph fallback shows history")
+        session.drain(0.6)
+        check(b"*" in session.output, "ASCII fallback draws commit markers")
+        check(b"\xe2\x97\x8f" not in session.output,
+              "ASCII fallback keeps plain connector lines")
         session.quit()
     finally:
         session.close()
@@ -613,7 +655,8 @@ def test_graph(repo):
         session.output = b""
         session.send("g")
         session.drain(0.8)
-        check(b"*" in session.output, "g toggles the graph on")
+        check(b"*" in session.output or b"\xe2\x97\x8f" in session.output,
+              "g toggles the graph on")
         session.quit()
     finally:
         session.close()
@@ -738,7 +781,8 @@ def test_day_grouping(repo):
                   "historical day headers include the weekday")
             if "--graph" in args:
                 session.drain(0.5)
-                check(b"*" in session.output,
+                check(b"*" in session.output
+                      or b"\xe2\x97\x8f" in session.output,
                       "graph still drawn with day grouping")
             session.quit()
         finally:

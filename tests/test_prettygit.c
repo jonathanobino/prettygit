@@ -14,6 +14,7 @@
 
 #include "event_input.h"
 #include "git_process.h"
+#include "log_graph.h"
 #include "log_model.h"
 #include "diff_model.h"
 #include "diff_layout.h"
@@ -221,6 +222,301 @@ static void test_parse_graph(void)
         CHECK_STREQ(page.rows[5].graph, "*");
     }
     pg_page_free(&page);
+}
+
+/* Feed bare graph lines through the real parser and translate them. */
+static void build_graph_page(PgPage *page, const char *const *lines,
+                             size_t count)
+{
+    char text[4096];
+    size_t i;
+    int off = 0;
+
+    text[0] = '\0';
+    for (i = 0; i < count && off < (int)sizeof(text) - 4; i++) {
+        off += snprintf(text + off, sizeof(text) - (size_t)off, "%s\n",
+                        lines[i]);
+    }
+    pg_page_init(page);
+    CHECK(pg_log_parse_output(text, strlen(text), 1, page) == 0);
+}
+
+static void check_graph_cells(const PgPage *page, size_t row, const char *want,
+                              const unsigned char *lanes, size_t lanes_len)
+{
+    size_t i;
+
+    CHECK_STREQ(page->rows[row].graph, want);
+    if (!page->rows[row].graph_lanes) {
+        CHECK(page->rows[row].graph_lanes != NULL);
+        return;
+    }
+    for (i = 0; i < lanes_len; i++) {
+        if (page->rows[row].graph_lanes[i] != lanes[i]) {
+            break;
+        }
+    }
+    CHECK(i == lanes_len);
+}
+
+static void test_log_graph(void)
+{
+    /* Branch and merge: spawn bends on the connector row, the merge
+     * lane keeps its own color until its corner. */
+    {
+        const char *lines[] = {"*", "|\\", "| *", "* |", "|/", "*"};
+        PgPage page;
+        build_graph_page(&page, lines, 6);
+        CHECK(page.row_count == 6);
+        pg_graph_translate_page(&page);
+        check_graph_cells(&page, 0, "●", (const unsigned char[]){0x81}, 1);
+        check_graph_cells(&page, 1, "├─╮",
+                          (const unsigned char[]){1, 2, 2}, 3);
+        check_graph_cells(&page, 2, "│ ●",
+                          (const unsigned char[]){1, 0, 0x82}, 3);
+        check_graph_cells(&page, 3, "● │",
+                          (const unsigned char[]){0x81, 0, 2}, 3);
+        check_graph_cells(&page, 4, "├─╯",
+                          (const unsigned char[]){1, 2, 2}, 3);
+        check_graph_cells(&page, 5, "●", (const unsigned char[]){0x81}, 1);
+        pg_page_free(&page);
+    }
+
+    /* Wide merge: Git pre-draws the "-." stub, and the crossing lane
+     * joins through a ┼ cell while the target lane keeps its color. */
+    {
+        const char *lines[] = {"*-.", "|\\ \\", "| | *", "| |/", "|/|",
+                               "* |"};
+        PgPage page;
+        build_graph_page(&page, lines, 6);
+        CHECK(page.row_count == 6);
+        pg_graph_translate_page(&page);
+        check_graph_cells(&page, 0, "●───╮",
+                          (const unsigned char[]){0x81, 3, 3, 3, 3}, 5);
+        check_graph_cells(&page, 1, "├─╮ │",
+                          (const unsigned char[]){1, 2, 2, 0, 3}, 5);
+        check_graph_cells(&page, 2, "│ │ ●",
+                          (const unsigned char[]){1, 0, 2, 0, 0x83}, 5);
+        check_graph_cells(&page, 3, "│ │ │",
+                          (const unsigned char[]){1, 0, 2, 0, 3}, 5);
+        check_graph_cells(&page, 4, "├─┼─╯",
+                          (const unsigned char[]){1, 3, 2, 3, 3}, 5);
+        check_graph_cells(&page, 5, "● │",
+                          (const unsigned char[]){0x81, 0, 2}, 3);
+        pg_page_free(&page);
+    }
+
+    /* Column collision: a lane relocates right on its first diagonal
+     * row while a new lane spawns into the freed column. */
+    {
+        const char *lines[] = {"* |", "|\\ \\", "| * |", "| | |"};
+        PgPage page;
+        build_graph_page(&page, lines, 4);
+        CHECK(page.row_count == 4);
+        pg_graph_translate_page(&page);
+        check_graph_cells(&page, 0, "● │",
+                          (const unsigned char[]){0x81, 0, 2}, 3);
+        check_graph_cells(&page, 1, "├─┼─╮",
+                          (const unsigned char[]){1, 3, 3, 2, 2}, 5);
+        check_graph_cells(&page, 2, "│ ● │",
+                          (const unsigned char[]){1, 0, 0x83, 0, 2}, 5);
+        check_graph_cells(&page, 3, "│ │ │",
+                          (const unsigned char[]){1, 0, 3, 0, 2}, 5);
+        pg_page_free(&page);
+    }
+
+    /* A commit whose parent sits on a lane to its left. */
+    {
+        const char *lines[] = {"| *", "|/", "*"};
+        PgPage page;
+        build_graph_page(&page, lines, 3);
+        CHECK(page.row_count == 3);
+        pg_graph_translate_page(&page);
+        check_graph_cells(&page, 0, "│ ●",
+                          (const unsigned char[]){1, 0, 0x82}, 3);
+        check_graph_cells(&page, 1, "├─╯",
+                          (const unsigned char[]){1, 2, 2}, 3);
+        check_graph_cells(&page, 2, "●", (const unsigned char[]){0x81}, 1);
+        pg_page_free(&page);
+    }
+
+    /* A new lane spawning beside a lane that keeps its column. */
+    {
+        const char *lines[] = {"* |", "|\\|", "* |"};
+        PgPage page;
+        build_graph_page(&page, lines, 3);
+        CHECK(page.row_count == 3);
+        pg_graph_translate_page(&page);
+        check_graph_cells(&page, 0, "● │",
+                          (const unsigned char[]){0x81, 0, 2}, 3);
+        check_graph_cells(&page, 1, "├─┤",
+                          (const unsigned char[]){1, 3, 2}, 3);
+        check_graph_cells(&page, 2, "● │",
+                          (const unsigned char[]){0x81, 0, 2}, 3);
+        pg_page_free(&page);
+    }
+
+    /* Pages longer than the geometry window slide through emission. */
+    {
+        char star[4096];
+        PgPage page;
+        size_t i;
+
+        star[0] = '\0';
+        for (i = 0; i < 100; i++) {
+            strcat(star, "*\n");
+        }
+        pg_page_init(&page);
+        CHECK(pg_log_parse_output(star, strlen(star), 1, &page) == 0);
+        CHECK(page.row_count == 100);
+        pg_graph_translate_page(&page);
+        for (i = 0; i < page.row_count; i++) {
+            if (page.rows[i].graph && strcmp(page.rows[i].graph, "●") != 0) {
+                break;
+            }
+        }
+        CHECK(i == page.row_count);
+        pg_page_free(&page);
+    }
+
+    /* Untrusted connector text keeps its ASCII row. */
+    {
+        const char *lines[] = {"*", "|!", "*"};
+        PgPage page;
+        build_graph_page(&page, lines, 3);
+        pg_graph_translate_page(&page);
+        CHECK_STREQ(page.rows[1].graph, "|!");
+        CHECK(page.rows[1].graph_lanes == NULL);
+        CHECK_STREQ(page.rows[0].graph, "●");
+        CHECK_STREQ(page.rows[2].graph, "●");
+        pg_page_free(&page);
+    }
+
+    /* A chain that starts after the sliding window has already emitted
+     * earlier rows: its geometry must still land on pending rows. */
+    {
+        char text[4096];
+        PgPage page;
+        size_t i;
+        int off = 0;
+
+        for (i = 0; i < 66; i++) {
+            off += snprintf(text + off, sizeof(text) - (size_t)off,
+                            "| | |\n");
+        }
+        off += snprintf(text + off, sizeof(text) - (size_t)off,
+                        "| |/\n|/|\n* |\n");
+        pg_page_init(&page);
+        CHECK(pg_log_parse_output(text, strlen(text), 1, &page) == 0);
+        CHECK(page.row_count == 69);
+        pg_graph_translate_page(&page);
+        /* Row 30 was emitted mid-sweep; the chain only touches rows
+         * 66-67, which were still pending when it closed. */
+        check_graph_cells(&page, 30, "│ │ │",
+                          (const unsigned char[]){1, 0, 2, 0, 3}, 5);
+        check_graph_cells(&page, 66, "│ │ │",
+                          (const unsigned char[]){1, 0, 2, 0, 3}, 5);
+        check_graph_cells(&page, 67, "├─┼─╯",
+                          (const unsigned char[]){1, 3, 2, 3, 3}, 5);
+        check_graph_cells(&page, 68, "● │",
+                          (const unsigned char[]){0x81, 0, 2}, 3);
+        pg_page_free(&page);
+    }
+
+    /* A chain still open on the final row closes at the page end. */
+    {
+        const char *lines[] = {"| *", "|/"};
+        PgPage page;
+        build_graph_page(&page, lines, 2);
+        pg_graph_translate_page(&page);
+        check_graph_cells(&page, 0, "│ ●",
+                          (const unsigned char[]){1, 0, 0x82}, 3);
+        check_graph_cells(&page, 1, "├─╯",
+                          (const unsigned char[]){1, 2, 2}, 3);
+        pg_page_free(&page);
+    }
+
+    /* A run longer than the span cap is force-closed mid-flight and
+     * continues as a fresh run; output stays bounded and readable. */
+    {
+        char text[4096];
+        char want[256];
+        PgPage page;
+        size_t i;
+        int off = 0;
+        size_t w;
+
+        off += snprintf(text + off, sizeof(text) - (size_t)off,
+                        "|%59s|\n", "");
+        for (i = 1; i <= 59; i++) {
+            off += snprintf(text + off, sizeof(text) - (size_t)off,
+                            "|%*s/\n", (int)(59 - i), "");
+        }
+        snprintf(text + off, sizeof(text) - (size_t)off, "*\n");
+        pg_page_init(&page);
+        CHECK(pg_log_parse_output(text, strlen(text), 1, &page) == 0);
+        CHECK(page.row_count == 61);
+        pg_graph_translate_page(&page);
+        /* Rows 0..57 keep both verticals; the long run transits. */
+        w = 0;
+        memcpy(want, "│", 3);
+        w += 3;
+        memset(want + w, ' ', 59);
+        w += 59;
+        memcpy(want + w, "│", 3);
+        w += 3;
+        want[w] = '\0';
+        CHECK_STREQ(page.rows[0].graph, want);
+        CHECK_STREQ(page.rows[57].graph, want);
+        CHECK(page.rows[0].graph_lanes && page.rows[57].graph_lanes);
+        if (page.rows[57].graph_lanes) {
+            CHECK(page.rows[57].graph_lanes[0] == 1);
+            CHECK(page.rows[57].graph_lanes[60] == 2);
+        }
+        /* Row 58: the forced bend (corner at the far column). */
+        w = 0;
+        memcpy(want, "│╭", 6);
+        w += 6;
+        for (i = 0; i < 58; i++) {
+            memcpy(want + w, "─", 3);
+            w += 3;
+        }
+        memcpy(want + w, "╯", 3);
+        w += 3;
+        want[w] = '\0';
+        CHECK(w < sizeof(want));
+        CHECK_STREQ(page.rows[58].graph, want);
+        /* The fresh run bends on the row before the commit. */
+        check_graph_cells(&page, 59, "├─╯",
+                          (const unsigned char[]){1, 3, 3}, 3);
+        check_graph_cells(&page, 60, "●",
+                          (const unsigned char[]){0x81}, 1);
+        pg_page_free(&page);
+    }
+
+    /* Second-line continuation: downward edges stay, the rest goes. */
+    {
+        char *copy;
+
+        copy = pg_graph_continuation("|\\");
+        CHECK_STREQ(copy, "| ");
+        free(copy);
+        copy = pg_graph_continuation("*-.");
+        CHECK_STREQ(copy, "| .");
+        free(copy);
+        copy = pg_graph_continuation("├─╮");
+        CHECK_STREQ(copy, "│ │");
+        free(copy);
+        copy = pg_graph_continuation("●───╮");
+        CHECK_STREQ(copy, "│   │");
+        free(copy);
+        copy = pg_graph_continuation("├─┼─╯");
+        CHECK_STREQ(copy, "│ │  ");
+        free(copy);
+        copy = pg_graph_continuation(NULL);
+        CHECK_STREQ(copy, "");
+        free(copy);
+    }
 }
 
 static void test_matches(void)
@@ -1815,6 +2111,7 @@ int main(void)
     test_parse_plain();
     test_parse_malformed();
     test_parse_graph();
+    test_log_graph();
     test_matches();
     test_relative_time();
     test_text();

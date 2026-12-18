@@ -24,7 +24,11 @@ typedef struct {
 typedef struct {
     int is_commit;
     size_t commit_index; /* valid when is_commit */
-    char *graph;         /* graph prefix / connector text, right-trimmed */
+    char *graph;        /* graph prefix / connector text, right-trimmed */
+    /* One byte per glyph of graph, set by log_graph.c on translated
+     * pages: 0 = base style, 1..6 = palette slot, 0x80 = commit dot.
+     * NULL keeps the whole prefix in the base graph style. */
+    unsigned char *graph_lanes;
 } PgLogRow;
 
 /* A bounded page of history rows. has_more is set by the query layer. */
