@@ -4,6 +4,19 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## v0.9.1 — Internal maintenance
+
+- Fix the macOS rebuild failure "Killed: 9": recreating the root and
+  installed binaries before copying keeps their linker signature valid
+  when the content changes between incremental builds.
+- Split the controller into per-view modules (`app_log.c`, `app_status.c`,
+  `app_diff.c`, `app_events.c`) to keep the context of each change small;
+  behavior, the `App` state and resource ownership are unchanged.
+- Generate real header dependencies with `-MMD -MP` so editing one header
+  no longer recompiles every source file.
+- No behavior changes and no re-measured benchmarks: the executable logic
+  is identical, so published measurements still apply.
+
 ## v0.9.0 — Public repository readiness
 
 - Report the version from one definition (`src/version.h`) in `--version`,
