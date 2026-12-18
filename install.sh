@@ -20,7 +20,7 @@ case "$prefix" in
     *) echo "install.sh: prefix must be an absolute path" >&2; exit 2 ;;
 esac
 
-for tool in git make strip; do
+for tool in git make strip cc; do
     command -v "$tool" >/dev/null 2>&1 || {
         echo "install.sh: missing required tool: $tool" >&2
         exit 1
