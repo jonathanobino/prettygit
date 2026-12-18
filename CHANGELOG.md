@@ -4,6 +4,13 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## v0.9.4 — Quiet installer build
+
+- Silence every warning shown while the installer compiles: the
+  ncurses flags no longer redefine `_XOPEN_SOURCE`, diff gutter
+  formatting is bounded, and the clipboard tool declarations are
+  platform-guarded. No behavior change.
+
 ## v0.9.3 — Installer preflight
 
 - Add `cc` to the installer preflight so a missing C compiler fails with
