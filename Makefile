@@ -42,16 +42,15 @@ CFLAGS += -fsanitize=address,undefined -fno-sanitize-recover=all -O1 -g
 LDFLAGS += -fsanitize=address,undefined
 endif
 
-CORE_SRCS := src/app.c src/log_view.c src/status_view.c \
-             src/diff_render.c src/inspector_view.c src/view_chrome.c \
-             src/draw.c src/scrollbar.c src/theme.c \
+CORE_SRCS := src/app.c src/log_view.c \
+             src/status_view.c src/diff_render.c src/inspector_view.c \
+             src/view_chrome.c src/draw.c src/scrollbar.c src/theme.c \
              src/diff_worker.c src/diff_layout.c src/diff_model.c src/diff_query.c \
              src/event_input.c src/git_argv.c src/git_error.c \
              src/git_process.c src/highlight.c \
              src/inspect_query.c src/log_model.c src/log_query.c \
              src/status_model.c src/status_query.c src/text_util.c
 SRCS := src/main.c $(CORE_SRCS)
-HEADERS := $(wildcard src/*.h)
 
 OBJS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRCS))
 CORE_OBJS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(CORE_SRCS))
@@ -68,13 +67,14 @@ $(BUILD_DIR)/prettygit: $(OBJS)
 prettygit: $(BUILD_DIR)/prettygit
 	cp -f $(BUILD_DIR)/prettygit $@
 
-$(BUILD_DIR)/%.o: src/%.c $(HEADERS)
+# -MMD -MP generate the real header dependencies next to each object.
+$(BUILD_DIR)/%.o: src/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread $(NCURSES_CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread $(NCURSES_CFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD_DIR)/test_prettygit.o: tests/test_prettygit.c $(HEADERS)
+$(BUILD_DIR)/test_prettygit.o: tests/test_prettygit.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR)/test_prettygit: $(TEST_OBJS) $(BUILD_DIR)/prettygit
 	$(CC) $(LDFLAGS) -pthread $(TEST_OBJS) -o $@ $(NCURSES_LIBS)
@@ -112,3 +112,6 @@ install: all
 clean:
 	rm -rf build build-release build-sanitize
 	rm -f prettygit
+
+# Auto-generated dependency files (-MMD -MP); missing ones are ignored.
+-include $(OBJS:.o=.d) $(BUILD_DIR)/test_prettygit.d
