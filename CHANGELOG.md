@@ -4,6 +4,11 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## v0.9.3 — Installer preflight
+
+- Add `cc` to the installer preflight so a missing C compiler fails with
+  a clear message before any download, instead of a raw make error.
+
 ## v0.9.2 — Resize corruption fix
 
 - Fix screen corruption on rapid window resize by blocking SIGWINCH
