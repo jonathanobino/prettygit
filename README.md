@@ -23,6 +23,9 @@ even in large repositories.
 PrettyGit complements Git rather than replacing it. Continue using Git for
 commits, staging, checkout, fetching, merging and other write operations.
 
+![PrettyGit demo: launch and history, commit inspection, side-by-side diff and
+the syntax highlighting toggle](docs/screenshots/prettygit-demo.gif)
+
 ## Quick start
 
 ### Prerequisites

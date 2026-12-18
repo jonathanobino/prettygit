@@ -2,5 +2,6 @@
 /build-release/
 /build-sanitize/
 /prettygit
+/docs/screenshots/demo-repo/
 .DS_Store
 /.opencode/
