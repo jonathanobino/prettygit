@@ -4,6 +4,21 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## v0.9.2 — Resize corruption fix
+
+- Fix the screen corruption seen when resizing the window quickly
+  (dragging in Ghostty or iTerm): a SIGWINCH landing inside the repaint
+  interrupted the terminal update stream with EINTR, desynchronizing
+  ncurses' idea of the physical screen. SIGWINCH is now blocked across
+  each repaint and delivered right after, so a pending resize repaints
+  from a consistent state.
+- Force a full screen repaint after every resize (`clearok`), erasing
+  rows left over below the new screen height after shrinking; the branch
+  header, footer and log rows no longer show stale duplicates.
+- Reproduced the corruption with a SIGWINCH storm against the previous
+  build and verified the fix with the same test plus the existing
+  resize, small-terminal and no-extra-Git-query integration checks.
+
 ## v0.9.1 — Internal maintenance
 
 - Fix the macOS rebuild failure "Killed: 9": recreating the root and
