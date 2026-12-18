@@ -66,6 +66,7 @@ $(BUILD_DIR)/prettygit: $(OBJS)
 	@if [ "$(RELEASE)" = "1" ]; then strip $@; fi
 
 prettygit: $(BUILD_DIR)/prettygit
+	rm -f $@
 	cp -f $(BUILD_DIR)/prettygit $@
 
 # -MMD -MP generate the real header dependencies next to each object.
@@ -107,6 +108,7 @@ release:
 
 install: all
 	mkdir -p "$(DESTDIR)$(PREFIX)/bin"
+	rm -f "$(DESTDIR)$(PREFIX)/bin/prettygit"
 	cp -f prettygit "$(DESTDIR)$(PREFIX)/bin/prettygit"
 	chmod 0755 "$(DESTDIR)$(PREFIX)/bin/prettygit"
 
