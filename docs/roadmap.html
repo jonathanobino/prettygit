@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Roadmap — PrettyGit</title>
+  <meta name="description" content="Upcoming plans for PrettyGit, the read-only terminal Git viewer.">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="github" viewBox="0 0 24 24">
+      <path fill="currentColor" stroke="none" d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.9 2.8 1.4 3.5 1 .1-.7.4-1.2.8-1.5-2.7-.3-5.5-1.3-5.5-6a4.7 4.7 0 0 1 1.2-3.2c-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2a4.7 4.7 0 0 1 1.2 3.2c0 4.7-2.8 5.7-5.5 6 .5.4.9 1.1.9 2.2v3.2c0 .3.2.7.8.6A12 12 0 0 0 12 .5Z"/>
+    </symbol>
+  </svg>
+  <header>
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="./"><img src="mark.svg" alt="" width="34" height="34">PrettyGit</a>
+      <div class="sections">
+        <a href="./#features">Workflow</a>
+        <a href="./#shortcuts">Keys</a>
+        <a href="./#performance">Benchmarks</a>
+        <a href="./#install">Install</a>
+        <a href="roadmap.html" aria-current="page">Roadmap</a>
+      </div>
+      <div id="theme" hidden role="group" aria-label="Appearance">
+        <button data-theme="light" title="Light" aria-label="Light"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <button data-theme="system" title="System" aria-label="System"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3m-4 0h8"/></svg></button>
+        <button data-theme="dark" title="Dark" aria-label="Dark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button>
+      </div>
+      <a class="github" href="https://github.com/jonathanobino/prettygit"><svg aria-hidden="true"><use href="#github"/></svg>GitHub ↗</a>
+    </nav>
+  </header>
+  <main class="wrap roadmap">
+    <div class="roadmap-intro">
+      <div class="label">What’s next</div>
+      <h1>PrettyGit roadmap</h1>
+      <p>The first stable release is in development. Later milestones describe the planned order of work and may change.</p>
+      <div class="roadmap-links"><a href="https://github.com/jonathanobino/prettygit/blob/main/ROADMAP.md">Full roadmap ↗</a><a href="https://github.com/jonathanobino/prettygit/blob/main/CHANGELOG.md">Past releases ↗</a></div>
+    </div>
+    <ol class="milestones">
+      <li>
+        <span>v1.0 · In development</span>
+        <div><h2>First stable release</h2><p>Test builds on macOS and Linux, verify terminal behavior and publish native archives with checksums and installation instructions.</p></div>
+      </li>
+      <li>
+        <span>v1.1</span>
+        <div><h2>Git pager integration</h2><p>Open output from <code>git log</code>, <code>git diff</code> and <code>git show</code> in PrettyGit. Refresh a query only when Git arguments are supplied explicitly.</p></div>
+      </li>
+      <li>
+        <span>v1.2</span>
+        <div><h2>Navigation and diff scrolling</h2><p>See the repository, active view and current file at a glance. Track your position in the footer, scroll long patches smoothly and use a horizontal scrollbar for wide lines.</p></div>
+      </li>
+      <li>
+        <span>v1.3</span>
+        <div><h2>Cross-file diff search</h2><p>Search paths and patch text across the entire diff, including unopened files. Jump between individual matches with <kbd>n</kbd> and <kbd>N</kbd> as results arrive.</p></div>
+      </li>
+      <li>
+        <span>v1.4</span>
+        <div><h2>Log customization</h2><p>Switch between the default two-line layout and one row per commit. Distinguish branches and tags more easily and optionally color Conventional Commit types.</p></div>
+      </li>
+      <li>
+        <span>v1.5</span>
+        <div><h2>Live refresh</h2><p>Turn on automatic updates for log, status and diff when local files, the index or refs change. Manual refresh with <kbd>r</kbd> stays available.</p></div>
+      </li>
+    </ol>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="./"><img src="mark.svg" alt="" width="26" height="26">PrettyGit</a>
+    <a href="https://github.com/jonathanobino/prettygit#readme">Docs</a>
+    <a href="https://github.com/jonathanobino/prettygit/issues">Issues ↗</a>
+  </footer>
+</body>
+</html>

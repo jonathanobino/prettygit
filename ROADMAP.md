@@ -142,36 +142,65 @@ Acceptance criteria:
 
 ## v1.0 — First stable release
 
+In development. Verify the release candidate on macOS and Linux before distributing native builds.
+
 Acceptance criteria:
 - [ ] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
 - [ ] Run sanitizer checks and representative benchmarks on the release candidate and document the results.
 - [ ] Validate Ghostty on macOS and at least one Linux terminal, including Unicode, mouse, resize, error handling and terminal restoration.
-- [ ] Document memory limits, measurements, dependencies, supported Git versions/options and known limitations. Targets are either met or deviations are explicitly accepted.
-- [ ] Publish native release archives and checksums; provide install/uninstall instructions and a Homebrew formula where practical.
-- [ ] No known high-severity memory safety or repository mutation defects in supported workflows.
+- [ ] Document memory limits, measurements, dependencies, supported Git versions and options, and known limitations. Record the rationale for any accepted deviations from performance or memory targets.
+- [ ] Resolve all known high-severity memory safety and repository mutation defects in supported workflows.
+- [ ] Publish native release archives with checksums and install and uninstall instructions. Provide a Homebrew formula where practical.
 
-## v1.1 — Pager integration, watch mode and UI polish
+## v1.1 — Git pager integration
+
+Let users open human-readable Git output in PrettyGit. Keep direct commands as the primary interface.
 
 Acceptance criteria:
-- [ ] Add an optional pager or shell integration only with a clear input/context contract; refresh must never guess original Git arguments.
-- [ ] A stream-only pager displays only what it can faithfully support, with bounded input; repository-aware refresh requires explicit context.
+- [ ] Define and document the input contract for optional pager integration with `git log`, `git diff` and `git show`. Keep `git status` on the dedicated command or alias.
+- [ ] Bound streamed input and expose only actions supported by the stream. Require explicit repository and query context for repository-aware navigation or refresh. Never infer Git arguments from formatted text.
 - [ ] Never silently install global Git configuration, intercept machine-readable Git output, or recurse into PrettyGit when invoking Git internally.
-- [ ] Add an opt-in watch mode for log, status and diff. Coalesce local worktree, index and ref changes and refresh only the affected active view without polling or fetching. Preserve selection and scroll position where possible. Keep manual refresh (`r`) available when filesystem notifications are unavailable.
+- [ ] Test piped input, input limits, missing context and explicit refresh with revision ranges and pathspecs. Verify that quitting restores the terminal.
+
+## v1.2 — Navigation and diff scrolling
+
+Make it easier to keep track of the current selection and read long patches.
+
+Acceptance criteria:
 - [ ] Extend the shared branch header to show the repository and active view. Allow users to hide it.
-- [ ] Show the selected commit's position among loaded commits in the log footer, making partial history explicit.
-- [ ] Extend the log footer's position indicator to status entries, diff file/line/hunk, inspector message and help without covering content or breaking narrow terminals.
+- [ ] Show the active file path, addition and deletion counts, layout and file position in a single-line diff header. Keep the path visible when the sidebar is hidden and prioritize it on narrow terminals.
+- [ ] Show the selected commit’s position among loaded commits in the footer. Make partial history explicit. Include position indicators for status entries, diff files, lines and hunks, the inspector message and help when space permits.
+- [ ] Fix trackpad stutter when scrolling through long files in unified and side-by-side diffs. Compare redraw latency before and after sustained scrolling, verify direction changes and stopping in Ghostty on macOS, and preserve mouse wheel and keyboard navigation.
+- [ ] Show a one-row horizontal scrollbar (dim ─ track, bold ─ thumb) only when the widest diff line exceeds the text viewport. Keep Left/Right scrolling available.
+- [ ] Test position indicators and scrollbar visibility across resize, sidebar toggles and both diff layouts. Preserve footer space for errors, prompts and status messages.
+
+## v1.3 — Cross-file diff search
+
+Find individual matches across the current comparison in both standalone diffs and the commit inspector.
+
+Acceptance criteria:
 - [ ] Search paths and patch text across all files in the current diff, including unopened files. Keep the search asynchronous, cancellable and bounded in memory.
+- [ ] Cancel superseded searches on a new query, refresh or exit. Discard stale results and release patch data as the search advances.
 - [ ] Extend `n` and `N` to navigate individual diff occurrences, including multiple matches on one line. Emphasize only the current occurrence, open its file and scroll vertically and horizontally as needed in both unified and side-by-side layouts.
 - [ ] Show the current match and total in the footer (e.g. `3/27`). Indicate when the search is still running and the count is partial.
 - [ ] Document search scope and shortcuts in help and the README. Test cross-file navigation, repeated matches on one line, cancellation, no results and match visibility in both diff layouts.
-- [ ] Fix trackpad stutter when scrolling through long files in unified and side-by-side diffs. Compare redraw latency before and after sustained scrolling, verify direction changes and stopping in Ghostty on macOS, and preserve mouse wheel and keyboard navigation.
-- [ ] Add a one-row horizontal scrollbar for the diff pane (dim ─ track, bold ─ thumb), shown only when the widest diff line exceeds the text viewport; Left/Right scrolling remains available in the meantime.
 
-## v1.2 — Log customization and diff context
+## v1.4 — Log customization
+
+Let users choose how much history fits on screen and how refs and commit types appear.
 
 Acceptance criteria:
-- [ ] Remove the parentheses around decorations. Distinguish HEAD (green), local branches (blue), remote branches (purple) and tags (yellow). Keep labels meaningful without color.
 - [ ] Keep the two-line log as the default and add a keyboard toggle for a compact log with one row per commit showing hash, subject, author and relative time. Preserve the selected commit, graph connectors, day grouping and mouse targets across layout changes.
-- [ ] Show the active file path, addition and deletion counts, layout and file position in a single-line diff header. Keep the path visible when the sidebar is hidden and prioritize it on narrow terminals.
+- [ ] Remove the parentheses around decorations. Distinguish HEAD (green), local branches (blue), remote branches (purple) and tags (yellow). Keep labels meaningful without color.
 - [ ] Offer optional coloring for Conventional Commit types (`feat`, `fix`, `refactor`, `test`, `docs`, `chore`). Leave scopes, subjects and unrecognized prefixes unchanged.
 - [ ] Document the new toggles in help. Test both log layouts with keyboard and mouse, resize, search and paging. Check long refs, Unicode subjects and reduced-color terminals.
+
+## v1.5 — Live refresh
+
+Keep the active view up to date as local files and Git state change.
+
+Acceptance criteria:
+- [ ] Add opt-in watch mode for log, status and diff. Coalesce local worktree, index and ref notifications. Refresh only the affected active view without polling or fetching.
+- [ ] Preserve selection and scroll position where possible. Invalidate stale results and cancel searches affected by a refresh.
+- [ ] Keep manual refresh (`r`) available even when filesystem notifications are unavailable. Document the fallback and how to enable watch mode.
+- [ ] Test bursts of changes, unrelated events, unavailable notifications and cleanup on exit on macOS and Linux.

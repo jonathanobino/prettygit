@@ -214,3 +214,24 @@ footer .brand { font-size: 19px }
   .brand { gap: 5px; font-size: 18px }
   .label { font-size: 11px }
 }
+
+.roadmap { max-width: 980px; padding-block: clamp(56px, 8vw, 110px) }
+.roadmap-intro { max-width: 700px; margin-bottom: 60px }
+.roadmap-intro p { font-size: 19px; margin: 24px 0 }
+.roadmap-links { display: flex; flex-wrap: wrap; gap: 12px 28px; color: var(--mint); font-weight: 600 }
+.roadmap-links a:hover { text-decoration: underline }
+.milestones { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line) }
+.milestones li { display: grid; grid-template-columns: 220px 1fr; gap: 24px; padding: 30px 0; border-bottom: 1px solid var(--line) }
+.milestones span { color: var(--mint); font: 600 13px var(--mono); padding-top: 7px }
+.milestones h2 { font-size: clamp(25px, 3vw, 34px) }
+.milestones p { max-width: 600px; margin: 12px 0 0 }
+.sections [aria-current=page] { color: var(--mint) }
+@media (min-width: 721px) and (max-width: 960px) {
+  nav { flex-wrap: wrap; padding-top: 16px }
+  .sections { order: 1; width: 100%; justify-content: space-around; padding-bottom: 12px }
+}
+@media (max-width: 720px) {
+  .sections { flex-wrap: wrap; gap: 0 16px }
+  .milestones li { grid-template-columns: 1fr; gap: 10px }
+  .roadmap-intro { margin-bottom: 42px }
+}
