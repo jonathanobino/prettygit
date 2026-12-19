@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <ncurses.h>
@@ -90,6 +91,56 @@ void clear_status(App *app)
     free(app->status_message);
     app->status_message = NULL;
     app->status_is_error = 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Toast                                                               */
+/* ------------------------------------------------------------------ */
+
+#define PG_TOAST_MS 2000
+
+static long long now_monotonic_ms(void)
+{
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        return 0;
+    }
+    return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+void show_toast_owned(App *app, char *message)
+{
+    free(app->toast_message);
+    if (message) {
+        app->toast_message = message;
+        app->toast_deadline_ms = now_monotonic_ms() + PG_TOAST_MS;
+    } else {
+        app->toast_message = NULL;
+    }
+}
+
+void clear_toast(App *app)
+{
+    free(app->toast_message);
+    app->toast_message = NULL;
+}
+
+int toast_poll_timeout(const App *app)
+{
+    long long remaining;
+
+    if (!app->toast_message) {
+        return -1;
+    }
+    remaining = app->toast_deadline_ms - now_monotonic_ms();
+    if (remaining < 0) {
+        remaining = 0;
+    }
+    if (remaining > PG_TOAST_MS) {
+        remaining = PG_TOAST_MS;
+    }
+    return (int)remaining;
 }
 
 /* ------------------------------------------------------------------ */
@@ -257,9 +308,9 @@ static void copy_inspector_hash(App *app)
         return;
     }
     if (pg_clipboard_copy(app->inspector.full_hash) == 0) {
-        char *message =
-            dup_printf("Copied %s to clipboard", app->inspector.full_hash);
-        set_status_owned(app, message, 0);
+        show_toast_owned(app,
+                         dup_printf("Copied %.12s",
+                                    app->inspector.full_hash));
     } else {
         set_status_error_owned(
             app, dup_printf("Clipboard unavailable (pbcopy/xclip/xsel/"
@@ -430,6 +481,9 @@ static void draw_frame(App *app)
     if (LINES <= 0 || COLS <= 0) {
         return;
     }
+    if (app->toast_message && now_monotonic_ms() >= app->toast_deadline_ms) {
+        clear_toast(app);
+    }
     werase(stdscr);
     if (!app->help_mode && app->view != PG_VIEW_INSPECTOR && branch_rows()) {
         draw_segment(0, 0, COLS, app->branch_header, A_BOLD);
@@ -469,6 +523,7 @@ static void draw_frame(App *app)
         draw_log(app);
     }
     draw_footer(app);
+    draw_toast(app);
 }
 
 /* ------------------------------------------------------------------ */
@@ -531,6 +586,7 @@ static void app_free(App *app)
     free(app->confirmed_query);
     free(app->matches);
     free(app->status_message);
+    free(app->toast_message);
     pg_status_free(&app->status);
     free(app->branch_header);
     free(app->status_rows);
@@ -752,6 +808,12 @@ int pg_app_run(const PgAppConfig *config)
         }
 
         if (pg_input_next(parser, &event)) {
+            /* A key or click drops the toast immediately; the copy action
+             * itself then shows a fresh one. */
+            if (event.type == PG_INPUT_CHAR || event.type == PG_SPECIAL ||
+                (event.type == PG_INPUT_MOUSE && event.mouse_pressed)) {
+                clear_toast(&app);
+            }
             if (handle_event(&app, &event)) {
                 break;
             }
@@ -761,8 +823,10 @@ int pg_app_run(const PgAppConfig *config)
         {
             struct pollfd pfds[2];
             /* 100 ms to reassemble a split escape sequence before treating
-             * a lone ESC as the Esc key. */
-            int timeout = pg_input_has_pending(parser) ? 100 : -1;
+             * a lone ESC as the Esc key; otherwise wake up when the toast
+             * expires so the next repaint removes it. */
+            int timeout = pg_input_has_pending(parser) ? 100
+                                                       : toast_poll_timeout(&app);
             int poll_result;
 
             pfds[0].fd = STDIN_FILENO;

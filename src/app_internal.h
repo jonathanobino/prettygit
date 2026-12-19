@@ -138,6 +138,10 @@ typedef struct {
     char *status_message;
     int status_is_error;
 
+    /* Transient toast (bottom-right, auto-dismisses). */
+    char *toast_message;
+    long long toast_deadline_ms;
+
     int help_mode;
     long long help_scroll;
     PgScrollbarDrag drag;
@@ -169,6 +173,12 @@ void set_status_owned(App *app, char *message, int is_error);
 void set_status(App *app, const char *message);
 void set_status_error_owned(App *app, char *message);
 void clear_status(App *app);
+
+/* Toast helpers (app.c): a transient bottom-right notice that
+ * auto-dismisses after ~2s and is dropped by the next key or click. */
+void show_toast_owned(App *app, char *message);
+void clear_toast(App *app);
+int toast_poll_timeout(const App *app); /* ms until expiry, or -1 */
 
 /* Log view (app_log.c). */
 void update_branch(App *app, const PgStatus *status);
@@ -264,6 +274,7 @@ void draw_diff(const App *app);
 void draw_inspector_header(App *app);
 void draw_inspector_message(App *app);
 void draw_footer(App *app);
+void draw_toast(const App *app);
 void draw_help(App *app);
 void draw_empty(App *app);
 size_t help_line_count(const App *app);

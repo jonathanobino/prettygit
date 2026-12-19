@@ -5,6 +5,7 @@
 
 #include "app_internal.h"
 #include "draw.h"
+#include "log_graph.h"
 #include "text_util.h"
 #include "version.h"
 
@@ -309,6 +310,83 @@ void draw_footer(App *app)
         draw_hints(y, x, (FooterHint[]){{"r", "refresh"}, {NULL, NULL}},
                    key, attr);
     }
+}
+
+/* One-line toast anchored one row above the footer, right-aligned.
+ * Rounded borders in UTF-8 locales; a reverse-video pill elsewhere. */
+void draw_toast(const App *app)
+{
+    static const char check_mark[] = "\xE2\x9C\x93"; /* U+2713 ✓ */
+    static const char top_left[] = "\xE2\x95\xAD";   /* ╭ */
+    static const char top_right[] = "\xE2\x95\xAE";  /* ╮ */
+    static const char bottom_left[] = "\xE2\x95\xB0"; /* ╰ */
+    static const char bottom_right[] = "\xE2\x95\xAF"; /* ╯ */
+    static const char hbar[] = "\xE2\x94\x80";       /* ─ */
+    static const char vbar[] = "\xE2\x94\x82";       /* │ */
+    const int unicode = pg_graph_unicode_supported();
+    char *inner;
+    char *border_line;
+    size_t inner_width;
+    size_t bar_count;
+    int box_width;
+    int x;
+    int top = LINES - 4;
+    int middle = LINES - 3;
+    int bottom = LINES - 2;
+    attr_t border = A_DIM;
+    attr_t text_attr = A_BOLD;
+
+    if (!app->toast_message || LINES < 5) {
+        return;
+    }
+    inner = unicode ? dup_printf("%s %s", check_mark, app->toast_message)
+                    : dup_printf("%s", app->toast_message);
+    if (!inner) {
+        return;
+    }
+    inner_width = pg_text_width(inner);
+    box_width = (int)inner_width + 4; /* side borders plus one space each */
+    x = COLS - box_width - 1;
+    if (x < 0) {
+        free(inner);
+        return;
+    }
+    if (app->theme.colors_ready) {
+        text_attr |= pair_attr(&app->theme, PG_PAIR_ADD);
+    }
+    if (!unicode) {
+        /* Non-UTF-8 terminals: one reverse-video pill, no box glyphs. */
+        fill_span(bottom, x, box_width, text_attr | A_REVERSE);
+        draw_segment(bottom, x + 1, box_width - 2, inner, text_attr);
+        free(inner);
+        return;
+    }
+    bar_count = (size_t)(box_width - 2);
+    border_line = malloc(strlen(top_left) + strlen(top_right) +
+                         bar_count * strlen(hbar) + 1);
+    if (!border_line) {
+        free(inner);
+        return;
+    }
+    strcpy(border_line, top_left);
+    for (size_t i = 0; i < bar_count; i++) {
+        strcat(border_line, hbar);
+    }
+    strcat(border_line, top_right);
+    draw_segment(top, x, COLS - x, border_line, border);
+    border_line[0] = '\0';
+    strcat(border_line, bottom_left);
+    for (size_t i = 0; i < bar_count; i++) {
+        strcat(border_line, hbar);
+    }
+    strcat(border_line, bottom_right);
+    draw_segment(bottom, x, COLS - x, border_line, border);
+    free(border_line);
+    draw_segment(middle, x, COLS - x, vbar, border);
+    draw_segment(middle, x + box_width - 1, COLS - x - box_width + 1, vbar,
+                 border);
+    draw_segment(middle, x + 1, box_width - 2, inner, text_attr);
+    free(inner);
 }
 
 void draw_empty(App *app)

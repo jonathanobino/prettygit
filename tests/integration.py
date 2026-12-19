@@ -1581,8 +1581,8 @@ def test_inspector(root):
         check(session.read_until("Copied"), "clicking the hash copies it")
         check(read_clipboard(clip_file) == full_hash,
               "clicking the hash copies the full hash")
-        session.send("m")  # change footer state so the copy message redraws
-        session.drain(0.4)
+        session.send("m")  # switch to the message view; the key also drops
+        session.drain(0.4)  # any toast still on screen
         session.output = b""
         if os.path.exists(clip_file):
             os.unlink(clip_file)
@@ -1591,6 +1591,12 @@ def test_inspector(root):
               "y copies the hash as the keyboard equivalent")
         check(read_clipboard(clip_file) == full_hash,
               "y copies the full hash")
+        # The toast auto-dismisses: the expiry repaint removes its text.
+        time.sleep(2.4)
+        session.output = b""
+        session.drain(0.3)
+        check(b"Copied" not in session.output,
+              "copy toast auto-dismisses after two seconds")
         # Esc returns to the log (lazy-loaded).
         session.output = b""
         session.send("\x1b")
