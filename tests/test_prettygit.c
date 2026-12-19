@@ -554,6 +554,12 @@ static void test_text(void)
     pg_format_local_date(-3600LL, buffer_ok, sizeof(buffer_ok));
     CHECK_STREQ(buffer_ok, "Dec 31, 1969");
 
+    /* Local readable date and time. */
+    pg_format_local_datetime(1700000000LL, buffer_ok, sizeof(buffer_ok));
+    CHECK_STREQ(buffer_ok, "Nov 14, 2023 22:13");
+    pg_format_local_datetime(-3600LL, buffer_ok, sizeof(buffer_ok));
+    CHECK_STREQ(buffer_ok, "Dec 31, 1969 23:00");
+
     /* Case-insensitive contains. */
     CHECK(pg_ascii_case_insensitive_contains("Hello World", "world"));
     CHECK(pg_ascii_case_insensitive_contains("Hello", "HELLO"));

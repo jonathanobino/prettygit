@@ -637,34 +637,60 @@ wchar_t *pg_text_to_wide(const char *input)
     return buf.data;
 }
 
+/* Resolve a timestamp into local broken-down time; falls back to UTC.
+ * Returns NULL when neither conversion succeeds. */
+static struct tm *resolve_local_time(long long timestamp, struct tm *broken)
+{
+    time_t value = (time_t)timestamp;
+    struct tm *result = localtime_r(&value, broken);
+
+    if (!result) {
+        result = gmtime_r(&value, broken);
+    }
+    return result;
+}
+
+/* Readable hardcoded English month names, independent of the locale. */
+static const char *const month_names[] = {
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+};
+
 void pg_format_local_date(long long timestamp, char *buf, size_t buf_size)
 {
-    time_t value;
     struct tm broken;
     struct tm *result;
 
     if (!buf || buf_size == 0) {
         return;
     }
-    value = (time_t)timestamp;
-    result = localtime_r(&value, &broken);
-    if (!result) {
-        result = gmtime_r(&value, &broken);
-    }
+    result = resolve_local_time(timestamp, &broken);
     if (!result) {
         snprintf(buf, buf_size, "Unknown date");
         return;
     }
-    {
-        static const char *const months[] = {
-            "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    /* Readable hardcoded English format (e.g. Dec 15, 2026). */
+    snprintf(buf, buf_size, "%s %02d, %04d", month_names[broken.tm_mon],
+             broken.tm_mday, broken.tm_year + 1900);
+}
 
-        /* Readable hardcoded English format (e.g. Dec 15, 2026),
-         * independent of the process locale. */
-        snprintf(buf, buf_size, "%s %02d, %04d", months[broken.tm_mon],
-                 broken.tm_mday, broken.tm_year + 1900);
+void pg_format_local_datetime(long long timestamp, char *buf, size_t buf_size)
+{
+    struct tm broken;
+    struct tm *result;
+
+    if (!buf || buf_size == 0) {
+        return;
     }
+    result = resolve_local_time(timestamp, &broken);
+    if (!result) {
+        snprintf(buf, buf_size, "Unknown date");
+        return;
+    }
+    /* Readable hardcoded English format (e.g. Dec 15, 2026 14:32). */
+    snprintf(buf, buf_size, "%s %02d, %04d %02d:%02d",
+             month_names[broken.tm_mon], broken.tm_mday,
+             broken.tm_year + 1900, broken.tm_hour, broken.tm_min);
 }
 
 static void format_span(long long value, const char *word, char *buf,

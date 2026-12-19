@@ -18,6 +18,7 @@ void draw_inspector_header(App *app)
     const char *hash_text;
     size_t hash_w;
     char relative[64];
+    char absolute[48];
     char *line;
 
     if (!app->inspector_has_info) {
@@ -44,13 +45,15 @@ void draw_inspector_header(App *app)
     pg_format_relative_time(app->inspector.timestamp,
                             (long long)time(NULL), relative,
                             sizeof(relative));
+    pg_format_local_datetime(app->inspector.timestamp, absolute,
+                             sizeof(absolute));
     if (app->inspector.decorations && app->inspector.decorations[0] != '\0') {
-        line = dup_printf("%s <%s> · %s · (%s)", app->inspector.author,
-                          app->inspector.email, relative,
+        line = dup_printf("%s <%s> · %s · %s · (%s)", app->inspector.author,
+                          app->inspector.email, relative, absolute,
                           app->inspector.decorations);
     } else {
-        line = dup_printf("%s <%s> · %s", app->inspector.author,
-                          app->inspector.email, relative);
+        line = dup_printf("%s <%s> · %s · %s", app->inspector.author,
+                          app->inspector.email, relative, absolute);
     }
     draw_segment(1, 0, COLS, line, (attr_t)A_DIM);
     free(line);

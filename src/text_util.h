@@ -48,6 +48,10 @@ wchar_t *pg_text_to_wide(const char *input);
  * Falls back to UTC, then to "Unknown date". */
 void pg_format_local_date(long long timestamp, char *buf, size_t buf_size);
 
+/* Format a timestamp as a local readable date and time, e.g.
+ * "Nov 14, 2023 22:13". Falls back to UTC, then to "Unknown date". */
+void pg_format_local_datetime(long long timestamp, char *buf, size_t buf_size);
+
 /* Format a commit timestamp relative to now, e.g. "48 minutes ago". */
 void pg_format_relative_time(long long timestamp, long long now,
                              char *buf, size_t buf_size);
