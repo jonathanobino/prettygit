@@ -267,44 +267,39 @@ static void check_graph_cells(const PgPage *page, size_t row, const char *want,
 
 static void test_log_graph(void)
 {
-    /* Linear history: one lane, muted primary slot. */
+    /* Linear history: one lane, muted primary slot; the pure-vertical
+     * padding rows are skipped, so commits pack two rows apiece. */
     {
         const char *hashes[] = {"hash-a", "hash-b", "hash-c"};
         const char *parents[] = {"hash-b", "hash-c", ""};
         PgPage page;
         build_layout_page(&page, hashes, parents, 3);
-        CHECK(page.row_count == 5);
+        CHECK(page.row_count == 3);
         check_graph_cells(&page, 0, "●", (const unsigned char[]){0x81}, 1);
-        check_graph_cells(&page, 1, "│", (const unsigned char[]){1}, 1);
+        check_graph_cells(&page, 1, "●", (const unsigned char[]){0x81}, 1);
         check_graph_cells(&page, 2, "●", (const unsigned char[]){0x81}, 1);
-        check_graph_cells(&page, 3, "│", (const unsigned char[]){1}, 1);
-        check_graph_cells(&page, 4, "●", (const unsigned char[]){0x81}, 1);
         pg_page_free(&page);
     }
 
     /* Branch and merge: the second parent spawns on the padding row
-     * and both lanes converge on the common parent; the merging lane
-     * bends in below the root commit. */
+     * (kept), the straight padding rows are skipped and both lanes
+     * converge on the common parent. */
     {
         const char *hashes[] = {"hash-m", "hash-p", "hash-c", "hash-r"};
         const char *parents[] = {"hash-p hash-c", "hash-r", "hash-r", ""};
         PgPage page;
         build_layout_page(&page, hashes, parents, 4);
-        CHECK(page.row_count == 8);
+        CHECK(page.row_count == 6);
         check_graph_cells(&page, 0, "●", (const unsigned char[]){0x81}, 1);
         check_graph_cells(&page, 1, "├─╮",
                           (const unsigned char[]){1, 2, 2}, 3);
         check_graph_cells(&page, 2, "● │",
                           (const unsigned char[]){0x81, 0, 2}, 3);
-        check_graph_cells(&page, 3, "│ │",
-                          (const unsigned char[]){1, 0, 2}, 3);
-        check_graph_cells(&page, 4, "│ ●",
+        check_graph_cells(&page, 3, "│ ●",
                           (const unsigned char[]){1, 0, 0x82}, 3);
-        check_graph_cells(&page, 5, "│ │",
-                          (const unsigned char[]){1, 0, 2}, 3);
-        check_graph_cells(&page, 6, "● │",
+        check_graph_cells(&page, 4, "● │",
                           (const unsigned char[]){0x81, 0, 2}, 3);
-        check_graph_cells(&page, 7, "──╯",
+        check_graph_cells(&page, 5, "──╯",
                           (const unsigned char[]){2, 2, 2}, 3);
         pg_page_free(&page);
     }
@@ -317,21 +312,21 @@ static void test_log_graph(void)
         const char *parents[] = {"hash-x", "hash-c hash-x", ""};
         PgPage page;
         build_layout_page(&page, hashes, parents, 3);
-        CHECK(page.row_count == 6);
+        CHECK(page.row_count == 4);
         check_graph_cells(&page, 0, "●", (const unsigned char[]){0x81}, 1);
-        check_graph_cells(&page, 1, "│", (const unsigned char[]){1}, 1);
-        check_graph_cells(&page, 2, "│ ●",
+        check_graph_cells(&page, 1, "│ ●",
                           (const unsigned char[]){1, 0, 0x82}, 3);
-        check_graph_cells(&page, 3, "├─┤",
+        check_graph_cells(&page, 2, "├─┤",
                           (const unsigned char[]){1, 1, 2}, 3);
-        check_graph_cells(&page, 4, "│ ●",
+        check_graph_cells(&page, 3, "│ ●",
                           (const unsigned char[]){1, 0, 0x82}, 3);
-        check_graph_cells(&page, 5, "│", (const unsigned char[]){1}, 1);
         pg_page_free(&page);
     }
 
     /* Octopus merge: the first parent inherits the column, the other
-     * two spawn with drops on one padding row. */
+     * two spawn with drops on one padding row; the straight padding
+     * rows before each branch commit are skipped, and the merging
+     * lanes bend in below the root. */
     {
         const char *hashes[] = {"hash-m", "hash-a", "hash-b", "hash-c",
                                 "hash-r"};
@@ -339,10 +334,10 @@ static void test_log_graph(void)
                                  "hash-r", ""};
         PgPage page;
         build_layout_page(&page, hashes, parents, 5);
-        CHECK(page.row_count == 10);
+        CHECK(page.row_count == 7);
         check_graph_cells(&page, 1, "├─┬─╮",
                           (const unsigned char[]){1, 2, 2, 3, 3}, 5);
-        check_graph_cells(&page, 9, "──┴─╯",
+        check_graph_cells(&page, 6, "──┴─╯",
                           (const unsigned char[]){2, 2, 2, 3, 3}, 5);
         pg_page_free(&page);
     }
@@ -364,12 +359,10 @@ static void test_log_graph(void)
         pg_page_init(&page);
         CHECK(pg_log_parse_output(text, strlen(text), 1, &page) == 0);
         pg_graph_layout_page(&page, 1);
-        CHECK(page.row_count == 5);
+        CHECK(page.row_count == 3);
         check_graph_cells(&page, 0, "●", (const unsigned char[]){0x81}, 1);
-        check_graph_cells(&page, 1, "│", (const unsigned char[]){1}, 1);
+        check_graph_cells(&page, 1, "●", (const unsigned char[]){0x81}, 1);
         check_graph_cells(&page, 2, "●", (const unsigned char[]){0x81}, 1);
-        check_graph_cells(&page, 3, "│", (const unsigned char[]){1}, 1);
-        check_graph_cells(&page, 4, "●", (const unsigned char[]){0x81}, 1);
         pg_page_free(&page);
     }
 

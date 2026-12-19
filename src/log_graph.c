@@ -142,6 +142,22 @@ static void grid_reset(RowGrid *gr)
     gr->width = 0;
 }
 
+/* A padding row that only continues the lanes straight down carries no
+ * information: the commit's second line already draws those verticals.
+ * Skipping it packs the commits two rows apiece, like the no-graph
+ * view. Rows with any bend, spawn or merge-in are kept. */
+static int grid_is_pure_vertical(const RowGrid *gr)
+{
+    size_t c;
+
+    for (c = 0; c < gr->width; c++) {
+        if (gr->mask[c] & ~(G_U | G_D)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* Extend the row to cover the column's cell and set its edges. */
 static void grid_add_column(RowGrid *gr, size_t col, unsigned char mask,
                             unsigned char lane)
@@ -475,7 +491,7 @@ void pg_graph_layout_page(PgPage *page, int first_parent_only)
                 oom = 1;
                 break;
             }
-            if (text[0] != '\0') {
+            if (text[0] != '\0' && !grid_is_pure_vertical(&pad_grid)) {
                 append_row(rows, &row_count, row_cap, 0, 0, text, lanes);
             } else {
                 free(text);
