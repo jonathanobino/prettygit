@@ -280,6 +280,21 @@ static void draw_day_header(const PgTheme *theme, int y, const PgCommit *commit,
     }
 }
 
+/* The log viewport must start blank every frame: rows repaint in
+ * place at different depths and widths, so any cell left untouched
+ * (shorter text, scrolled content, removed day headers) would keep
+ * glyphs from earlier frames beside the graph. */
+static void erase_log_viewport(int top, int visible, int right)
+{
+    int y;
+
+    for (y = top; y < visible; y++) {
+        if (right > 0) {
+            fill_span(y, 0, right, 0);
+        }
+    }
+}
+
 void draw_log(const App *app)
 {
     int visible = content_height();
@@ -303,6 +318,7 @@ void draw_log(const App *app)
     /* Drop padding before sacrificing the marker or subject text. */
     left = scrollbar_x >= 24 ? 2 : (scrollbar_x >= 9 ? 1 : 0);
     right = scrollbar_x - (left == 2);
+    erase_log_viewport(top, visible, right);
     for (p = 0; p < app->page_count; p++) {
         for (r = 0; r < app->pages[p].row_count; r++) {
             PgLogRow *row = &app->pages[p].rows[r];

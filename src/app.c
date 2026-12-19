@@ -424,6 +424,9 @@ void handle_inspector_mouse(App *app, const PgInputEvent *event)
 
 static void draw_frame(App *app)
 {
+    static int last_log_scroll = -1;
+    static size_t last_first_offset = (size_t)-1;
+
     if (LINES <= 0 || COLS <= 0) {
         return;
     }
@@ -452,6 +455,17 @@ static void draw_frame(App *app)
         draw_empty(app);
     } else {
         clamp_scroll(app);
+        if (app->scroll_line != last_log_scroll ||
+            app->first_offset != last_first_offset) {
+            /* Subject text can contain glyphs whose width ncurses and
+             * the terminal disagree on (emoji on macOS), so the
+             * physical screen can drift from curscr while scrolling
+             * or across page reloads. Force a full repaint when the
+             * content moves. */
+            clearok(curscr, TRUE);
+            last_log_scroll = app->scroll_line;
+            last_first_offset = app->first_offset;
+        }
         draw_log(app);
     }
     draw_footer(app);

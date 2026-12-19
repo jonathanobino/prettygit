@@ -20,6 +20,7 @@
 typedef struct {
     int y, x;
     wchar_t glyph;
+    int selector; /* U+FE0F follows: paint the emoji pair */
     attr_t attr;
 } PendingEmoji;
 
@@ -32,7 +33,8 @@ static void draw_wide(const wchar_t *text, attr_t attr, int y, int end_x)
 
     for (; *text; text++) {
         if (*text < 0x231A || !pg_text_is_wide_emoji(*text) ||
-            wcwidth(*text) == 2 || wcwidth(L'\u3000') != 2) {
+            (text[1] != (wchar_t)0xFE0F && wcwidth(*text) == 2) ||
+            wcwidth(L'\u3000') != 2) {
             continue;
         }
         if (text > start) {
@@ -54,7 +56,7 @@ static void draw_wide(const wchar_t *text, attr_t attr, int y, int end_x)
             pending_capacity = cap;
         }
         pending[pending_count++] = (PendingEmoji){
-            y, getcurx(stdscr), *text, attr
+            y, getcurx(stdscr), *text, text[1] == (wchar_t)0xFE0F, attr
         };
         waddwstr(stdscr, L"\u3000");
         if (text[1] == 0xFE0F) {
@@ -90,6 +92,11 @@ void draw_refresh(void)
         printf("\033[%d;%dH", e->y + 1, e->x + 1);
         vidattr(e->attr);
         printf("%lc", e->glyph);
+        if (e->selector) {
+            /* Keep the emoji presentation the subject carries; the
+             * base alone would render in text style. */
+            fputs("\xEF\xB8\x8F", stdout);
+        }
     }
     vidattr(A_NORMAL);
     fputs("\0338", stdout);

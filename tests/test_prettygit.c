@@ -494,6 +494,31 @@ static void test_log_graph(void)
         pg_page_free(&page);
     }
 
+    /* Git's | |_|/ turn-back: a run spawns right and immediately
+     * reattaches to the same lane; the opposite diagonal adopts the
+     * arriving run's lane instead of opening a new one, and the bend
+     * through the run's own vertical renders as a corner, not a
+     * pass-through junction. */
+    {
+        const char *lines[] = {"| *", "| *", "| | *", "| | |\\", "| |_|/",
+                               "|/| |", "| | *"};
+        PgPage page;
+        build_graph_page(&page, lines, 7);
+        CHECK(page.row_count == 7);
+        pg_graph_translate_page(&page);
+        check_graph_cells(&page, 2, "│ │ ●",
+                          (const unsigned char[]){1, 0, 2, 0, 0x83}, 5);
+        check_graph_cells(&page, 3, "│ │ ├─╮",
+                          (const unsigned char[]){1, 0, 2, 0, 3, 4, 4}, 7);
+        check_graph_cells(&page, 4, "│ │─├─╯",
+                          (const unsigned char[]){1, 0, 2, 0, 3, 4, 4}, 7);
+        check_graph_cells(&page, 5, "├─╯ │",
+                          (const unsigned char[]){1, 2, 2, 0, 3}, 5);
+        check_graph_cells(&page, 6, "│ │ ●",
+                          (const unsigned char[]){1, 0, 2, 0, 0x83}, 5);
+        pg_page_free(&page);
+    }
+
     /* Second-line continuation: downward edges stay, the rest goes. */
     {
         char *copy;

@@ -206,6 +206,13 @@ static void chain_close_merge(GraphState *g, GraphChain *ch)
         add_vertical(&g->cells[row % PG_GRAPH_WINDOW], ch->src_col, ch->lane);
     }
     bend = &g->cells[ch->last_row % PG_GRAPH_WINDOW];
+    if ((bend->mask[ch->src_col] & G_D) &&
+        bend->lane[ch->src_col] == ch->lane) {
+        /* The run transits into the bend row through its own lane's
+         * vertical: the corner is the lane leaving sideways, so the
+         * downward edge is its departure, not a through-lane. */
+        bend->mask[ch->src_col] &= (unsigned char)~G_D;
+    }
     add_edge(bend, ch->src_col, G_U | (ch->dir < 0 ? G_L : G_R), ch->lane);
     for (col = lo + 1; col < hi; col++) {
         add_edge(bend, col, G_L | G_R, ch->lane);
@@ -225,6 +232,12 @@ static void chain_close_move(GraphState *g, GraphChain *ch, int arrive_row)
     int row, col;
 
     ch->closed = 1;
+    if ((bend->mask[ch->src_col] & G_D) &&
+        bend->lane[ch->src_col] == ch->lane) {
+        /* Same as in chain_close_merge: the run transits into its bend
+         * row through its own vertical and leaves sideways. */
+        bend->mask[ch->src_col] &= (unsigned char)~G_D;
+    }
     add_edge(bend, ch->src_col, G_U | (ch->dir < 0 ? G_L : G_R), ch->lane);
     for (col = lo + 1; col < hi; col++) {
         add_edge(bend, col, G_L | G_R, ch->lane);
@@ -331,7 +344,19 @@ static void sweep_row(GraphState *g, size_t r)
                 }
             } else {
                 anchor_kind = anchor == '.' ? G_ANCHOR_DOT : G_ANCHOR_EMPTY;
-                lane = new_lane(g);
+                /* Git draws a run's turn-back (| |_|/) as an opposite
+                 * diagonal leaving the empty cell where that run just
+                 * arrived: adopt its lane instead of starting a new
+                 * one, and close it without a transit vertical (the
+                 * turn-back's corner takes that cell). */
+                GraphChain *turn = chain_arriving(g, (int)r, anchor_col);
+                if (anchor_kind == G_ANCHOR_EMPTY && turn && turn->dir != dir) {
+                    lane = turn->lane;
+                    chain_close_move(g, turn, (int)r);
+                    g->below[anchor_col] = lane;
+                } else {
+                    lane = new_lane(g);
+                }
             }
             ch = chain_new(g, dir, (int)r, (int)c, anchor_kind, anchor_col,
                            lane);
