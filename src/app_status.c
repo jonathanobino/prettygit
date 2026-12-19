@@ -638,7 +638,7 @@ int handle_status_char(App *app, uint32_t cp)
     } else if (cp == 'd') {
         set_status(app, "Day grouping applies to the log view");
     } else if (cp == 'g') {
-        set_status(app, "Graph applies to the log view");
+        set_status(app, "Restart with --graph to show the commit graph");
     }
     return 0;
 }

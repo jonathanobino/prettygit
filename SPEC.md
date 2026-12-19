@@ -57,7 +57,6 @@ Use the current repository/worktree from Git discovery, including invocation fro
 | n/N | Next/previous match |
 | 1/2/3 | Switch log/status/diff |
 | Tab / Shift-Tab | Cycle pane focus |
-| g | Toggle graph in log |
 | d | Toggle day grouping in log |
 | t | Toggle file tree in diff/inspector |
 | s | Toggle unified/side-by-side in diff |

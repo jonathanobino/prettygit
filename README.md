@@ -270,7 +270,6 @@ header.
 | PageUp/PageDown, `b`/Space | Page up / down |
 | Home/End, `G` | First / last commit |
 | `/`, `n`/`N`, Esc | Search loaded commits, next/previous match, clear |
-| `g` | Toggle graph |
 | `d` | Toggle day grouping (Today/Yesterday/Dec 15, 2026 headers, display only) |
 | `m` | Open the selected commit's full message (log only; `m` toggles it in the inspector) |
 | `r` | Refresh from local Git state (never fetches) |
