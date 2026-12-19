@@ -24,6 +24,7 @@ static const char *const help_lines_log[] = {
     "  Tab / Shift-Tab         Pane focus (single pane in this view)",
     "",
     "Log",
+    "  g                       Toggle graph",
     "  d                       Toggle day grouping (on by default)",
     "  r                       Refresh from local Git state (no fetch)",
     "  Enter                   Commit inspector",
@@ -44,8 +45,7 @@ static const char *const help_lines_log[] = {
     "  q                       Quit",
     "",
     "Scope and limits",
-    "  Default: all refs, newest first, day grouping on; the commit",
-    "  graph is enabled at startup with --graph only.",
+    "  Default: all refs, newest first, graph off, day grouping on.",
     "  --group-by-day / --no-group-by-day set the startup grouping.",
     "  A revision restricts the scope; --all unions all refs.",
     "  Loads 500 commits at a time; keeps at most 4 pages (2000 commits).",
@@ -211,7 +211,7 @@ void draw_footer(App *app)
         {NULL, NULL}
     };
     static const FooterHint log[] = {
-        {"m", "message"}, {"d", "days"}, {NULL, NULL}
+        {"m", "message"}, {"g", "graph"}, {"d", "days"}, {NULL, NULL}
     };
     static const FooterHint inspector[] = {
         {"m", "message"}, {"y", "copy hash"}, {"Esc", "back"}, {NULL, NULL}

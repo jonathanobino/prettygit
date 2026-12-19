@@ -434,6 +434,18 @@ static void toggle_day_grouping(App *app)
                                                : "Day grouping off");
 }
 
+static void toggle_graph(App *app)
+{
+    int previous = app->options.graph;
+
+    app->options.graph = previous ? 0 : 1;
+    if (reload_window(app)) {
+        set_status(app, app->options.graph ? "Graph on" : "Graph off");
+    } else {
+        app->options.graph = previous;
+    }
+}
+
 static void toggle_diff_focus(App *app)
 {
     int sidebar_w;
@@ -610,8 +622,7 @@ int handle_diff_char(App *app, uint32_t cp)
         return 0;
     }
     if (cp == 'g') {
-        /* The graph is configured at startup with --graph only. */
-        set_status(app, "Restart with --graph to show the commit graph");
+        set_status(app, "Graph applies to the log view");
         return 0;
     }
     if (cp == 'd') {
@@ -969,8 +980,7 @@ static int handle_normal_event(App *app, const PgInputEvent *event)
             search_jump_current(app, 0);
             break;
         case 'g':
-            set_status(app,
-                       "Restart with --graph to show the commit graph");
+            toggle_graph(app);
             break;
         case 'd':
             toggle_day_grouping(app);

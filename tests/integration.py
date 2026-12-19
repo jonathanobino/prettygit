@@ -647,6 +647,20 @@ def test_graph(repo):
     finally:
         session.close()
 
+    # Toggling with g inside the default (non-graph) view.
+    session = PtySession([], repo)
+    try:
+        check(session.read_until("merge feature branch"),
+              "pre-toggle view loads")
+        session.output = b""
+        session.send("g")
+        session.drain(0.8)
+        check(b"*" in session.output or b"\xe2\x97\x8f" in session.output,
+              "g toggles the graph on")
+        session.quit()
+    finally:
+        session.close()
+
 
 DATE_RE = re.compile(rb"[A-Z][a-z]{2} \d{2}, \d{4}")
 
