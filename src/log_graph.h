@@ -3,34 +3,39 @@
 
 #include "log_model.h"
 
-/* Hard cap on one translated row's cells: the parser's byte cap plus
- * the one-column reach of bends. Shared by the translator and the
- * renderer's run buffer. */
-#define PG_GRAPH_ROW_CELLS (PG_LOG_MAX_GRAPH_PREFIX + 4)
-
-/* Rounded Unicode decoration for `git log --graph` output.
+/* Rounded Unicode graph layout computed from commit parents (%P).
  *
- * Git produces the graph as ASCII connector text; the translator
- * rewrites one freshly parsed page in place. A single sweep tracks the
- * logical lanes (including lanes Git relocates across columns), and
- * every glyph derives from a per-cell edge mask, so topology, commit
- * ordering, row counts and text alignment stay exactly Git's own.
- * Rows also get a per-glyph lane table (row->graph_lanes) used by
+ * The engine keeps one column per pending parent hash; each commit is
+ * placed at the leftmost column awaiting it (a fresh column when the
+ * page starts mid-history), consumes the extra matching columns (they
+ * bend into it), inherits the column for its first parent and spawns
+ * columns for the remaining parents. Rows are emitted as edge masks
+ * per cell, so topology is exact by construction and colors follow
+ * the logical lane (palette slot of the column) rather than screen
+ * columns. A small sliding set of slots wraps after six lanes.
+ *
+ * Rows also carry a per-glyph lane table (row->graph_lanes) used by
  * log_view.c to color runs: byte 0 is the base style, 1..6 are palette
  * slots (slot 0 is the muted primary lane) and 0x80 marks commit
- * dots. Terminals without a UTF-8 locale keep the ASCII text. */
+ * dots. Terminals without a UTF-8 locale skip the layout entirely. */
+
+/* Lane budget and the resulting bound on one row's cells; shared with
+ * the renderer's run buffer. */
+#define PG_GRAPH_MAX_COLS 64
+#define PG_GRAPH_ROW_CELLS (PG_GRAPH_MAX_COLS * 2 + 2)
 
 /* Non-zero when the current locale can encode the graph glyphs. */
 int pg_graph_unicode_supported(void);
 
-/* Translate a freshly parsed graph-mode page when the locale allows
- * it. Best effort: rows with unknown glyphs or allocation failures
- * keep their ASCII text and NULL lane table. */
-void pg_graph_decorate_page(PgPage *page);
+/* Lay out a freshly parsed graph-mode page. Best effort: on OOM the
+ * rows keep empty graph text and render as a plain commit list.
+ * first_parent_only draws the first-parent chain only (matching
+ * --first-parent traversal). */
+void pg_graph_decorate_page(PgPage *page, int first_parent_only);
 
-/* Unconditional translation, for tests and callers that have already
+/* Unconditional layout, for tests and callers that have already
  * checked the locale. */
-void pg_graph_translate_page(PgPage *page);
+void pg_graph_layout_page(PgPage *page, int first_parent_only);
 
 /* Second-line graph prefix for a commit row: glyphs with a downward
  * edge (including the marker) become the lane's vertical, everything

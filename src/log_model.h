@@ -12,6 +12,7 @@ typedef struct {
     long long timestamp; /* committer timestamp (%ct) */
     char *decorations;   /* raw %D text, may be "" */
     char *subject;
+    char *parents;       /* space-separated parent hashes (%P), may be "" */
     /* Local calendar date of timestamp, cached at parse time for optional
      * day grouping (date_valid == 0 when no local date could be formed). */
     int date_year;

@@ -25,6 +25,7 @@ static void free_commit_fields(PgCommit *commit)
     free(commit->author);
     free(commit->decorations);
     free(commit->subject);
+    free(commit->parents);
     memset(commit, 0, sizeof(*commit));
 }
 
@@ -165,14 +166,14 @@ static int parse_timestamp(const char *start, size_t length, long long *out)
     return 0;
 }
 
-/* Split fields[6] ranges from the text after the record separator.
+/* Split fields[7] ranges from the text after the record separator.
  * Returns 0, -1 malformed, -2 OOM. On success fields are owned by commit
  * (timestamp already converted); caller frees via free_commit_fields. */
 static int parse_commit_fields(const char *start, size_t length,
                                PgCommit *commit)
 {
-    const char *field_starts[6];
-    size_t field_lengths[6];
+    const char *field_starts[7];
+    size_t field_lengths[7];
     size_t field_count = 0;
     size_t segment_start = 0;
     size_t i;
@@ -180,7 +181,7 @@ static int parse_commit_fields(const char *start, size_t length,
     memset(commit, 0, sizeof(*commit));
     for (i = 0; i <= length; i++) {
         if (i == length || start[i] == PG_US) {
-            if (field_count >= 6) {
+            if (field_count >= 7) {
                 return -1;
             }
             field_starts[field_count] = start + segment_start;
@@ -189,7 +190,7 @@ static int parse_commit_fields(const char *start, size_t length,
             segment_start = i + 1;
         }
     }
-    if (field_count != 6) {
+    if (field_count != 7) {
         return -1;
     }
     if (field_lengths[0] == 0 || field_lengths[1] == 0) {
@@ -205,8 +206,9 @@ static int parse_commit_fields(const char *start, size_t length,
     commit->author = dup_range(field_starts[2], field_lengths[2]);
     commit->decorations = dup_range(field_starts[4], field_lengths[4]);
     commit->subject = dup_range(field_starts[5], field_lengths[5]);
+    commit->parents = dup_range(field_starts[6], field_lengths[6]);
     if (!commit->full_hash || !commit->short_hash || !commit->author ||
-        !commit->decorations || !commit->subject) {
+        !commit->decorations || !commit->subject || !commit->parents) {
         free_commit_fields(commit);
         return -2;
     }

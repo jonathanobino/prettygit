@@ -18,7 +18,7 @@
 /* Field 4 is %ct (committer timestamp): relative dates and day-group
  * headers are based on it, matching SPEC section 5. */
 #define PG_LOG_FORMAT \
-    "--format=%x1e%H%x1f%h%x1f%an%x1f%ct%x1f%D%x1f%s"
+    "--format=%x1e%H%x1f%h%x1f%an%x1f%ct%x1f%D%x1f%s%x1f%P"
 
 void pg_log_options_init(PgLogOptions *options)
 {
@@ -262,7 +262,7 @@ char **pg_log_build_argv(const PgLogOptions *options, size_t offset,
         pg_builder_push(&builder, "--encoding=UTF-8") != 0) {
         goto oom;
     }
-    if (options->graph && pg_builder_push(&builder, "--graph") != 0) {
+    if (options->graph && pg_builder_push(&builder, "--topo-order") != 0) {
         goto oom;
     }
     if (builder_push_printf(&builder, "--max-count=%zu", requested) != 0) {
@@ -392,8 +392,9 @@ int pg_log_fetch_page(const PgLogOptions *options, size_t offset,
         return -1;
     }
     if (options->graph) {
-        /* Best effort: untranslated rows keep Git's ASCII text. */
-        pg_graph_decorate_page(page);
+        /* Best effort: rows the layout cannot build keep the commit
+         * rows without graph text. */
+        pg_graph_decorate_page(page, options->first_parent);
     }
     if (page->commit_count == requested &&
         (options->max_count < 0 ||
