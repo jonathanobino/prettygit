@@ -278,5 +278,9 @@ void draw_toast(const App *app);
 void draw_help(App *app);
 void draw_empty(App *app);
 size_t help_line_count(const App *app);
+/* Modal box geometry, shared by draw_help and the help scrollbar
+ * hit-testing. Returns 0 when the terminal is too small. */
+int help_modal_geometry(const App *app, int *x_out, int *box_w_out,
+                        int *top_out, int *rows_out, int *scroll_col_out);
 
 #endif

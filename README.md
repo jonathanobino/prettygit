@@ -274,7 +274,7 @@ header.
 | `d` | Toggle day grouping (Today/Yesterday/Dec 15, 2026 headers, display only) |
 | `m` | Open the selected commit's full message (log only; `m` toggles it in the inspector) |
 | `r` | Refresh from local Git state (never fetches) |
-| `?` | Toggle help (Esc also closes it) |
+| `?` | Open the help modal (Esc or `?` closes it) |
 | `1` / `2` / `3` | Switch to log / status / diff view |
 | `q` | Quit (terminal state is restored) |
 

@@ -312,17 +312,19 @@ void draw_footer(App *app)
     }
 }
 
+/* Shared box-drawing glyphs (UTF-8 locales); ASCII fallbacks below. */
+static const char box_tl[] = "\xE2\x95\xAD";     /* ╭ */
+static const char box_tr[] = "\xE2\x95\xAE";     /* ╮ */
+static const char box_bl[] = "\xE2\x95\xB0";     /* ╰ */
+static const char box_br[] = "\xE2\x95\xAF";     /* ╯ */
+static const char box_hbar[] = "\xE2\x94\x80";   /* ─ */
+static const char box_vbar[] = "\xE2\x94\x82";   /* │ */
+
 /* One-line toast anchored one row above the footer, right-aligned.
  * Rounded borders in UTF-8 locales; a reverse-video pill elsewhere. */
 void draw_toast(const App *app)
 {
     static const char check_mark[] = "\xE2\x9C\x93"; /* U+2713 ✓ */
-    static const char top_left[] = "\xE2\x95\xAD";   /* ╭ */
-    static const char top_right[] = "\xE2\x95\xAE";  /* ╮ */
-    static const char bottom_left[] = "\xE2\x95\xB0"; /* ╰ */
-    static const char bottom_right[] = "\xE2\x95\xAF"; /* ╯ */
-    static const char hbar[] = "\xE2\x94\x80";       /* ─ */
-    static const char vbar[] = "\xE2\x94\x82";       /* │ */
     const int unicode = pg_graph_unicode_supported();
     char *inner;
     char *border_line;
@@ -362,29 +364,29 @@ void draw_toast(const App *app)
         return;
     }
     bar_count = (size_t)(box_width - 2);
-    border_line = malloc(strlen(top_left) + strlen(top_right) +
-                         bar_count * strlen(hbar) + 1);
+    border_line = malloc(strlen(box_tl) + strlen(box_tr) +
+                         bar_count * strlen(box_hbar) + 1);
     if (!border_line) {
         free(inner);
         return;
     }
-    strcpy(border_line, top_left);
+    strcpy(border_line, box_tl);
     for (size_t i = 0; i < bar_count; i++) {
-        strcat(border_line, hbar);
+        strcat(border_line, box_hbar);
     }
-    strcat(border_line, top_right);
+    strcat(border_line, box_tr);
     draw_segment(top, x, COLS - x, border_line, border);
     border_line[0] = '\0';
-    strcat(border_line, bottom_left);
+    strcat(border_line, box_bl);
     for (size_t i = 0; i < bar_count; i++) {
-        strcat(border_line, hbar);
+        strcat(border_line, box_hbar);
     }
-    strcat(border_line, bottom_right);
+    strcat(border_line, box_br);
     draw_segment(bottom, x, COLS - x, border_line, border);
     free(border_line);
-    draw_segment(middle, x, COLS - x, vbar, border);
-    draw_segment(middle, x + box_width - 1, COLS - x - box_width + 1, vbar,
-                 border);
+    draw_segment(middle, x, COLS - x, box_vbar, border);
+    draw_segment(middle, x + box_width - 1, COLS - x - box_width + 1,
+                 box_vbar, border);
     draw_segment(middle, x + 1, box_width - 2, inner, text_attr);
     free(inner);
 }
@@ -430,10 +432,11 @@ size_t help_line_count(const App *app)
     return sizeof(help_lines_log) / sizeof(help_lines_log[0]);
 }
 
-void draw_help(App *app)
+/* Shared modal geometry (drawing and scrollbar hit-testing). Returns 0
+ * when the terminal is too small for the help modal. */
+int help_modal_geometry(const App *app, int *x_out, int *box_w_out,
+                        int *top_out, int *rows_out, int *scroll_col_out)
 {
-    int visible = content_height();
-    long long maximum;
     const char *const *lines = app->view == PG_VIEW_STATUS
                                    ? help_lines_status
                                    : app->view == PG_VIEW_DIFF
@@ -442,10 +445,88 @@ void draw_help(App *app)
                                                ? help_lines_inspector
                                                : help_lines_log;
     size_t count = help_line_count(app);
-    long long index;
-    int right = COLS;
+    int rows;
+    int inner_w;
+    int box_w;
+    int x;
+    int top;
+    size_t i;
 
-    maximum = (long long)count - visible;
+    rows = content_height() - 3; /* borders plus one margin row above */
+    if (rows > (int)count) {
+        rows = (int)count;
+    }
+    if (rows <= 0 || COLS < 20) {
+        return 0;
+    }
+    /* Size the box to the longest help line, capped to the terminal. */
+    inner_w = 0;
+    for (i = 0; i < count; i++) {
+        int width = (int)pg_text_width(lines[i]);
+
+        if (width > inner_w) {
+            inner_w = width;
+        }
+    }
+    inner_w += 2; /* one space of padding on each side */
+    if (inner_w > COLS - 4) {
+        inner_w = COLS - 4;
+    }
+    if (inner_w < 12) {
+        return 0;
+    }
+    box_w = inner_w + 2;
+    x = (COLS - box_w) / 2;
+    top = branch_rows() + (content_height() - branch_rows() - rows - 2) / 2;
+    if (top < 0) {
+        top = 0;
+    }
+    *x_out = x;
+    *box_w_out = box_w;
+    *top_out = top;
+    *rows_out = rows;
+    *scroll_col_out =
+        scrollbar_metrics((long long)count, rows, 0, NULL, NULL)
+            ? x + box_w - 2
+            : -1;
+    return 1;
+}
+
+/* Centered, scrollable help modal over the current view. Esc (or '?')
+ * closes it; the view and footer stay visible behind the box. */
+void draw_help(App *app)
+{
+    const char *const *lines = app->view == PG_VIEW_STATUS
+                                   ? help_lines_status
+                                   : app->view == PG_VIEW_DIFF
+                                         ? help_lines_diff
+                                         : app->view == PG_VIEW_INSPECTOR
+                                               ? help_lines_inspector
+                                               : help_lines_log;
+    size_t count = help_line_count(app);
+    long long maximum;
+    long long index;
+    const int unicode = pg_graph_unicode_supported();
+    const char *corner_tl = unicode ? box_tl : "+";
+    const char *corner_tr = unicode ? box_tr : "+";
+    const char *corner_bl = unicode ? box_bl : "+";
+    const char *corner_br = unicode ? box_br : "+";
+    const char *bar = unicode ? box_hbar : "-";
+    const char *side = unicode ? box_vbar : "|";
+    static const char close_label[] = " Esc to close ";
+    int x;
+    int box_w;
+    int inner_w;
+    int top;
+    int rows;
+    int scroll_col;
+
+    if (!help_modal_geometry(app, &x, &box_w, &top, &rows, &scroll_col)) {
+        return;
+    }
+    inner_w = box_w - 2; /* interior cells between the side borders */
+
+    maximum = (long long)count - rows;
     if (maximum < 0) {
         maximum = 0;
     }
@@ -455,14 +536,39 @@ void draw_help(App *app)
     if (app->help_scroll < 0) {
         app->help_scroll = 0;
     }
-    if (COLS > 1 &&
-        scrollbar_metrics((long long)count, visible, app->help_scroll,
-                          NULL, NULL)) {
-        right = COLS - 1;
+
+    /* Erase the box area first so nothing from the view bleeds through. */
+    for (index = 0; index < rows + 2; index++) {
+        fill_span(top + (int)index, x, box_w, A_NORMAL);
     }
-    for (index = 0; index < visible; index++) {
+
+    /* Title row: ╭─ Help ────...────╮ */
+    {
+        static const char title[] = " Help ";
+        int title_w = (int)strlen(title);
+        int bar_count = inner_w - title_w - 1;
+
+        draw_segment(top, x, COLS - x, corner_tl, A_DIM);
+        draw_segment(top, x + 1, 1, bar, A_DIM);
+        draw_segment(top, x + 2, COLS - x - 2, title, A_BOLD);
+        for (index = 0; index < bar_count; index++) {
+            draw_segment(top, x + 2 + title_w + (int)index, 1, bar, A_DIM);
+        }
+        draw_segment(top, x + box_w - 1, COLS - x - box_w + 1, corner_tr,
+                     A_DIM);
+    }
+    /* Content rows with an in-box scrollbar on the right edge. */
+    scroll_col = x + box_w - 2;
+    if (!scrollbar_metrics((long long)count, rows, app->help_scroll, NULL,
+                           NULL)) {
+        scroll_col = -1; /* everything fits: no scrollbar */
+    }
+    for (index = 0; index < rows; index++) {
         long long line_index = app->help_scroll + index;
         attr_t attr = 0;
+        int width = scroll_col >= 0 ? inner_w - 1 /* scrollbar track */
+                                    : inner_w;
+
         if (line_index >= (long long)count) {
             break;
         }
@@ -473,8 +579,42 @@ void draw_help(App *app)
              * indented key/scope lines stay plain. */
             attr = (attr_t)A_BOLD;
         }
-        draw_segment((int)index, 0, right, lines[line_index], attr);
+        draw_segment(top + 1 + (int)index, x + 1, width, lines[line_index],
+                     attr);
     }
-    draw_scrollbar_at(right, 0, visible, (long long)count, visible,
-                      app->help_scroll);
+    if (scroll_col >= 0) {
+        draw_scrollbar_at(scroll_col, top + 1, rows, (long long)count, rows,
+                          app->help_scroll);
+    }
+    /* Side borders. */
+    for (index = 0; index < rows; index++) {
+        draw_segment(top + 1 + (int)index, x, 1, side, A_DIM);
+        draw_segment(top + 1 + (int)index, x + box_w - 1, 1, side, A_DIM);
+    }
+    /* Bottom row: ╰──────...── Esc to close ─╯ */
+    {
+        int label_w = (int)strlen(close_label);
+        int bar_count = inner_w - label_w;
+
+        draw_segment(top + rows + 1, x, COLS - x, corner_bl, A_DIM);
+        if (bar_count >= 2) {
+            int left = bar_count - 1; /* keep one bar right of the label */
+            int i2;
+
+            for (i2 = 0; i2 < left; i2++) {
+                draw_segment(top + rows + 1, x + 1 + i2, 1, bar, A_DIM);
+            }
+            draw_segment(top + rows + 1, x + 1 + left, label_w,
+                         close_label, A_DIM);
+            draw_segment(top + rows + 1, x + 1 + left + label_w, 1, bar,
+                         A_DIM);
+        } else {
+            for (index = 0; index < inner_w; index++) {
+                draw_segment(top + rows + 1, x + 1 + (int)index, 1, bar,
+                             A_DIM);
+            }
+        }
+        draw_segment(top + rows + 1, x + box_w - 1, COLS - x - box_w + 1,
+                     corner_br, A_DIM);
+    }
 }

@@ -2048,7 +2048,9 @@ def test_scrollbars(root):
         check(thumb in session.output,
               "help scrollbar appears when help exceeds the viewport")
         session.output = b""
-        sb_drag(session, 80, 1, 9)
+        # Modal at 80x10: box cols 3..78 (1-based), scrollbar column 77,
+        # content rows 3..8 (1-based).
+        sb_drag(session, 77, 3, 8)
         check(session.read_until("never writes repository files"),
               "help scrollbar drag reaches the last line")
         rc = session.quit()

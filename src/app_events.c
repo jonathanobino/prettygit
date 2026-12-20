@@ -101,14 +101,20 @@ static int scrollbar_pane(App *app, PgScrollbarTarget target,
         pane->visible = pane->rows;
         pane->scroll = app->message_scroll;
         break;
-    case PG_SB_HELP:
-        pane->x = COLS - 1;
-        pane->y0 = 0;
-        pane->rows = content_height();
+    case PG_SB_HELP: {
+        int hx, hw, htop, hrows, hcol;
+
+        if (!help_modal_geometry(app, &hx, &hw, &htop, &hrows, &hcol)) {
+            return 0;
+        }
+        pane->x = hcol;
+        pane->y0 = htop + 1;
+        pane->rows = hrows;
         pane->total = (long long)help_line_count(app);
-        pane->visible = pane->rows;
+        pane->visible = hrows;
         pane->scroll = app->help_scroll;
         break;
+    }
     default:
         return 0;
     }

@@ -485,12 +485,10 @@ static void draw_frame(App *app)
         clear_toast(app);
     }
     werase(stdscr);
-    if (!app->help_mode && app->view != PG_VIEW_INSPECTOR && branch_rows()) {
+    if (app->view != PG_VIEW_INSPECTOR && branch_rows()) {
         draw_segment(0, 0, COLS, app->branch_header, A_BOLD);
     }
-    if (app->help_mode) {
-        draw_help(app);
-    } else if (app->view == PG_VIEW_STATUS) {
+    if (app->view == PG_VIEW_STATUS) {
         clamp_status_scroll(app);
         draw_status(app);
     } else if (app->view == PG_VIEW_INSPECTOR) {
@@ -523,6 +521,9 @@ static void draw_frame(App *app)
         draw_log(app);
     }
     draw_footer(app);
+    if (app->help_mode) {
+        draw_help(app); /* centered modal over the view */
+    }
     draw_toast(app);
 }
 
