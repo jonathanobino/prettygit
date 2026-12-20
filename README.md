@@ -1,5 +1,7 @@
 # PrettyGit
 
+[![CI](https://github.com/jonathanobino/prettygit/actions/workflows/ci.yml/badge.svg)](https://github.com/jonathanobino/prettygit/actions/workflows/ci.yml)
+
 **See Git. Don't change it.**
 
 PrettyGit is a lightweight, read-only Git viewer for the terminal. It aims to
