@@ -491,6 +491,13 @@ def test_basic_session(repo):
         session.send("?")
         check(session.read_until("Search (loaded commits only)"),
               "? opens help")
+        session.output = b""
+        session.drain(0.4)
+        # The same-frame emoji overlay pass must not repaint commit
+        # subjects from the view behind over the modal box.
+        check(b"\xe2\x9c\xa8" not in session.output and
+              b"\xe2\x9c\x85" not in session.output,
+              "help modal hides the emoji of the view behind it")
         session.send("\x1b")
         session.drain()
         rc = session.quit()

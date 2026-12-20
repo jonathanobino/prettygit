@@ -69,10 +69,29 @@ static void draw_wide(const wchar_t *text, attr_t attr, int y, int end_x)
     }
 }
 
+/* Drop queued emoji overlays inside the rectangle (rows y0..y1 and
+ * columns x0..x1, inclusive). Overlays (help modal, toast) erase the
+ * underlying cells in stdscr, so same-frame emoji queued for those
+ * cells must not be painted over them. */
+void draw_drop_pending(int y0, int y1, int x0, int x1)
+{
+    size_t kept = 0;
+    size_t i;
+
+    for (i = 0; i < pending_count; i++) {
+        const PendingEmoji *e = &pending[i];
+
+        if (e->y >= y0 && e->y <= y1 && e->x >= x0 && e->x <= x1) {
+            continue;
+        }
+        pending[kept++] = *e;
+    }
+    pending_count = kept;
+}
+
 void draw_refresh(void)
 {
     size_t i;
-
 #if defined(__APPLE__) && defined(repeat_char)
     /* Apple's ncurses can drop runs of multibyte glyphs when terminfo
      * advertises the byte-oriented REP capability (e.g. Ghostty). */

@@ -356,6 +356,8 @@ void draw_toast(const App *app)
     if (app->theme.colors_ready) {
         text_attr |= pair_attr(&app->theme, PG_PAIR_ADD);
     }
+    /* Queued emoji overlays must not repaint over the pill either. */
+    draw_drop_pending(bottom, bottom, x, x + box_width - 1);
     if (!unicode) {
         /* Non-UTF-8 terminals: one reverse-video pill, no box glyphs. */
         fill_span(bottom, x, box_width, text_attr | A_REVERSE);
@@ -384,6 +386,7 @@ void draw_toast(const App *app)
     strcat(border_line, box_br);
     draw_segment(bottom, x, COLS - x, border_line, border);
     free(border_line);
+    draw_drop_pending(top, bottom, x, x + box_width - 1);
     draw_segment(middle, x, COLS - x, box_vbar, border);
     draw_segment(middle, x + box_width - 1, COLS - x - box_width + 1,
                  box_vbar, border);
@@ -541,6 +544,8 @@ void draw_help(App *app)
     for (index = 0; index < rows + 2; index++) {
         fill_span(top + (int)index, x, box_w, A_NORMAL);
     }
+    /* Same-frame queued emoji overlays would repaint over the box. */
+    draw_drop_pending(top, top + rows + 1, x, x + box_w - 1);
 
     /* Title row: ╭─ Help ────...────╮ */
     {
