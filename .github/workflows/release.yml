@@ -1,0 +1,119 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-macos:
+    name: Build (macOS arm64)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Build release binary
+        run: make release CC=clang
+      - name: Verify tag and package
+        run: |
+          version=$(sed -n 's/^#define PRETTYGIT_VERSION "\([^"]*\)"$/\1/p' src/version.h)
+          test -n "$version"
+          test "v$version" = "$GITHUB_REF_NAME"
+          ./build-release/prettygit --version
+          mkdir -p dist
+          tar -czf "dist/prettygit-$version-macos-arm64.tar.gz" -C build-release prettygit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prettygit-macos-arm64
+          path: dist/prettygit-*-macos-arm64.tar.gz
+          if-no-files-found: error
+
+  build-linux:
+    name: Build (Linux x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libncurses-dev
+      - name: Build release binary
+        run: make release CC=gcc
+      - name: Verify tag and package
+        run: |
+          version=$(sed -n 's/^#define PRETTYGIT_VERSION "\([^"]*\)"$/\1/p' src/version.h)
+          test -n "$version"
+          test "v$version" = "$GITHUB_REF_NAME"
+          ./build-release/prettygit --version
+          mkdir -p dist
+          tar -czf "dist/prettygit-$version-linux-x86_64.tar.gz" -C build-release prettygit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prettygit-linux-x86_64
+          path: dist/prettygit-*-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  build-arch:
+    name: Build (Arch Linux x86_64)
+    runs-on: ubuntu-24.04
+    container: archlinux/archlinux:base-devel
+    timeout-minutes: 20
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --noconfirm --needed git python ncurses
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Build release binary
+        run: make release CC=gcc
+      - name: Verify tag and package
+        run: |
+          version=$(sed -n 's/^#define PRETTYGIT_VERSION "\([^"]*\)"$/\1/p' src/version.h)
+          test -n "$version"
+          test "v$version" = "$GITHUB_REF_NAME"
+          ./build-release/prettygit --version
+          mkdir -p dist
+          tar -czf "dist/prettygit-$version-linux-arch-x86_64.tar.gz" -C build-release prettygit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prettygit-linux-arch-x86_64
+          path: dist/prettygit-*-linux-arch-x86_64.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-linux, build-arch]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: prettygit-*
+          merge-multiple: true
+          path: dist
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          version=${GITHUB_REF_NAME#v}
+          files="prettygit-$version-linux-arch-x86_64.tar.gz prettygit-$version-linux-x86_64.tar.gz prettygit-$version-macos-arm64.tar.gz"
+          for asset in $files; do
+            if [ ! -f "$asset" ]; then
+              echo "release: missing expected asset: $asset" >&2
+              exit 1
+            fi
+          done
+          sha256sum $files > SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" $files SHA256SUMS --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" --title "PrettyGit $GITHUB_REF_NAME" --generate-notes $files SHA256SUMS
+          fi

@@ -8,7 +8,7 @@ PrettyGit is a lightweight, read-only Git viewer for the terminal. It aims to
 make commit history, working tree status and code review easier to navigate,
 even in large repositories.
 
-**Status: v0.9.5 — public development preview; v1.0 (documentation and packaged releases) in development.**
+**Status: v1.0.0 — first stable release.**
 
 ## Why PrettyGit?
 
@@ -68,8 +68,11 @@ overrides and test targets.
 
 ### Install
 
-The installer clones `main` into a temporary directory, builds a release
-binary and installs it at `~/.local/bin/prettygit`. Run it again to update.
+The one-line installer downloads the latest verified release binary for
+macOS arm64 or Linux x86_64 (including Arch), checks its SHA-256 checksum
+and installs it at `~/.local/bin/prettygit`; on unsupported platforms it
+falls back to cloning `main` and building from source. Run it again to
+update.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/install.sh | sh
@@ -80,7 +83,8 @@ If the installer reports that the install directory is missing from your
 `PATH`, follow its instructions before running `prettygit --version`.
 For a custom prefix, replace `| sh` with `| sh -s -- --prefix /absolute/path`.
 
-From a local checkout, install with the same script:
+From a local checkout, the same script builds from the current source
+tree instead:
 
 ```sh
 ./install.sh                          # ~/.local/bin/prettygit
@@ -214,7 +218,7 @@ no `show` subcommand; its log view was used for the commit-subject
 measurement.
 [Full results, limitations and raw data](BENCHMARKS.md#prettygit-vs-hunk-and-lazygit)
 
-## Usage (v0.9.5)
+## Usage (v1.0.0)
 
 ```sh
 prettygit                       # Open the log (all refs, graph off)
