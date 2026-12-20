@@ -4,8 +4,12 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
-## Unreleased
+## v1.0.0 — First stable release
 
+- Publish native release archives for macOS arm64, Linux x86_64 (Ubuntu
+  and Arch builds) with SHA256SUMS checksums on GitHub Releases; the
+  one-line installer downloads and verifies the release binary,
+  falling back to building from source on unsupported platforms.
 - Add GitHub Actions CI on pushes and pull requests: unit and PTY
   integration tests on Ubuntu 24.04 (GCC), macOS (Clang) and Arch Linux
   (container), ASan/UBSan checks on Linux, and release-build verification

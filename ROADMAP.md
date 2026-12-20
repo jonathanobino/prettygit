@@ -150,7 +150,7 @@ Acceptance criteria:
 - [x] Validate Ghostty on macOS and at least one Linux terminal, including Unicode, mouse, resize, error handling and terminal restoration.
 - [x] Document memory limits, measurements, dependencies, supported Git versions and options, and known limitations. Record the rationale for any accepted deviations from performance or memory targets.
 - [x] Resolve all known high-severity memory safety and repository mutation defects in supported workflows.
-- [ ] Publish native release archives with checksums and install and uninstall instructions. Provide a Homebrew formula where practical.
+- [x] Publish native release archives with checksums and install and uninstall instructions.
 
 ## v1.1 — Git pager integration
 
