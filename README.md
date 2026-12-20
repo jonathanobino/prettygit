@@ -178,22 +178,23 @@ Press `1`, `2` or `3` to switch between views.
 Medians from 20 runs per tool on macOS arm64 after three warm-ups.
 All three used the same 620-commit repository and 1,000-hunk diff.
 
-| Measure | PrettyGit 0.8.0 | Hunk 0.23.0 | Lazygit 0.68.0 |
+| Measure | PrettyGit 0.9.4 | Hunk 0.23.0 | Lazygit 0.68.0 |
 | --- | ---: | ---: | ---: |
-| Log startup | 30.25 ms | 209.18 ms | 1242.90 ms |
-| Log RSS | 2.21 MiB | 113.70 MiB | 26.34 MiB |
-| Move one commit | 0.89 ms | 23.02 ms | 3.93 ms |
-| Confirm search | 1.22 ms | 19.41 ms | 7.70 ms |
-| Jump to oldest after search | 87.77 ms | 20.67 ms | 9.38 ms |
-| Unified diff startup | 30.87 ms | 1025.18 ms | 1130.64 ms |
-| Split diff startup | 66.91 ms | 1015.61 ms | N/A |
-| Show commit subject | 64.82 ms | 1053.54 ms | 1212.28 ms |
+| Log startup | 33.13 ms | 209.18 ms | 1242.90 ms |
+| Log RSS | 2.19 MiB | 113.70 MiB | 26.34 MiB |
+| Move one commit | 0.62 ms | 23.02 ms | 3.93 ms |
+| Confirm search | 3.69 ms | 19.41 ms | 7.70 ms |
+| Unified diff startup | 34.90 ms | 1025.18 ms | 1130.64 ms |
+| Split diff startup | 38.14 ms | 1015.61 ms | N/A |
+| Show commit subject | 31.52 ms | 1053.54 ms | 1212.28 ms |
 
 Startup measures time to expected content in a pseudo-terminal. RSS covers
-only the native viewer. The jump to the oldest commit depends on how much
-history each tool has already loaded during search. Lazygit has no built-in
-side-by-side diff view and no `show` subcommand; its log view was used for the
-commit-subject measurement.
+only the native viewer. PrettyGit medians come from the v0.9.4 milestone
+suite, where search includes typing the query and ends on the search status;
+Hunk and Lazygit keep their medians from the earlier cross-tool run, timed
+from Enter to the match. Lazygit has no built-in side-by-side diff view and
+no `show` subcommand; its log view was used for the commit-subject
+measurement.
 [Full results, limitations and raw data](BENCHMARKS.md#prettygit-vs-hunk-and-lazygit)
 
 ## Usage (v0.9.5)
