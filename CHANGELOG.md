@@ -4,7 +4,7 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
-## Unreleased
+## v0.9.5 — Graph, inspector dates, copy toast and help modal
 
 - Render the log graph with rounded box-drawing connectors, `●` commit
   markers and per-lane colors from a small palette when the locale is
@@ -12,6 +12,21 @@ older version, so use the tag and commit to identify a build.
   column and the primary lane keeps the muted slate look; Git's ASCII
   graph remains the fallback for terminals without a UTF-8 locale.
   Topology, ordering, paging and alignment are unchanged.
+- Show the exact local date and time in the commit inspector header
+  next to the relative age (for example "2 hours ago · Dec 20, 2026
+  14:32").
+- Confirm hash copies with a toast: `y` or clicking the hash shows a
+  green "Copied <hash>" box in the bottom-right corner for about two
+  seconds; any key or click dismisses it, and clipboard errors keep
+  the footer message. Terminals without a UTF-8 locale get a
+  reverse-video pill instead.
+- Show help as a centered modal over the current view instead of a
+  full-screen page. The box sizes to the longest help line, scrolls
+  with `j/k`, PgUp/PgDn and the in-box scrollbar, and closes with Esc
+  or `?`; terminals without a UTF-8 locale get an ASCII box.
+- Fix emoji overlays bleeding over the help modal and the copy toast:
+  same-frame queued emoji no longer repaint commit subjects from the
+  view behind onto the erased overlay cells.
 
 ## v0.9.4 — Quiet installer build
 
