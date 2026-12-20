@@ -46,6 +46,8 @@ jobs:
     steps:
       - name: Install dependencies
         run: pacman -Syu --noconfirm --needed git python ncurses
+      - name: Generate UTF-8 locale
+        run: localedef -i en_US -f UTF-8 en_US.UTF-8
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Build and run unit and integration tests
         run: make test CC=gcc
