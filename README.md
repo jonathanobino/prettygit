@@ -38,7 +38,8 @@ compare old and new code side by side. Press `Esc` to return to history.
 ### Prerequisites
 
 - Git, GNU Make, a C17 compiler and the ncurses development headers.
-  On macOS, `xcode-select --install` provides the Apple Command Line Tools.
+  On macOS 14 or newer, `xcode-select --install` provides the Apple
+  Command Line Tools.
   On Linux, install your distribution's ncurses development package.
 - `curl` if you use the one-line installer below.
 - Python 3 is only needed for the test suite and benchmarks, not for the

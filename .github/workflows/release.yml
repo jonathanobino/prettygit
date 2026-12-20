@@ -20,12 +20,15 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Build release binary
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
         run: make release CC=clang
       - name: Verify tag and package
         run: |
           version=$(sed -n 's/^#define PRETTYGIT_VERSION "\([^"]*\)"$/\1/p' src/version.h)
           test -n "$version"
           test "v$version" = "$GITHUB_REF_NAME"
+          test "$(otool -l build-release/prettygit | grep minos | awk '{print $2}')" = "14.0"
           ./build-release/prettygit --version
           mkdir -p dist
           tar -czf "dist/prettygit-$version-macos-arm64.tar.gz" -C build-release prettygit
