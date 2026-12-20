@@ -6,9 +6,10 @@ state and bounds captured output and memory. Security reports are welcome.
 
 ## Supported versions
 
-PrettyGit is pre-1.0 development software. Security fixes target the `main`
-branch and the latest tagged milestone. Older tags may not receive fixes;
-when reporting an issue, include the version or commit you tested.
+PrettyGit is in stable 1.0 maintenance. Security fixes target the `main`
+branch and the latest tagged release (`v1.0.x`). Older tags and release lines
+may not receive fixes; when reporting an issue, include the version or
+commit you tested.
 
 ## Reporting a vulnerability
 
@@ -31,7 +32,7 @@ asking for a private contact channel without disclosing vulnerability details.
 
 The maintainer will acknowledge the report as soon as practical, investigate
 it and coordinate a fix and disclosure timeline with you. This is a small
-pre-1.0 project with no bug bounty program; please allow time for a fix before
+project with no bug bounty program; please allow time for a fix before
 public disclosure.
 
 ## Scope

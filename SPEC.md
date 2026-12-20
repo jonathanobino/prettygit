@@ -1,6 +1,6 @@
 # PrettyGit — Specification
 
-Status: implementation contract, implemented through v0.9 with v1.0 in development (pager planned for v1.1). See ROADMAP.md for delivery order.
+Status: implementation contract, implemented through v1.0 (current patch v1.0.1; pager planned for v1.1). See ROADMAP.md for delivery order.
 
 ## 1. Product and scope
 
@@ -196,7 +196,7 @@ Use small deterministic unit tests for parsers, layout math, bounded buffers and
 
 Use reproducible synthetic benchmarks from the first milestone: small repo, 500+ commits, large file count, large patch, pathological long line, and repeated navigation/refresh as appropriate to the implemented scope. Use release builds and report actual measurements. Validate terminal behavior in Ghostty and at least one Linux terminal before stable release.
 
-Later: GitHub Actions for macOS/Linux builds and checks, release archives with checksums, and a Homebrew formula. MIT is proposed; copyright holder and name availability must be confirmed before publishing.
+GitHub Actions runs build and test checks on macOS, Ubuntu and Arch Linux, and native release archives with checksums are published from version tags. PrettyGit is released under the MIT License (see LICENSE).
 
 ## 12. Native pager integration (planned for v1.1)
 

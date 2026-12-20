@@ -37,7 +37,7 @@
     <section class="hero">
       <div class="wrap split">
         <div class="intro">
-          <div class="label">v0.9.5 · Development preview</div>
+          <div class="label">v1.0.1 · First stable release</div>
           <h1>See Git.<br><span>Don’t change it.</span></h1>
           <p>Explore commit history, check your working tree and review diffs in one read-only terminal viewer.</p>
           <div class="actions">
@@ -117,40 +117,40 @@
         <p>Median results on macOS arm64 for PrettyGit, Hunk and Lazygit.</p>
         <table aria-label="Median benchmark results">
           <thead>
-            <tr><th scope="col">Median</th><th scope="col" class="pg">PrettyGit <small>0.9.4</small></th><th scope="col">Hunk <small>0.23.0</small></th><th scope="col">Lazygit <small>0.68.0</small></th></tr>
+            <tr><th scope="col">Median</th><th scope="col" class="pg">PrettyGit <small>1.0.1</small></th><th scope="col">Hunk <small>0.23.0</small></th><th scope="col">Lazygit <small>0.68.0</small></th></tr>
           </thead>
           <tbody>
-            <tr><th scope="row">Log startup</th><td class="pg">33.13 ms</td><td>209.18 ms</td><td>1242.90 ms</td></tr>
-            <tr><th scope="row">Log RSS</th><td class="pg">2.19 MiB</td><td>113.70 MiB</td><td>26.34 MiB</td></tr>
-            <tr><th scope="row">Move one commit</th><td class="pg">0.62 ms</td><td>23.02 ms</td><td>3.93 ms</td></tr>
-            <tr><th scope="row">Confirm search</th><td class="pg">3.69 ms</td><td>19.41 ms</td><td>7.70 ms</td></tr>
-            <tr><th scope="row">Unified diff startup</th><td class="pg">34.90 ms</td><td>1025.18 ms</td><td>1130.64 ms</td></tr>
-            <tr><th scope="row">Split diff startup</th><td class="pg">38.14 ms</td><td>1015.61 ms</td><td>N/A</td></tr>
-            <tr><th scope="row">Show commit subject</th><td class="pg">31.52 ms</td><td>1053.54 ms</td><td>1212.28 ms</td></tr>
+            <tr><th scope="row">Log startup</th><td class="pg">32.13 ms</td><td>209.18 ms</td><td>1242.90 ms</td></tr>
+            <tr><th scope="row">Log RSS</th><td class="pg">2.22 MiB</td><td>113.70 MiB</td><td>26.34 MiB</td></tr>
+            <tr><th scope="row">Move one commit</th><td class="pg">0.86 ms</td><td>23.02 ms</td><td>3.93 ms</td></tr>
+            <tr><th scope="row">Confirm search</th><td class="pg">4.97 ms</td><td>19.41 ms</td><td>7.70 ms</td></tr>
+            <tr><th scope="row">Unified diff startup</th><td class="pg">35.54 ms</td><td>1025.18 ms</td><td>1130.64 ms</td></tr>
+            <tr><th scope="row">Split diff startup</th><td class="pg">39.51 ms</td><td>1015.61 ms</td><td>N/A</td></tr>
+            <tr><th scope="row">Show commit subject</th><td class="pg">32.94 ms</td><td>1053.54 ms</td><td>1212.28 ms</td></tr>
           </tbody>
         </table>
         <p>20 runs per tool after three warm-ups, with 620 commits and a 1,000-hunk diff.
           Startup measures time to expected terminal content. RSS covers only the native viewer.
-          PrettyGit medians come from the v0.9.4 milestone suite, where search includes
+          PrettyGit medians come from the v1.0 release-candidate suite (measured 2026-12-20, macOS arm64), where search includes
           typing the query and ends on the search status; Hunk and Lazygit keep their
           medians from the earlier cross-tool run, timed from Enter to the match.
           Lazygit has no built-in side-by-side diff view and no <code>show</code> subcommand. We measured the commit subject in its log view.
-          <a href="https://github.com/jonathanobino/prettygit/blob/main/BENCHMARKS.md#prettygit-vs-hunk-and-lazygit">Full results and methodology ↗</a>
+          <a href="https://github.com/jonathanobino/prettygit/blob/main/BENCHMARKS.md#v10-release-candidate">Full results and methodology ↗</a>
         </p>
       </div>
     </section>
     <section class="wrap split" id="install">
       <div>
         <h2>Install PrettyGit</h2>
-        <p>You’ll need curl, Git, GNU Make, a C17 compiler and ncurses development headers.</p>
+        <p>The one-line installer downloads the latest verified release binary for macOS arm64 and Linux x86_64 (including Arch Linux); no compiler is needed for that path.</p>
         <ul>
-          <li><strong>macOS</strong> · Install Apple’s Command Line Tools with <code>xcode-select --install</code>.</li>
-          <li><strong>Linux</strong> · Install your distribution’s ncurses development package. Terminal validation is still in progress.</li>
+          <li><strong>One-line install</strong> · Needs <code>curl</code> and <code>tar</code>, plus the system ncurses library. Checks the SHA-256 checksum from <code>SHA256SUMS</code> before installing.</li>
+          <li><strong>From source</strong> · Needs Git, GNU Make, a C17 compiler and ncurses development headers: Apple Command Line Tools (<code>xcode-select --install</code>) on macOS, or your distribution’s ncurses development package on Linux.</li>
         </ul>
         <a href="https://github.com/jonathanobino/prettygit#quick-start">Build from source or customize the install ↗</a>
       </div>
       <div>
-        <p>The <a href="https://github.com/jonathanobino/prettygit/blob/main/install.sh">installer</a> builds <code>main</code> in a temporary directory and installs PrettyGit in <code>~/.local/bin</code> by default. Run it again to update.</p>
+        <p>The <a href="https://github.com/jonathanobino/prettygit/blob/main/install.sh">installer</a> downloads the latest verified release binary for macOS arm64 or Linux x86_64 (including Arch Linux), checks its SHA-256 checksum and installs PrettyGit in <code>~/.local/bin</code> by default. On unsupported platforms it falls back to building from source. Run it again to update.</p>
         <div class="shell">
           <div>$ Shell <button hidden class="copy" aria-live="polite">Copy command</button></div>
           <pre><code>curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/install.sh | sh</code></pre>

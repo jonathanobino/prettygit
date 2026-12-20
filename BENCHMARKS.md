@@ -12,9 +12,9 @@ startup popups and update checks.
 
 [Raw samples](benchmarks/lazygit-v0.68.0.json) · [Comparison script](benchmarks/compare.py)
 
-The benchmark table on the site shows PrettyGit 0.9.4 medians from the
-[milestone suite](#milestone-comparison); the full cross-tool table below
-remains the published run against PrettyGit 0.8.0.
+The benchmark table on the site shows PrettyGit 1.0.1 medians from the
+[v1.0 release-candidate suite](#v10-release-candidate); the full cross-tool
+table below remains the published run against PrettyGit 0.8.0.
 
 | Measure | PrettyGit median | P95 | IQR | Hunk median | P95 | IQR | Lazygit median | P95 | IQR |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

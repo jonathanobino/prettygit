@@ -142,7 +142,7 @@ Acceptance criteria:
 
 ## v1.0 — First stable release
 
-In development. Verify the release candidate on macOS and Linux before distributing native builds.
+Released in v1.0.0; current patch v1.0.1.
 
 Acceptance criteria:
 - [x] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
