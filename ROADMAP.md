@@ -145,11 +145,11 @@ Acceptance criteria:
 In development. Verify the release candidate on macOS and Linux before distributing native builds.
 
 Acceptance criteria:
-- [ ] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
-- [ ] Run sanitizer checks and representative benchmarks on the release candidate and document the results.
-- [ ] Validate Ghostty on macOS and at least one Linux terminal, including Unicode, mouse, resize, error handling and terminal restoration.
-- [ ] Document memory limits, measurements, dependencies, supported Git versions and options, and known limitations. Record the rationale for any accepted deviations from performance or memory targets.
-- [ ] Resolve all known high-severity memory safety and repository mutation defects in supported workflows.
+- [x] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
+- [x] Run sanitizer checks and representative benchmarks on the release candidate and document the results.
+- [x] Validate Ghostty on macOS and at least one Linux terminal, including Unicode, mouse, resize, error handling and terminal restoration.
+- [x] Document memory limits, measurements, dependencies, supported Git versions and options, and known limitations. Record the rationale for any accepted deviations from performance or memory targets.
+- [x] Resolve all known high-severity memory safety and repository mutation defects in supported workflows.
 - [ ] Publish native release archives with checksums and install and uninstall instructions. Provide a Homebrew formula where practical.
 
 ## v1.1 — Git pager integration

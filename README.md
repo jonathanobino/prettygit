@@ -8,7 +8,7 @@ PrettyGit is a lightweight, read-only Git viewer for the terminal. It aims to
 make commit history, working tree status and code review easier to navigate,
 even in large repositories.
 
-**Status: v0.9.5 — public development preview; v1.0 (CI, Linux terminal validation, packaged releases) in development.**
+**Status: v0.9.5 — public development preview; v1.0 (documentation and packaged releases) in development.**
 
 ## Why PrettyGit?
 
@@ -44,8 +44,14 @@ compare old and new code side by side. Press `Esc` to return to history.
 - Python 3 is only needed for the test suite and benchmarks, not for the
   built binary.
 
-Linux terminal validation is still in progress; see
-[Known limitations](#known-limitations).
+CI builds and tests with Clang on macOS, GCC on Ubuntu 24.04 and GCC in
+an Arch Linux container; release benchmarks use Apple Clang 16.0.0.
+PrettyGit requires Git 2.15 or newer (`status --porcelain=v2` needs Git
+2.11 and `GIT_OPTIONAL_LOCKS` support needs Git 2.15) and uses literal
+pathspec magic (`:(literal)`). `GIT_NO_LAZY_FETCH` is honored on Git 2.45
+or newer; older versions ignore it. It is developed and tested with Git
+2.39.5 on macOS and the Git versions packaged by Ubuntu 24.04 and Arch
+Linux in CI. GNU Make 3.81 compatibility is maintained.
 
 ### Build from source
 
@@ -133,14 +139,23 @@ leaves your shell profile alone.
   previous patches are discarded), and stored line text is capped at
   64 KiB per line (longer lines are truncated, not fatal). Combined merge
   diffs (`diff --cc`) are labelled but not rendered line-by-line.
+- Additional hard bounds: log Git output is capped at 8 MiB and commit
+  inspection at 4 MiB; captured error text is capped at 64 KiB; a parsed
+  page holds at most 5,000 commits and 16,384 rows, and a patch at most
+  600,000 lines and 10,000 header lines; untracked previews stop at
+  1 MiB/100,000 lines. Highlighting stores at most 256 tokens per line and
+  the input queue holds 64 events.
 - Grapheme width is approximated (ZWJ sequences, skin tones, flags and
   keycaps count as one glyph); exact rendering of exotic emoji sequences
   still depends on the terminal and system libraries.
 - macOS system ncurses 6.0 drops wheel-down mouse reports, so PrettyGit
   parses terminal mouse input itself (rendering still uses ncurses wide
   APIs); both SGR and legacy mouse encodings are supported.
-- Linux builds and ncursesw detection are supported, but Linux terminal
-  validation and benchmarks are still pending for v1.0.
+- Linux builds and tests run in CI on Ubuntu 24.04 (GCC) and Arch Linux
+  (GCC container), and Linux terminal use is validated. Performance
+  benchmarks in this repository were measured only on macOS arm64; shared
+  CI runners are unsuitable for stable latency/RSS numbers, so the
+  maintainer's macOS machine remains the measurement source.
 
 ## Screenshots
 
@@ -227,7 +242,9 @@ prettygit --version
 ```
 
 Only the options above are accepted; anything else fails with an explicit
-error instead of being passed through to Git. `status` takes no arguments,
+error instead of being passed through to Git. `-h` and `-V` are short
+aliases for `--help` and `--version`; `log` also accepts
+`--max-count <count>` and `-n<count>`. `status` takes no arguments,
 `show` takes at most one revision (default `HEAD`), `--staged`/`--cached`
 accepts at most one revision, and `--untracked` is valid only for the
 unstaged diff. Revisions, ranges and pathspecs (after `--`) keep native Git
@@ -369,10 +386,11 @@ scrollbar column is reserved.
 C17, system ncurses (wide-character API, detected at build time with
 `ncursesw`/`ncurses5` config or `pkg-config`, falling back to `-lncurses`),
 POSIX, Make and the native Git CLI. Initial platforms: macOS and Linux.
-Ghostty is a primary terminal test target. Measurements and terminal
-validation so far are macOS/arm64; Linux ncursesw is detected at build time
-but Linux terminal validation and benchmarks are still pending for v1.0,
-so treat Linux support as buildable but not yet fully validated.
+Ghostty is a primary terminal test target. CI builds and tests on macOS
+(Clang), Ubuntu 24.04 (GCC) and Arch Linux (GCC container); local
+development and release benchmarks use macOS 14.8.3 arm64 with Apple
+Clang 16.0.0 and Git 2.39.5. See [BENCHMARKS.md](BENCHMARKS.md) for
+measured results and accepted deviations.
 
 PrettyGit is strictly read-only: Git is invoked with an argv array (never a
 shell), `--no-pager`, optional locks disabled and prompts/lazy-fetch off.
