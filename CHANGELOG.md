@@ -4,6 +4,12 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## v1.0.1 — macOS deployment target fix
+
+- Build the macOS release archive for macOS 14 or newer. The v1.0.0
+  archive was built for macOS 26 by the CI runner's default deployment
+  target and did not launch on earlier macOS versions.
+
 ## v1.0.0 — First stable release
 
 - Publish native release archives for macOS arm64, Linux x86_64 (Ubuntu
