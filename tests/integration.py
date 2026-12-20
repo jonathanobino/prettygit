@@ -1772,8 +1772,8 @@ def test_continuous_nav(root):
               "scrolling past the end moves to the next file")
         session.output = b""
         session.send("\x1b[F")  # End: last file, bottom
-        check(session.read_until("changed") and
-              b"nested changed" in re.sub(rb"\x1b(?:\(B|\[[0-9;]*m)", b"", session.output),
+        check(session.read_until("nested changed", plain=True, timeout=10) and
+              b"nested changed" in without_styles(session.output),
               "End goes to the bottom of the last file")
         session.output = b""
         session.send("\x1b[H")  # Home: first file, top
