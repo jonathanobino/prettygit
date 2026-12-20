@@ -126,6 +126,7 @@ int pg_diff_parse_options(int argc, char **argv, int start_index,
         if (strcmp(arg, "--") == 0) {
             pathspec_mode = 1;
         } else if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
+            pg_diff_options_free(options);
             return 1;
         } else if (strcmp(arg, "--staged") == 0 ||
                    strcmp(arg, "--cached") == 0) {

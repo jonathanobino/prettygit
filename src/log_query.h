@@ -28,7 +28,9 @@ typedef struct {
 } PgLogOptions;
 
 /* Parse argv[start_index..argc). Returns 0 on success, 1 when --help/-h was
- * given, -1 on error (*error_out is a newly allocated message or NULL). */
+ * given, -1 on error (*error_out is a newly allocated message or NULL). On
+ * non-zero return options is freed and reinitialized (freeing again is
+ * harmless); only success transfers ownership to the caller. */
 int pg_log_parse_options(int argc, char **argv, int start_index,
                          PgLogOptions *options, char **error_out);
 void pg_log_options_init(PgLogOptions *options);

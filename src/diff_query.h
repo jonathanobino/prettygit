@@ -33,7 +33,9 @@ typedef struct {
 } PgDiffOptions;
 
 /* Parse argv[start_index..argc). Returns 0, 1 for --help, -1 on error
- * (*error_out newly allocated or NULL). */
+ * (*error_out newly allocated or NULL). On non-zero return options is freed
+ * and reinitialized (freeing again is harmless); only success transfers
+ * ownership to the caller. */
 int pg_diff_parse_options(int argc, char **argv, int start_index,
                           PgDiffOptions *options, char **error_out);
 void pg_diff_options_init(PgDiffOptions *options);

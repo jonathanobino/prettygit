@@ -104,6 +104,7 @@ int pg_log_parse_options(int argc, char **argv, int start_index,
         if (strcmp(arg, "--") == 0) {
             pathspec_mode = 1;
         } else if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
+            pg_log_options_free(options);
             return 1;
         } else if (strcmp(arg, "--graph") == 0) {
             options->graph = 1;
