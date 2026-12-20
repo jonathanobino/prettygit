@@ -70,6 +70,131 @@ python3 benchmarks/compare.py /path/to/native/hunk /path/to/lazygit /tmp/compari
 - Status, separate graph and day toggles, and highlighting disabled are
   omitted because the CLIs lack matching controls for those tests.
 
+## v1.0 release candidate
+
+Measured 2026-12-20 on Apple M1, macOS 14.8.3 (23.6.0), arm64 with the
+[shared protocol](#shared-protocol). `history.py --candidate HEAD` measured
+the release candidate at `e01509e5ebf3ade015467a470dd9d619a93808f1` in the
+same run as historical tags; it selected `v0.9.5` as the newest v0.9 patch
+release. The `v0.9.4` column in [Milestone comparison](#milestone-comparison)
+comes from an earlier run, so compare across columns only within one run.
+
+| Item | Value |
+| --- | --- |
+| Machine / OS | Apple M1, macOS 14.8.3 (23.6.0), arm64 |
+| Compiler / flags | Apple Clang 16.0.0 (clang-1600.0.26.6), `-std=c17 -O2 -g -Wall -Wextra` (`make release`, stripped) |
+| Make / Git | GNU Make 3.81, Git 2.39.5 (Apple Git-154) |
+| Candidate | HEAD `e01509e5ebf3ade015467a470dd9d619a93808f1`, binary 193,096 bytes |
+| Method | `python3 benchmarks/history.py --candidate HEAD <json>`, 3 warm-ups + 20 measured rounds alternating forward/reverse, no parallel test suite |
+
+### Candidate results and within-run comparison
+
+All values come from the single run above. P95 is the 19th sorted sample
+and IQR uses inclusive quartiles. The candidate adds only CI, test,
+documentation and help-path cleanup changes on top of `v0.9.5`, and its
+sizes and latencies remain within run-to-run variation of `v0.9.5`; no
+regression appeared.
+
+| Measure | v0.9.5 median | Candidate median | Candidate P95 | Candidate IQR | Median change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Binary (bytes) | 193096 | 193096 | — | — | 0 |
+| Log startup (ms) | 32.91 | 32.13 | 33.39 | 2.20 | -0.78 |
+| Log RSS (MiB) | 2.23 | 2.22 | 2.36 | 0.05 | -0.02 |
+| Idle CPU (%) | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| Log `j` (ms) | 0.88 | 0.86 | 0.99 | 0.20 | -0.02 |
+| Disable grouping (ms) | 0.78 | 0.78 | 0.83 | 0.04 | 0.00 |
+| Local search (ms) | 4.92 | 4.97 | 6.11 | 0.66 | +0.05 |
+| End across pages (ms) | 51.38 | 51.48 | 52.39 | 1.63 | +0.10 |
+| Graph startup (ms) | 44.90 | 45.16 | 45.80 | 0.81 | +0.26 |
+| Graph RSS (MiB) | 2.27 | 2.27 | 2.34 | 0.02 | 0.00 |
+| Graph `j` (ms) | 0.32 | 0.32 | 0.34 | 0.01 | 0.00 |
+| Status startup (ms) | 15.68 | 15.81 | 16.17 | 0.31 | +0.13 |
+| Status RSS (MiB) | 2.20 | 2.20 | 2.25 | 0.23 | 0.00 |
+| Unified startup (ms) | 35.34 | 35.54 | 36.33 | 0.58 | +0.20 |
+| Unified RSS (MiB) | 2.94 | 2.95 | 3.09 | 0.05 | +0.02 |
+| Unified PageUp (ms) | 0.52 | 0.50 | 0.55 | 0.04 | -0.02 |
+| Unified startup, syntax off (ms) | 38.64 | 38.77 | 39.55 | 0.75 | +0.14 |
+| Unified RSS, syntax off (MiB) | 2.97 | 2.95 | 3.11 | 0.07 | -0.02 |
+| Unified PageUp, syntax off (ms) | 0.46 | 0.46 | 0.49 | 0.03 | 0.00 |
+| Side-by-side startup (ms) | 38.99 | 39.51 | 41.73 | 1.19 | +0.52 |
+| Side-by-side RSS (MiB) | 3.10 | 3.11 | 3.17 | 0.02 | +0.01 |
+| Side-by-side PageUp (ms) | 0.69 | 0.69 | 0.73 | 0.03 | 0.00 |
+| Inspector startup (ms) | 32.84 | 32.94 | 33.55 | 0.84 | +0.10 |
+| Inspector RSS (MiB) | 3.15 | 3.09 | 3.27 | 0.11 | -0.05 |
+
+The equivalent Git first-page query peaked at 5.50 MiB median (P95 5.70,
+IQR 0.23).
+
+### SPEC §10 targets
+
+| Target | SPEC §10 | Candidate median | Verdict |
+| --- | --- | --- | --- |
+| Stripped binary | < 1 MiB | 193,096 bytes (0.184 MiB) | PASS |
+| First usable log frame | < 100 ms | 32.13 ms (P95 33.39) | PASS |
+| All measured startups | < 100 ms | graph 45.16, status 15.81, unified 35.54, side-by-side 39.51, inspector 32.94 ms | PASS |
+| Log viewer RSS, 500 commits | < 10 MiB | 2.22 MiB (P95 2.36) | PASS |
+| Typical diff viewer RSS | < 30 MiB | unified 2.95, syntax off 2.95, side-by-side 3.11, inspector 3.09 MiB | PASS |
+| Redraw and local navigation | < 16 ms | log `j` 0.86, unified PageUp 0.50, side-by-side PageUp 0.69 ms (all P95 <= 0.99) | PASS |
+| Idle CPU | near 0% | 0.00% over 250 ms | PASS |
+| Sanitizer findings and leaks | 0 | 0 local ASan/UBSan; 0 in Linux CI with LeakSanitizer | PASS |
+
+### Accepted deviations and limits
+
+No SPEC §10 performance, memory or sanitizer target is unmet on the
+measured macOS arm64 platform; every verdict above is PASS. The accepted
+deviations and measurement limits are:
+
+- **Benchmarks are macOS arm64 only.** Shared CI runners are unsuitable
+  for stable latency/RSS figures, so the maintainer's machine is the
+  measurement source; Linux CI covers builds, tests and sanitizers.
+- **Active patch retention, not a multi-patch cache.** Only the selected
+  file's patch is retained (up to 16 MiB) and it is discarded when
+  switching files, rather than keeping a shared 16 MiB cache of several
+  patches. This matches on-demand single-file loading and keeps RSS low;
+  revisiting a file reloads it.
+- **Bounded log window.** The log loads 500 commits per page and retains a
+  4-page (2,000-commit) sliding window, evicting the opposite side; search
+  covers only retained commits. This matches SPEC §5's bounded-window
+  allowance without loading all history.
+- **Explicit capture and line bounds.** Git captures are capped at 8 MiB
+  (log), 16 MiB (status/diff metadata), 4 MiB (inspection) and 1 MiB
+  (untracked preview); stored patch lines are clipped at 64 KiB and a
+  patch holds at most 600,000 lines and 10,000 header lines. Over-limit
+  inputs show an error or bounded truncated view instead of growing
+  memory without limit.
+- **Separate RSS samples, no process-tree peak.** Viewer and Git
+  subprocess RSS are measured separately; the Git child exits before the
+  first frame renders, so a combined process-tree peak is not reported.
+
+### Sanitizers
+
+- Local macOS arm64, `make sanitize` at `e01509e`: ASan/UBSan unit suite
+  and `PG_QUICK=1` smoke integration passed with 47 smoke checks, 0
+  failures and no sanitizer findings. LeakSanitizer is disabled on macOS
+  by the Makefile.
+- GitHub Actions Linux `sanitize` job at `e01509e` (GCC,
+  ASan/UBSan plus LeakSanitizer with `detect_leaks=1`): passed with no
+  leaks or sanitizer findings, confirmed green on the remote run.
+
+Defect audit (2026-12-20, candidate `e01509e`): the GitHub issues query
+returned 0 issues or pull requests; README, SPEC, CHANGELOG and benchmark
+limitations classify only performance, rendering, compatibility and
+future-feature items; no open high-severity memory-safety or
+repository-mutation defects were found. Every Git invocation uses
+argv-based `posix_spawnp` for read-only commands (`log`, `rev-list`,
+`status`, `diff`/`diff-tree`, `ls-files`, `show`, `rev-parse`,
+`symbolic-ref`) with `--no-pager`, `GIT_OPTIONAL_LOCKS=0`, prompt and
+lazy-fetch disabling; there is no shell execution and no write inside the
+inspected repository (preview `fopen` is read-only; clipboard helpers
+only receive stdin). Audit verdict: criterion satisfied for `e01509e`.
+
+Reproduce with a new output filename:
+
+```sh
+python3 benchmarks/history.py --candidate HEAD /tmp/prettygit-v1.0-rc.json
+python3 benchmarks/report.py /tmp/prettygit-v1.0-rc.json
+```
+
 ## Milestone comparison
 
 [Full tables with median, P95 and IQR](benchmarks/history-v0.9.md) ·
