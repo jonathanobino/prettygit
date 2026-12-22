@@ -1,6 +1,6 @@
 # PrettyGit — Specification
 
-Status: implementation contract, implemented through v1.0 (current patch v1.0.1; pager planned for v1.1). See ROADMAP.md for delivery order.
+Status: implementation contract, implemented through v1.0 (current patch v1.0.1). See ROADMAP.md for delivery order.
 
 ## 1. Product and scope
 
@@ -198,6 +198,6 @@ Use reproducible synthetic benchmarks from the first milestone: small repo, 500+
 
 GitHub Actions runs build and test checks on macOS, Ubuntu and Arch Linux, and native release archives with checksums are published from version tags. PrettyGit is released under the MIT License (see LICENSE).
 
-## 12. Native pager integration (planned for v1.1)
+## 12. Native pager integration (under consideration, not currently planned)
 
 Direct commands are the primary interface. An optional pager mode may integrate with `git log`, `git diff` and `git show`, but piped output does not reliably communicate original arguments, selected revision ranges or pathspecs. Do not infer the original query from formatted text. A stream-only pager may display/refresh only what it can faithfully support; repository-aware refresh and navigation require explicit context, e.g. a wrapper or documented direct invocation. `git status` should use the dedicated command or optional alias. Never silently install global Git configuration, intercept machine-readable Git output, or recurse into PrettyGit when invoking Git internally.

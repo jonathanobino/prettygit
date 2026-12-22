@@ -152,17 +152,39 @@ Acceptance criteria:
 - [x] Resolve all known high-severity memory safety and repository mutation defects in supported workflows.
 - [x] Publish native release archives with checksums and install and uninstall instructions.
 
-## v1.1 — Git pager integration
+## v1.1 — Live refresh
 
-Let users open human-readable Git output in PrettyGit. Keep direct commands as the primary interface.
+Keep the active view up to date as local files and Git state change.
 
 Acceptance criteria:
-- [ ] Define and document the input contract for optional pager integration with `git log`, `git diff` and `git show`. Keep `git status` on the dedicated command or alias.
-- [ ] Bound streamed input and expose only actions supported by the stream. Require explicit repository and query context for repository-aware navigation or refresh. Never infer Git arguments from formatted text.
-- [ ] Never silently install global Git configuration, intercept machine-readable Git output, or recurse into PrettyGit when invoking Git internally.
-- [ ] Test piped input, input limits, missing context and explicit refresh with revision ranges and pathspecs. Verify that quitting restores the terminal.
+- [ ] Add opt-in watch mode for log, status and diff. Coalesce local worktree, index and ref notifications. Refresh only the affected active view without polling or fetching.
+- [ ] Preserve selection and scroll position where possible. Invalidate stale results and cancel searches affected by a refresh.
+- [ ] Keep manual refresh (`r`) available even when filesystem notifications are unavailable. Document the fallback and how to enable watch mode.
+- [ ] Test bursts of changes, unrelated events, unavailable notifications and cleanup on exit on macOS and Linux.
 
-## v1.2 — Navigation and diff scrolling
+## v1.2 — Themes
+
+Let users pick a built-in color theme instead of only following the terminal palette.
+
+Acceptance criteria:
+- [ ] Ship three built-in themes: System, Catppuccin Latte and Catppuccin Mocha. System preserves the current behavior: follow the terminal background detected as light or dark, and react when it changes.
+- [ ] Derive the Catppuccin themes from the official Latte and Mocha palettes, applied consistently to selection, hashes and decorations, graph lanes, status letters, diff additions/deletions and inline emphasis, syntax tokens, hunk headers, missing rows, search matches, scrollbar and errors.
+- [ ] Let users choose the active theme, documented in help, without changing repository state. Keep meaning available without color alone, as today.
+- [ ] Degrade gracefully on terminals without truecolor or rewritable palette entries: fall back to the closest ANSI colors or the existing reduced-color behavior, keeping readable contrast in every view.
+- [ ] Test all three themes across log, status, diff in both layouts and the inspector, including resize, search highlighting and reduced-color terminals. Verify terminal restoration is unchanged.
+
+## v1.3 — Continuous diff scrolling
+
+Let scrolling flow from one file's patch into the next, in both directions, without stopping at file boundaries.
+
+Acceptance criteria:
+- [ ] Carry the unused scroll distance across the boundary: scrolling down past the last line opens the next file in file-list order and applies the remaining distance from its top; scrolling up opens the previous file and applies the remaining distance from its bottom. Fast wheel/trackpad bursts and page scrolling can cross several files in one gesture, without extra input at each boundary or lost momentum. Retain the existing single-line and hunk-jump crossing.
+- [ ] Apply the same behavior in unified and side-by-side layouts, in standalone diffs and the commit inspector. The active file and its scroll position in the sidebar follow the crossing; layout and sidebar visibility are preserved.
+- [ ] Stop cleanly at the first and last file, without wraparound. Cross empty, binary and mode-only patches without getting stuck.
+- [ ] Load only the requested file's patch when crossing, within existing memory and cache budgets. Cancel or discard stale loads when crossing continues or reverses quickly, and do not preload every patch or grow the cache without bound on repeated back-and-forth scrolling.
+- [ ] Test keyboard line/page scrolling, wheel/trackpad bursts, direction reversals mid-crossing, several consecutive short, empty and binary files, both layouts, standalone diff and inspector, plus resize and layout toggles. Compare redraw latency for sustained cross-file scrolling against within-file scrolling, and document the behavior in help and the README if keyboard semantics change.
+
+## v1.4 — Navigation and diff scrolling
 
 Make it easier to keep track of the current selection and read long patches.
 
@@ -174,7 +196,7 @@ Acceptance criteria:
 - [ ] Show a one-row horizontal scrollbar (dim ─ track, bold ─ thumb) only when the widest diff line exceeds the text viewport. Keep Left/Right scrolling available.
 - [ ] Test position indicators and scrollbar visibility across resize, sidebar toggles and both diff layouts. Preserve footer space for errors, prompts and status messages.
 
-## v1.3 — Cross-file diff search
+## v1.5 — Cross-file diff search
 
 Find individual matches across the current comparison in both standalone diffs and the commit inspector.
 
@@ -185,7 +207,7 @@ Acceptance criteria:
 - [ ] Show the current match and total in the footer (e.g. `3/27`). Indicate when the search is still running and the count is partial.
 - [ ] Document search scope and shortcuts in help and the README. Test cross-file navigation, repeated matches on one line, cancellation, no results and match visibility in both diff layouts.
 
-## v1.4 — Log customization
+## v1.6 — Log customization
 
 Let users choose how much history fits on screen and how refs and commit types appear.
 
@@ -195,12 +217,16 @@ Acceptance criteria:
 - [ ] Offer optional coloring for Conventional Commit types (`feat`, `fix`, `refactor`, `test`, `docs`, `chore`). Leave scopes, subjects and unrecognized prefixes unchanged.
 - [ ] Document the new toggles in help. Test both log layouts with keyboard and mouse, resize, search and paging. Check long refs, Unicode subjects and reduced-color terminals.
 
-## v1.5 — Live refresh
+## Under consideration — not currently planned
 
-Keep the active view up to date as local files and Git state change.
+Ideas kept for reference only; no milestone, version or schedule is assigned until revisited.
+
+### Git pager integration
+
+Let users open human-readable Git output in PrettyGit. Keep direct commands as the primary interface.
 
 Acceptance criteria:
-- [ ] Add opt-in watch mode for log, status and diff. Coalesce local worktree, index and ref notifications. Refresh only the affected active view without polling or fetching.
-- [ ] Preserve selection and scroll position where possible. Invalidate stale results and cancel searches affected by a refresh.
-- [ ] Keep manual refresh (`r`) available even when filesystem notifications are unavailable. Document the fallback and how to enable watch mode.
-- [ ] Test bursts of changes, unrelated events, unavailable notifications and cleanup on exit on macOS and Linux.
+- [ ] Define and document the input contract for optional pager integration with `git log`, `git diff` and `git show`. Keep `git status` on the dedicated command or alias.
+- [ ] Bound streamed input and expose only actions supported by the stream. Require explicit repository and query context for repository-aware navigation or refresh. Never infer Git arguments from formatted text.
+- [ ] Never silently install global Git configuration, intercept machine-readable Git output, or recurse into PrettyGit when invoking Git internally.
+- [ ] Test piped input, input limits, missing context and explicit refresh with revision ranges and pathspecs. Verify that quitting restores the terminal.
