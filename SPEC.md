@@ -1,6 +1,6 @@
 # PrettyGit — Specification
 
-Status: implementation contract, implemented through v1.2 (current release v1.2.0). See ROADMAP.md for delivery order.
+Status: implementation contract, implemented through v1.2 (current release v1.2.1). See ROADMAP.md for delivery order.
 
 ## 1. Product and scope
 
