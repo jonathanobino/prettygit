@@ -12,8 +12,8 @@ startup popups and update checks.
 
 [Raw samples](benchmarks/lazygit-v0.68.0.json) · [Comparison script](benchmarks/compare.py)
 
-The benchmark table on the site shows PrettyGit 1.0.1 medians from the
-[v1.0 release-candidate suite](#v10-release-candidate); the full cross-tool
+The benchmark table on the site shows PrettyGit 1.2.0 medians from the
+[v1.2 history-suite run](#v12-hierarchical-file-tree); the full cross-tool
 table below remains the published run against PrettyGit 0.8.0.
 
 | Measure | PrettyGit median | P95 | IQR | Hunk median | P95 | IQR | Lazygit median | P95 | IQR |
@@ -296,6 +296,18 @@ one-line review fix to the row-reservation failure path, the unit
 suite (823 checks) and the targeted diff integration tests (73
 checks) were rerun with no failures. The full integration suite
 passed 513 checks before that fix.
+
+History-suite candidate run. The same release commit (`a34eb11`) was
+also measured with the shared protocol
+(`history.py --candidate a34eb11 --last 3`, 3 warm-ups + 20 measured
+rounds); `--last 3` is the smallest value that reaches the
+diff/inspector scenario gates for the candidate, and the
+v0.1.0–v0.3.0 baselines it also measures are incidental. Candidate
+medians: binary 227,720 bytes, log startup 32.79 ms, log RSS
+2.28 MiB, log `j` 0.97 ms, local search 6.31 ms, unified startup
+34.88 ms, side-by-side startup 36.09 ms, inspector startup 31.27 ms.
+These are the medians shown in the README and site comparison
+tables.
 
 Accepted deviations and limits:
 

@@ -219,24 +219,24 @@ Press `1`, `2` or `3` to switch between views.
 Medians from 20 runs per tool on macOS arm64 after three warm-ups.
 All three used the same 620-commit repository and 1,000-hunk diff.
 
-| Measure | PrettyGit 1.0.1 | Hunk 0.23.0 | Lazygit 0.68.0 |
+| Measure | PrettyGit 1.2.0 | Hunk 0.23.0 | Lazygit 0.68.0 |
 | --- | ---: | ---: | ---: |
-| Log startup | 32.13 ms | 209.18 ms | 1242.90 ms |
-| Log RSS | 2.22 MiB | 113.70 MiB | 26.34 MiB |
-| Move one commit | 0.86 ms | 23.02 ms | 3.93 ms |
-| Confirm search | 4.97 ms | 19.41 ms | 7.70 ms |
-| Unified diff startup | 35.54 ms | 1025.18 ms | 1130.64 ms |
-| Split diff startup | 39.51 ms | 1015.61 ms | N/A |
-| Show commit subject | 32.94 ms | 1053.54 ms | 1212.28 ms |
+| Log startup | 32.79 ms | 209.18 ms | 1242.90 ms |
+| Log RSS | 2.28 MiB | 113.70 MiB | 26.34 MiB |
+| Move one commit | 0.97 ms | 23.02 ms | 3.93 ms |
+| Confirm search | 6.31 ms | 19.41 ms | 7.70 ms |
+| Unified diff startup | 34.88 ms | 1025.18 ms | 1130.64 ms |
+| Split diff startup | 36.09 ms | 1015.61 ms | N/A |
+| Show commit subject | 31.27 ms | 1053.54 ms | 1212.28 ms |
 
 Startup measures time to expected content in a pseudo-terminal. RSS covers
-only the native viewer. PrettyGit medians come from the v1.0 release-candidate
-suite (measured 2026-12-20, macOS arm64), where search includes typing the
-query and ends on the search status; Hunk and Lazygit keep their medians from
-the earlier cross-tool run, timed from Enter to the match. Lazygit has no
-built-in side-by-side diff view and no `show` subcommand; its log view was
-used for the commit-subject measurement.
-[Full results, limitations and raw data](BENCHMARKS.md#v10-release-candidate)
+only the native viewer. PrettyGit medians come from the v1.2.0 release
+candidate measured with the shared protocol (2026-12-23, macOS arm64), where
+search includes typing the query and ends on the search status; Hunk and
+Lazygit keep their medians from the earlier cross-tool run, timed from
+Enter to the match. Lazygit has no built-in side-by-side diff view and no
+`show` subcommand; its log view was used for the commit-subject measurement.
+[Full results, limitations and raw data](BENCHMARKS.md#v12-hierarchical-file-tree)
 
 ## Usage
 
