@@ -12,6 +12,7 @@ Environment:
   PRETTYGIT_BIN=...   binary path override (otherwise argv[1] or ./prettygit)
 """
 
+import atexit
 import fcntl
 import hashlib
 import os
@@ -50,6 +51,16 @@ def source_version():
 
 VERSION = source_version()
 
+# Isolate HOME and XDG_CONFIG_HOME by default so machine-local Git or
+# PrettyGit config cannot make the suite nondeterministic. Tests that need
+# specific values override them (None removes a variable).
+ISOLATED_ENV_ROOT = tempfile.mkdtemp(prefix="prettygit-env-")
+ISOLATED_HOME = os.path.join(ISOLATED_ENV_ROOT, "home")
+ISOLATED_XDG = os.path.join(ISOLATED_ENV_ROOT, "xdg")
+os.makedirs(ISOLATED_HOME, exist_ok=True)
+os.makedirs(ISOLATED_XDG, exist_ok=True)
+atexit.register(shutil.rmtree, ISOLATED_ENV_ROOT, True)
+
 FAILURES = []
 CHECKS = 0
 
@@ -66,6 +77,8 @@ def check(condition, label):
 
 def base_env(extra=None):
     env = dict(os.environ)
+    env["HOME"] = ISOLATED_HOME
+    env["XDG_CONFIG_HOME"] = ISOLATED_XDG
     env.update(
         {
             "GIT_AUTHOR_NAME": "Alex Tester",
@@ -76,8 +89,11 @@ def base_env(extra=None):
             "LANG": "en_US.UTF-8",
         }
     )
-    if extra:
-        env.update(extra)
+    for key, value in (extra or {}).items():
+        if value is None:
+            env.pop(key, None)
+        else:
+            env[key] = value
     return env
 
 
@@ -3396,6 +3412,345 @@ def test_watch_extras(root):
         session.close()
 
 
+def config_env(root, name):
+    base = os.path.join(root, "config-" + name)
+    home = os.path.join(base, "home")
+    xdg = os.path.join(base, "xdg")
+    os.makedirs(home, exist_ok=True)
+    os.makedirs(xdg, exist_ok=True)
+    return home, xdg
+
+
+def write_config(xdg, text):
+    path = os.path.join(xdg, "prettygit", "config")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(text)
+    return path
+
+
+def test_config_smoke(root):
+    repo = make_repo(os.path.join(root, "config-smoke-repo"))
+    newest_date = local_date(1700000000 + 18900)
+    home, xdg = config_env(root, "smoke")
+    malformed = "[log]\ngroup_by_day = maybe\nunknown_key = true\n"
+    write_config(xdg, malformed)
+    env = {"HOME": home, "XDG_CONFIG_HOME": xdg}
+
+    result = plain_run(["--help"], repo, env_extra=env)
+    check(result.returncode == 0 and result.stderr == b"",
+          "help stays clean with malformed config")
+    result = plain_run(["--version"], repo, env_extra=env)
+    check(result.returncode == 0 and result.stderr == b"",
+          "version stays clean with malformed config")
+
+    session = PtySession([], repo, cols=200, lines=24, env_extra=env)
+    try:
+        check(session.read_until("config: line 2", plain=True),
+              "malformed config is reported in the footer notice")
+        check(session.read_until("unknown key", plain=True),
+              "config warning includes subsequent malformed lines")
+        check(session.read_until(newest_date),
+              "malformed config keeps default day grouping")
+        rc = session.quit()
+        check(rc == 0, "malformed config session exits cleanly")
+    finally:
+        session.close()
+
+    write_config(xdg, "[log]\ngroup_by_day = false\n")
+    session = PtySession([], repo, env_extra=env)
+    try:
+        check(session.read_until("add src/code.txt"), "config log loads")
+        session.drain(0.6)
+        check(DATE_RE.search(session.output) is None,
+              "config group_by_day=false starts without date headers")
+        session.send("q")
+        check(session.wait_exit() == 0, "group_by_day config exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["log", "--group-by-day"], repo, env_extra=env)
+    try:
+        check(session.read_until(newest_date),
+              "CLI --group-by-day overrides config group_by_day=false")
+        session.send("q")
+        check(session.wait_exit() == 0, "override session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_config(root):
+    repo = make_repo(os.path.join(root, "config-repo"))
+    newest_date = local_date(1700000000 + 18900)
+
+    # Config defaults and complementary CLI overrides.
+    home, xdg = config_env(root, "defaults")
+    write_config(xdg, "[log]\ngraph = true\ngroup_by_day = false\n")
+    env = {"HOME": home, "XDG_CONFIG_HOME": xdg}
+    session = PtySession([], repo, env_extra=env)
+    try:
+        check(session.read_until("merge feature branch"), "config graph log loads")
+        session.drain(0.6)
+        check(b"*" in session.output or "\u25cf".encode() in session.output,
+              "config graph=true shows graph indicators")
+        check(DATE_RE.search(session.output) is None,
+              "config group_by_day=false hides day headers")
+        rc = session.quit()
+        check(rc == 0, "config defaults session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["log", "--group-by-day", "--no-graph"], repo,
+                         env_extra=env)
+    try:
+        check(session.read_until(newest_date),
+              "CLI --group-by-day overrides config false")
+        session.drain(0.5)
+        check(b"*" not in session.output and
+              "\u25cf".encode() not in session.output,
+              "CLI --no-graph overrides config graph=true")
+        rc = session.quit()
+        check(rc == 0, "config CLI override session exits cleanly")
+    finally:
+        session.close()
+
+    # XDG_CONFIG_HOME set, unset, empty and relative; HOME fallback.
+    home, xdg = config_env(root, "xdg")
+    write_config(xdg, "[log]\ngraph = true\n")
+    write_config(os.path.join(home, ".config"), "[log]\ngroup_by_day = false\n")
+    absolute_env = {"HOME": home, "XDG_CONFIG_HOME": xdg}
+    session = PtySession([], repo, env_extra=absolute_env)
+    try:
+        check(session.read_until("merge feature branch"),
+              "absolute XDG config session loads")
+        session.drain(0.6)
+        check(b"*" in session.output or "\u25cf".encode() in session.output,
+              "absolute XDG_CONFIG_HOME config is used")
+        check(newest_date.encode() in session.output,
+              "HOME fallback config is ignored when XDG is valid")
+        rc = session.quit()
+        check(rc == 0, "absolute XDG session exits cleanly")
+    finally:
+        session.close()
+
+    for label, xdg_value in [
+        ("empty", ""),
+        ("relative", "relative/xdg"),
+        ("unset", None),
+    ]:
+        fallback_env = {"HOME": home, "XDG_CONFIG_HOME": xdg_value}
+        session = PtySession([], repo, env_extra=fallback_env)
+        try:
+            check(session.read_until("merge feature branch"),
+                  "XDG %s fallback session loads" % label)
+            session.drain(0.6)
+            check(DATE_RE.search(session.output) is None,
+                  "XDG %s falls back to HOME/.config" % label)
+            check(b"*" not in session.output and
+                  "\u25cf".encode() not in session.output,
+                  "XDG %s ignores XDG config" % label)
+            rc = session.quit()
+            check(rc == 0, "XDG %s session exits cleanly" % label)
+        finally:
+            session.close()
+
+    # Malformed file: warning notice, defaults intact, app still starts.
+    home, xdg = config_env(root, "malformed")
+    write_config(xdg, "[log]\ngroup_by_day = maybe\nunknown_key = true\n")
+    malformed_env = {"HOME": home, "XDG_CONFIG_HOME": xdg}
+    session = PtySession([], repo, cols=200, lines=24,
+                         env_extra=malformed_env)
+    try:
+        check(session.read_until("config: line 2", plain=True),
+              "malformed config warning names the line")
+        check(session.read_until("invalid value", plain=True),
+              "malformed bool warning is visible")
+        check(session.read_until("unknown key", plain=True),
+              "unknown key warning is visible")
+        check(session.read_until(newest_date),
+              "malformed config keeps default day headers")
+        rc = session.quit()
+        check(rc == 0, "malformed config still starts and exits cleanly")
+    finally:
+        session.close()
+
+    # Missing file: normal start, no config warning.
+    home, xdg = config_env(root, "missing")
+    missing_env = {"HOME": home, "XDG_CONFIG_HOME": xdg}
+    session = PtySession([], repo, env_extra=missing_env)
+    try:
+        check(session.read_until(newest_date),
+              "missing config uses defaults with day headers")
+        session.drain(0.4)
+        check(b"config:" not in session.output,
+              "missing config produces no warning")
+        rc = session.quit()
+        check(rc == 0, "missing config session exits cleanly")
+    finally:
+        session.close()
+
+    # Editing mid-session is ignored (read once at startup).
+    home, xdg = config_env(root, "edit")
+    write_config(xdg, "[log]\ngroup_by_day = false\n")
+    edit_env = {"HOME": home, "XDG_CONFIG_HOME": xdg}
+    session = PtySession([], repo, env_extra=edit_env)
+    try:
+        check(session.read_until("add src/code.txt"), "edit session loads")
+        session.drain(0.5)
+        check(DATE_RE.search(session.output) is None,
+              "edit session starts with config false")
+        write_config(xdg, "[log]\ngroup_by_day = true\ngraph = true\n")
+        session.output = b""
+        session.send("r")
+        check(session.read_until("Refreshed"), "edit session refreshes")
+        session.drain(0.5)
+        check(DATE_RE.search(session.output) is None and
+              b"*" not in session.output and
+              "\u25cf".encode() not in session.output,
+              "mid-session config edits are ignored after r")
+        rc = session.quit()
+        check(rc == 0, "edit session exits cleanly")
+    finally:
+        session.close()
+
+    # Help/version and subcommand help stay clean with malformed config.
+    home, xdg = config_env(root, "help")
+    write_config(xdg, "[log]\ngroup_by_day = nope\n")
+    help_env = {"HOME": home, "XDG_CONFIG_HOME": xdg}
+    result = plain_run(["--help"], repo, env_extra=help_env)
+    check(result.returncode == 0 and result.stderr == b"" and
+          b"--no-graph" in result.stdout and
+          b"group_by_day" in result.stdout,
+          "--help documents config and new flags without config warnings")
+    result = plain_run(["--version"], repo, env_extra=help_env)
+    check(result.returncode == 0 and result.stderr == b"" and
+          ("prettygit %s\n" % VERSION).encode() == result.stdout,
+          "--version is unaffected by malformed config")
+    for args in (["log", "--help"], ["diff", "--help"],
+                 ["status", "--help"], ["show", "--help"]):
+        result = plain_run(args, repo, env_extra=help_env)
+        check(result.returncode == 0 and result.stderr == b"" and
+              b"config: line" not in result.stdout,
+              "%s stays clean with malformed config" % " ".join(args))
+    result = plain_run(["log", "--bogus"], repo, env_extra=help_env)
+    check(result.returncode == 2 and b"unsupported option" in result.stderr
+          and b"config:" not in result.stderr,
+          "pre-TUI option errors do not print config warnings")
+
+    # No config file or .gitconfig is created or modified.
+    home, xdg = config_env(root, "nowrite")
+    cfg = write_config(xdg, "[log]\ngraph = true\n")
+    before_bytes = open(cfg, "rb").read()
+    before_mtime = os.stat(cfg).st_mtime_ns
+    before_listing = sorted(os.listdir(os.path.dirname(cfg)))
+    env = {"HOME": home, "XDG_CONFIG_HOME": xdg}
+    session = PtySession([], repo, env_extra=env)
+    try:
+        check(session.read_until("merge feature branch"),
+              "no-write session loads")
+        rc = session.quit()
+        check(rc == 0, "no-write session exits cleanly")
+    finally:
+        session.close()
+    check(open(cfg, "rb").read() == before_bytes and
+          os.stat(cfg).st_mtime_ns == before_mtime and
+          sorted(os.listdir(os.path.dirname(cfg))) == before_listing,
+          "config file content, mtime and directory are unchanged")
+    check(not os.path.exists(os.path.join(home, ".gitconfig")),
+          "no .gitconfig is created")
+
+    home, xdg = config_env(root, "nowrite-existing")
+    gitconfig = os.path.join(home, ".gitconfig")
+    with open(gitconfig, "w", encoding="utf-8") as handle:
+        handle.write("[user]\n\tname = Existing\n")
+    gitconfig_bytes = open(gitconfig, "rb").read()
+    gitconfig_mtime = os.stat(gitconfig).st_mtime_ns
+    write_config(xdg, "[general]\nwatch = false\n")
+    env = {"HOME": home, "XDG_CONFIG_HOME": xdg}
+    session = PtySession(["status"], repo, env_extra=env)
+    try:
+        check(session.read_until("Branch main"), "existing-gitconfig status loads")
+        rc = session.quit()
+        check(rc == 0, "existing-gitconfig session exits cleanly")
+    finally:
+        session.close()
+    check(open(gitconfig, "rb").read() == gitconfig_bytes and
+          os.stat(gitconfig).st_mtime_ns == gitconfig_mtime,
+          "pre-existing .gitconfig is not modified")
+
+    # Diff untracked=false from config; CLI --untracked overrides it.
+    diff_repo = make_diff_repo(os.path.join(root, "config-diff-repo"))
+    home, xdg = config_env(root, "diff")
+    write_config(xdg, "[diff]\nuntracked = false\n")
+    env = {"HOME": home, "XDG_CONFIG_HOME": xdg}
+    session = PtySession(["diff"], diff_repo, env_extra=env)
+    try:
+        check(session.read_until("Files (7)"),
+              "config untracked=false excludes untracked diff files")
+        session.drain(0.4)
+        check(b"untracked.txt" not in session.output,
+              "config untracked=false hides untracked.txt")
+        rc = session.quit()
+        check(rc == 0, "diff config session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["diff", "--untracked"], diff_repo, env_extra=env)
+    try:
+        check(session.read_until("Files (8)"),
+              "CLI --untracked overrides config untracked=false")
+        session.drain(0.4)
+        check(b"untracked.txt" in session.output,
+              "CLI --untracked lists untracked.txt")
+        rc = session.quit()
+        check(rc == 0, "diff override session exits cleanly")
+    finally:
+        session.close()
+
+    # [general] watch=true enables live refresh; --no-watch overrides it;
+    # show ignores it.
+    watch_repo = make_watch_log_repo(os.path.join(root, "config-watch-repo"))
+    home, xdg = config_env(root, "watch")
+    write_config(xdg, "[general]\nwatch = true\n")
+    env = {"HOME": home, "XDG_CONFIG_HOME": xdg}
+    session = PtySession(["log"], watch_repo, env_extra=env)
+    try:
+        check(session.read_until("Live refresh enabled", timeout=6),
+              "config watch=true enables live refresh")
+        check(session.read_until("watch tip commit"),
+              "config watch view loads")
+        rc = session.quit()
+        check(rc == 0, "config watch session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["log", "--no-watch"], watch_repo, env_extra=env)
+    try:
+        check(session.read_until("watch tip commit"),
+              "--no-watch overrides config watch=true")
+        session.drain(0.4)
+        check(b"Live refresh enabled" not in session.output and
+              session.proc.poll() is None,
+              "--no-watch starts without live refresh")
+        rc = session.quit()
+        check(rc == 0, "--no-watch session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["show", "HEAD"], repo, cols=100, lines=24,
+                         env_extra=env)
+    try:
+        check(session.read_until("add src/code.txt"),
+              "show starts with config watch=true")
+        session.drain(0.4)
+        check(b"Live refresh" not in session.output,
+              "show ignores config watch")
+        rc = session.quit()
+        check(rc == 0, "show config watch session exits cleanly")
+    finally:
+        session.close()
+
+
 def main():
     if not os.path.exists(BIN):
         print("binary not found: %s" % BIN)
@@ -3407,6 +3762,7 @@ def main():
         test_plain_cli(repo)
         test_basic_session(repo)
         test_watch_smoke(root)
+        test_config_smoke(root)
         test_empty_repo()
         test_fake_git_failure(repo)
         if not QUICK:
@@ -3415,6 +3771,7 @@ def main():
             test_graph(repo)
             test_footer(repo)
             test_day_grouping(repo)
+            test_config(root)
             test_branch_header(root)
             test_status(root)
             test_status_upstream_and_states(root)

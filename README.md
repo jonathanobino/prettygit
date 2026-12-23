@@ -106,17 +106,22 @@ prettygit log --max-count=100    # Same as -n 100 (-n100 also accepted)
 prettygit log --first-parent HEAD
 prettygit log --group-by-day     # Date headers are on by default (toggle with 'd')
 prettygit log --no-group-by-day  # Start without date headers (toggle with 'd')
+prettygit log --no-graph         # Hide the commit graph
 prettygit log --watch            # Opt-in live refresh from local changes
 prettygit --watch                # Same for the default log view
+prettygit log --no-watch         # Disable watch mode (overrides config)
 prettygit status                 # Branch/upstream + grouped working tree
 prettygit status --watch         # Live-refreshing status view
+prettygit status --no-watch      # Disable watch mode (overrides config)
 prettygit diff                   # Unstaged changes + untracked files
 prettygit diff --watch           # Live-refreshing diff view
 prettygit diff --staged          # Staged changes (--cached is an alias)
 prettygit diff main...HEAD       # Three-dot (merge-base) comparison
 prettygit diff main..HEAD        # Two-endpoint range (same as main HEAD)
 prettygit diff main HEAD -- src/ # Two-endpoint comparison, one path
+prettygit diff --highlight       # Diff with syntax highlighting (default)
 prettygit diff --no-highlight    # Diff without syntax highlighting
+prettygit diff --untracked       # Unstaged diff with untracked files (default)
 prettygit diff --no-untracked    # Unstaged tracked changes only
 prettygit show HEAD              # Inspect a commit (default revision: HEAD)
 prettygit log main..HEAD -- src/
@@ -175,6 +180,55 @@ explanation. See [USAGE.md](USAGE.md#status-view).
 | `m` (inspector) | Toggle the full commit message; navigation keys and wheel scroll it while shown |
 | `y` (inspector) | Copy the full hash to the clipboard |
 | `Esc` | Cancel/clear search; in the inspector, return to the previous view |
+
+## Configuration
+
+Startup defaults can come from a small INI file, read once at startup
+(no polling or file watching during the session):
+
+- `$XDG_CONFIG_HOME/prettygit/config` when `XDG_CONFIG_HOME` is set to
+  a non-empty absolute path; otherwise `~/.config/prettygit/config`.
+- A missing file means built-in defaults. PrettyGit never creates or
+  modifies the config file and never touches `.gitconfig`.
+- Precedence for every key: command-line options override the config
+  file, which overrides built-in defaults.
+- Format: sections `[general]`, `[log]` and `[diff]`; `key = value`
+  lines with spaces/tabs around names and values trimmed; full-line
+  comments start with `#` or `;`; blank lines are ignored; a UTF-8 BOM
+  and CRLF line endings are accepted.
+- Values are strictly lowercase `true` or `false`.
+- Unknown sections or keys and malformed lines/values produce a
+  warning (shown in the footer at startup) and are ignored; malformed
+  values never override an earlier valid value, and fall back to
+  defaults only for the affected keys. The file is capped at 64 KiB;
+  a larger file is rejected with a warning and no values are applied.
+- `--help`, `--version` and subcommand help never show warnings and are
+  not affected by the config file.
+- In-app toggles (`g`, `d`, `H`, `h`, etc.) only change the current
+  session and are never written back.
+
+Example `~/.config/prettygit/config`:
+
+```ini
+[general]
+watch = false
+
+[log]
+graph = false
+group_by_day = true
+
+[diff]
+highlight = true
+untracked = true
+```
+
+| Section | Key | Default | Command-line override | Effect |
+| --- | --- | --- | --- | --- |
+| `general` | `watch` | `false` | `--watch` / `--no-watch` | Live refresh for log, status and diff (`show` ignores it) |
+| `log` | `graph` | `false` | `--graph` / `--no-graph` | Show commit topology |
+| `log` | `group_by_day` | `true` | `--group-by-day` / `--no-group-by-day` | Local-date headers |
+| `diff` | `highlight` | `true` | `--highlight` / `--no-highlight` | Syntax highlighting in diffs and the inspector |
+| `diff` | `untracked` | `true` | `--untracked` / `--no-untracked` | Include untracked files in the unstaged diff |
 
 ## Development
 

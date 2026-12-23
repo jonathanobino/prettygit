@@ -42,17 +42,21 @@ The system ncurses wide-character API is detected at build time with
 PrettyGit is strictly read-only: Git is invoked with an argv array
 (never a shell), `--no-pager`, optional locks disabled and
 prompts/lazy-fetch off. It never writes repository files, the index,
-refs or config.
+refs or config, including its own configuration file (read only at
+startup; in-app toggles are never saved).
 
 ## Command-line options
 
 Only the options listed in the README are accepted; anything else
 fails with an explicit error instead of being passed through to Git.
 `-h` and `-V` are short aliases for `--help` and `--version`; `log`
-also accepts `--max-count <count>` and `-n<count>`. `status` takes
-only `--watch`, `show` takes at most one revision (default `HEAD`)
-and rejects `--watch`, `--staged`/`--cached` accepts at most one
-revision, and `--no-untracked` is valid only for the unstaged diff.
+also accepts `--max-count <count>`, `-n<count>`, `--no-graph` and
+`--no-watch`. `status` accepts `--watch`/`--no-watch`, `diff` accepts
+`--highlight`/`--no-highlight`, `--untracked`/`--no-untracked` and
+`--no-watch`, and `show` takes at most one revision (default `HEAD`)
+and rejects `--watch` (a config-file `watch` is ignored for `show`).
+`--staged`/`--cached` accepts at most one revision, and
+`--untracked`/`--no-untracked` are valid only for the unstaged diff.
 Revisions, ranges and pathspecs (after `--`) keep native Git
 semantics. Exit status is 0 for `--help`/`--version` and clean quits,
 2 for command-line usage errors, and 1 for terminal, Git or runtime
@@ -68,6 +72,55 @@ Log, status and diff show the current branch at the top, even when
 viewing other revisions; press `r` after switching branches. The
 header disappears on small terminals to leave room for content.
 
+## Configuration
+
+Startup defaults can come from a small INI file, read once at startup
+(no polling or file watching during the session):
+
+- `$XDG_CONFIG_HOME/prettygit/config` when `XDG_CONFIG_HOME` is set to
+  a non-empty absolute path; otherwise `~/.config/prettygit/config`.
+- A missing file means built-in defaults. PrettyGit never creates or
+  modifies the config file and never touches `.gitconfig`.
+- Precedence for every key: command-line options override the config
+  file, which overrides built-in defaults.
+- Format: sections `[general]`, `[log]` and `[diff]`; `key = value`
+  lines with spaces/tabs around names and values trimmed; full-line
+  comments start with `#` or `;`; blank lines are ignored; a UTF-8 BOM
+  and CRLF line endings are accepted.
+- Values are strictly lowercase `true` or `false`.
+- Unknown sections or keys and malformed lines/values produce a
+  warning (shown in the footer at startup) and are ignored; malformed
+  values never override an earlier valid value, and fall back to
+  defaults only for the affected keys. The file is capped at 64 KiB;
+  a larger file is rejected with a warning and no values are applied.
+- `--help`, `--version` and subcommand help never show warnings and are
+  not affected by the config file.
+- In-app toggles (`g`, `d`, `H`, `h`, etc.) only change the current
+  session and are never written back.
+
+Example `~/.config/prettygit/config`:
+
+```ini
+[general]
+watch = false
+
+[log]
+graph = false
+group_by_day = true
+
+[diff]
+highlight = true
+untracked = true
+```
+
+| Section | Key | Default | Command-line override | Effect |
+| --- | --- | --- | --- | --- |
+| `general` | `watch` | `false` | `--watch` / `--no-watch` | Live refresh for log, status and diff (`show` ignores it) |
+| `log` | `graph` | `false` | `--graph` / `--no-graph` | Show commit topology |
+| `log` | `group_by_day` | `true` | `--group-by-day` / `--no-group-by-day` | Local-date headers |
+| `diff` | `highlight` | `true` | `--highlight` / `--no-highlight` | Syntax highlighting in diffs and the inspector |
+| `diff` | `untracked` | `true` | `--untracked` / `--no-untracked` | Include untracked files in the unstaged diff |
+
 ## Watch
 
 `--watch` is opt-in and CLI-only (there is no `w` toggle). It relies on
@@ -76,6 +129,7 @@ for about 500 ms after the last event (each relevant event restarts the
 debounce). It refreshes only the affected active view from local state;
 inactive views are marked dirty and reload when entered. Selection and
 scroll position are preserved where possible. It never polls or fetches.
+`--no-watch` explicitly disables a config-file `watch = true`.
 
 Ignored directories without tracked index entries are pruned from
 watching; ignored files directly in watched directories still trigger

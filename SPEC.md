@@ -31,10 +31,14 @@ Non-goals: staging, commits, checkout, fetch/pull/push, merge/rebase, conflict r
 | `prettygit log --no-merges` | Exclude merge commits |
 | `prettygit log --first-parent` | Follow first parents |
 | `prettygit [log] --watch` | Opt-in live refresh from local changes; no polling or fetch |
+| `prettygit [log] --no-watch` | Explicitly disable watch mode (overrides config) |
+| `prettygit log --no-graph` | Hide commit topology |
 | `prettygit status` | Index and working tree state |
 | `prettygit status --watch` | Opt-in live status refresh |
 | `prettygit diff` | Unstaged changes + untracked files as additions |
+| `prettygit diff --highlight` | Enable syntax highlighting in diffs (default) |
 | `prettygit diff --no-untracked` | Unstaged tracked changes only |
+| `prettygit diff --untracked` | Include untracked files in the unstaged diff (default) |
 | `prettygit diff --watch` | Opt-in live diff refresh |
 | `prettygit diff --staged` / `--cached` | Staged changes |
 | `prettygit diff main...HEAD` | Native Git three-dot diff semantics |
@@ -49,6 +53,24 @@ refreshing the affected active view from local Git state; there is no
 polling or fetching. When filesystem notifications are unavailable, the
 UI continues in manual mode with a visible warning and `r` still
 refreshes. `show --watch` is rejected explicitly.
+
+Startup defaults may also come from a persistent configuration file:
+`$XDG_CONFIG_HOME/prettygit/config` when `XDG_CONFIG_HOME` is non-empty
+and absolute (following the XDG rules; empty or relative values are
+ignored), otherwise `~/.config/prettygit/config`. The format is a
+small bounded INI file with sections `[general]` (`watch`), `[log]`
+(`graph`, `group_by_day`) and `[diff]` (`highlight`, `untracked`), strict
+lowercase `true`/`false` values, and full-line `#`/`;` comments. A
+missing file means built-in defaults. Precedence for every key is
+command-line options over the config file over built-in defaults. The
+file is read exactly once at startup with no polling or file watching
+during the session, and is treated as read-only input: PrettyGit never
+creates or modifies it, never writes a config file or `.gitconfig`, and
+in-app toggles are session-only. Unknown sections/keys and malformed
+lines or values produce a warning and are ignored, falling back to
+defaults only for affected keys without crashing; `--help`, `--version`
+and subcommand help neither show config warnings nor depend on the
+file.
 
 Support `--` pathspec separation for log and diff. Initially accept only explicitly implemented options and reject unsupported ones with a useful error rather than silently ignoring them. Document supported flags. Never pass arbitrary flags through to Git: options such as output-file, external diff or configuration overrides could defeat read-only behavior or parser assumptions.
 
@@ -138,19 +160,21 @@ Language-aware syntax highlighting is a core requirement of the diff engine, ena
 Conceptual module boundaries (adjust only when justified). The current
 implementation keeps these responsibilities in flat `src/*.c` files
 (`main`, `app`, `event_input`, `git_process`, `*_query`/`*_model`,
-`highlight`, `text_util`) rather than the subdirectories sketched below.
-Opt-in live refresh lives in `watch.c` (repository path discovery, event
-classification, debounce coalescer, view-scope masks and Git-backed
-ignore-directory pruning) with platform notification backends in
-`watch_fsevents.c` (macOS), `watch_inotify.c` (Linux) and `watch_stub.c`
-(other platforms). On macOS the CoreServices/FSEvents and (if needed)
-CoreFoundation frameworks are loaded on demand via `dlopen` only when
-`--watch` is enabled and closed again on teardown, so watch-off runs pay no
-framework load or RSS cost.
+`highlight`, `text_util`, `config`) rather than the subdirectories
+sketched below. Bounded persistent configuration parsing and path
+resolution live in `config.c`. Opt-in live refresh lives in `watch.c`
+(repository path discovery, event classification, debounce coalescer,
+view-scope masks and Git-backed ignore-directory pruning) with platform
+notification backends in `watch_fsevents.c` (macOS), `watch_inotify.c`
+(Linux) and `watch_stub.c` (other platforms). On macOS the
+CoreServices/FSEvents and (if needed) CoreFoundation frameworks are
+loaded on demand via `dlopen` only when `--watch` is enabled and closed
+again on teardown, so watch-off runs pay no framework load or RSS cost.
 
 ```text
 src/
   main.c              # CLI, setup and shutdown
+  config.c            # Bounded INI config path resolution and parser
   app.c               # Application state and view navigation
   event.c             # Input, resize and worker notifications
   git/
