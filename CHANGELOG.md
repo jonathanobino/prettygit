@@ -4,7 +4,7 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
-## Unreleased — v1.1 Live refresh
+## v1.1.0 — Live refresh
 
 - Add opt-in `--watch` for `log`, `status` and `diff`: local worktree,
   index and ref changes refresh only the affected active view after a
