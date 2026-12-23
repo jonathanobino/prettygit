@@ -4,6 +4,18 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## Unreleased — v1.2 Hierarchical file tree
+
+- Replace the flat per-directory grouping in the diff file list (and
+  the inspector diffs reusing it) with a hierarchical file tree:
+  shared path prefixes appear once as intermediate nodes, single-child
+  chains are compressed into one node, and every directory node
+  collapses to its subtree file count and addition/deletion totals.
+  Search and selection expand collapsed ancestors, and node labels
+  keep their distinguishing final component and group count visible
+  at narrow sidebar widths.
+- Document the v1.2 candidate measurements in [BENCHMARKS.md](BENCHMARKS.md).
+
 ## v1.1.0 — Live refresh
 
 - Add opt-in `--watch` for `log`, `status` and `diff`: local worktree,

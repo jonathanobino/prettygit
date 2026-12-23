@@ -169,12 +169,12 @@ Acceptance criteria:
 Replace the flat per-directory grouping in the diff file list (and the inspector diffs reusing it) with a hierarchical file tree, so deep paths and sibling directories sharing a long prefix stop repeating one truncated header per leaf directory.
 
 Acceptance criteria:
-- [ ] Build the tree from the changed file paths: intermediate nodes for shared path prefixes, files nested under their directories, and the repository `Root` for root-level files. Compress single-child chains that contain no direct files into a single node, so a shared prefix is shown once instead of once per leaf directory at every depth.
-- [ ] Every directory node can be collapsed and expanded independently, with keyboard and mouse parity. A collapsed node shows its subtree file count and addition/deletion totals and hides the whole subtree; expanding reveals its child directories and files, indented by depth.
-- [ ] Preserve selection, search, refresh, scrolling and rename display across collapse and expansion: search expands the ancestors of a match and jumps to it, and refresh preserves the expanded/collapsed state of nodes that still exist.
-- [ ] Keep node labels distinguishable at narrow sidebar widths: the final path component stays visible (eliding the middle of long compressed labels instead of truncating the suffix), the file count stays visible, and indentation is bounded so deep nesting cannot push file names off-screen. Short labels render unchanged.
-- [ ] Keep the existing budgets and read-only guarantees: the tree is derived only from already-loaded file metadata, rendering stays viewport-only with no extra Git queries or polling, file selection still loads only the selected patch, and terminal restoration is unchanged.
-- [ ] Test deep sibling directories and single-child chains, collapsing and expanding an intermediate node by keyboard and mouse, search into a collapsed subtree, refresh preserving node state, narrow widths and resize, root-level files and renames.
+- [x] Build the tree from the changed file paths: intermediate nodes for shared path prefixes, files nested under their directories, and the repository `Root` for root-level files. Compress single-child chains that contain no direct files into a single node, so a shared prefix is shown once instead of once per leaf directory at every depth.
+- [x] Every directory node can be collapsed and expanded independently, with keyboard and mouse parity. A collapsed node shows its subtree file count and addition/deletion totals and hides the whole subtree; expanding reveals its child directories and files, indented by depth.
+- [x] Preserve selection, search, refresh, scrolling and rename display across collapse and expansion: search expands the ancestors of a match and jumps to it, and refresh preserves the expanded/collapsed state of nodes that still exist.
+- [x] Keep node labels distinguishable at narrow sidebar widths: the final path component stays visible (eliding the middle of long compressed labels instead of truncating the suffix), the file count stays visible, and indentation is bounded so deep nesting cannot push file names off-screen. Short labels render unchanged.
+- [x] Keep the existing budgets and read-only guarantees: the tree is derived only from already-loaded file metadata, rendering stays viewport-only with no extra Git queries or polling, file selection still loads only the selected patch, and terminal restoration is unchanged.
+- [x] Test deep sibling directories and single-child chains, collapsing and expanding an intermediate node by keyboard and mouse, search into a collapsed subtree, refresh preserving node state, narrow widths and resize, root-level files and renames.
 
 ## v1.3 — Auto updater
 
