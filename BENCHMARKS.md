@@ -309,6 +309,19 @@ medians: binary 227,720 bytes, log startup 32.79 ms, log RSS
 These are the medians shown in the README and site comparison
 tables.
 
+Patch candidate run. The v1.2.1 fix candidate (`e940813` plus this
+documentation) was measured with the standard suite on the same host
+and method as the bench.py runs above (7 runs; not comparable with
+the history.py tables). Binary 227,784 bytes (+64 vs v1.2.0).
+Medians: log first frame 59.0 ms, log RSS 2.53 MiB, idle CPU 0.00%,
+log `j` 1.0 ms, log `r` incl. Git 52.1 ms, status (5,000 untracked)
+13.7 ms / 2.38 MiB, diff first frame hl/no-hl 30.6/29.4 ms,
+inspector 29.7 ms / 2.19 MiB, unified PageUp 1.03 ms / RSS
+3.39 MiB, side-by-side PageUp 1.73 ms / RSS 3.88 MiB. All SPEC §10
+targets pass; deltas vs the v1.2.0 bench.py run are within
+run-to-run variation (first-frame tails remain noisy: candidate
+max 358.6 ms).
+
 Accepted deviations and limits:
 
 - **Binary growth pays for the tree.** The stripped binary grew by
