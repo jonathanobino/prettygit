@@ -618,6 +618,7 @@ int reload_window(App *app)
         }
     }
     free(saved_hash);
+    app->dirty_views &= ~(1u << PG_VIEW_LOG);
     ensure_selected_visible(app);
     return 1;
 }

@@ -3,6 +3,8 @@
 #define _DEFAULT_SOURCE 1
 #define _DARWIN_C_SOURCE 1
 
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
 #include <stdio.h>
@@ -27,6 +29,7 @@
 #include "status_model.h"
 #include "status_query.h"
 #include "text_util.h"
+#include "watch.h"
 
 static int checks = 0;
 static int failures = 0;
@@ -886,6 +889,44 @@ static void test_git_process(void)
     CHECK(result.exit_code_valid && result.exit_code != 0);
     CHECK(result.error_len > 0);
     pg_git_result_free(&result);
+
+    /* Large stdin (> pipe buffer) is fed without blocking output drain. */
+    {
+        size_t length = 200000;
+        char *input = malloc(length);
+        char *cat_argv[] = {"cat", NULL};
+        char *true_argv[] = {"true", NULL};
+        size_t i;
+
+        CHECK(input != NULL);
+        if (input) {
+            for (i = 0; i < length; i++) {
+                input[i] = (char)('a' + (i % 26));
+            }
+            status = pg_git_run_with_input(cat_argv, input, length,
+                                           length + 16, 4096, &result);
+            CHECK(status == PG_GIT_OK);
+            CHECK(result.exit_code_valid && result.exit_code == 0);
+            CHECK(result.output_len == length);
+            CHECK(result.output &&
+                  memcmp(result.output, input, length) == 0);
+            pg_git_result_free(&result);
+
+            status = pg_git_run_with_input(cat_argv, input, length, 1000,
+                                           4096, &result);
+            CHECK(status == PG_GIT_OUTPUT_TOO_LARGE);
+            CHECK(result.output == NULL);
+            pg_git_result_free(&result);
+
+            status = pg_git_run_with_input(true_argv, input, length, 4096,
+                                           4096, &result);
+            CHECK(status == PG_GIT_OK);
+            CHECK(result.exit_code_valid && result.exit_code == 0);
+            CHECK(result.output_len == 0);
+            pg_git_result_free(&result);
+            free(input);
+        }
+    }
 }
 
 static const PgStatusEntry *find_entry(const PgStatus *status,
@@ -1872,6 +1913,286 @@ static void test_process_write_stdin_and_clipboard(void)
     }
 }
 
+static void test_watch_classify(void)
+{
+    const PgWatchPaths main_paths = {
+        "/repo", "/repo/.git", "/repo/.git", "/repo/.git/index"};
+    const PgWatchPaths linked = {
+        "/wt", "/main/.git/worktrees/wt", "/main/.git",
+        "/main/.git/worktrees/wt/index"};
+    const PgWatchPaths custom_index = {
+        "/wt", "/wt/.git", "/wt/.git", "/tmp/custom-index"};
+
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/src/a.c") ==
+          PG_WATCH_WORKTREE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo") == PG_WATCH_WORKTREE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo2/src/a.c") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "/outside/a.c") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "relative/a.c") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/index") ==
+          PG_WATCH_INDEX);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/index.lock") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/HEAD") ==
+          PG_WATCH_HEAD);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/logs/HEAD") ==
+          PG_WATCH_HEAD);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/packed-refs") ==
+          PG_WATCH_REFS);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/refs") ==
+          PG_WATCH_REFS);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/refs/heads/main") ==
+          PG_WATCH_REFS);
+    CHECK(pg_watch_classify_path(&main_paths,
+                                 "/repo/.git/logs/refs/heads/main") ==
+          PG_WATCH_REFS);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/objects") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/objects/ab/cdef") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/config") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/refs2/heads/main") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/objects2/x") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/HEADX") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/Cargo.lock") ==
+          PG_WATCH_WORKTREE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/notes.lock") ==
+          PG_WATCH_WORKTREE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/HEAD.lock") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/index.lock") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths,
+                                 "/repo/.git/refs/heads/main.lock") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/packed-refs.lock") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git") ==
+          PG_WATCH_METADATA);
+    CHECK(pg_watch_classify_path(&main_paths, "/repo/.git/HEAD/") ==
+          PG_WATCH_HEAD);
+
+    CHECK(pg_watch_classify_path(&linked, "/wt/file.txt") == PG_WATCH_WORKTREE);
+    CHECK(pg_watch_classify_path(&linked, "/main/.git/worktrees/wt/HEAD") ==
+          PG_WATCH_HEAD);
+    CHECK(pg_watch_classify_path(&linked, "/main/.git/worktrees/wt/index") ==
+          PG_WATCH_INDEX);
+    CHECK(pg_watch_classify_path(&linked, "/main/.git/worktrees/wt/logs/HEAD") ==
+          PG_WATCH_HEAD);
+    CHECK(pg_watch_classify_path(&linked, "/main/.git/refs/heads/main") ==
+          PG_WATCH_REFS);
+    CHECK(pg_watch_classify_path(&linked, "/main/.git/packed-refs") ==
+          PG_WATCH_REFS);
+    CHECK(pg_watch_classify_path(&linked, "/main/.git/objects/aa") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_classify_path(&linked, "/main/.git/worktrees/wt/other") ==
+          PG_WATCH_NONE);
+
+    CHECK(pg_watch_classify_path(&custom_index, "/tmp/custom-index") ==
+          PG_WATCH_INDEX);
+    CHECK(pg_watch_classify_path(&custom_index, "/tmp/other") ==
+          PG_WATCH_NONE);
+}
+
+static void test_watch_mapping(void)
+{
+    CHECK(pg_watch_refresh_mask(PG_WATCH_TARGET_LOG, PG_DIFF_COMMIT, 0) ==
+          (PG_WATCH_HEAD | PG_WATCH_REFS));
+    CHECK(pg_watch_refresh_mask(PG_WATCH_TARGET_STATUS, PG_DIFF_COMMIT, 0) ==
+          PG_WATCH_ALL);
+    CHECK(pg_watch_refresh_mask(PG_WATCH_TARGET_INSPECTOR, PG_DIFF_UNSTAGED,
+                                0) == PG_WATCH_NONE);
+    CHECK(pg_watch_refresh_mask(PG_WATCH_TARGET_DIFF, PG_DIFF_UNSTAGED, 0) ==
+          (PG_WATCH_WORKTREE | PG_WATCH_INDEX));
+    CHECK(pg_watch_refresh_mask(PG_WATCH_TARGET_DIFF, PG_DIFF_STAGED, 0) ==
+          (PG_WATCH_INDEX | PG_WATCH_HEAD | PG_WATCH_REFS));
+    CHECK(pg_watch_refresh_mask(PG_WATCH_TARGET_DIFF, PG_DIFF_REVISIONS, 1) ==
+          (PG_WATCH_HEAD | PG_WATCH_REFS | PG_WATCH_WORKTREE));
+    CHECK(pg_watch_refresh_mask(PG_WATCH_TARGET_DIFF, PG_DIFF_REVISIONS, 2) ==
+          (PG_WATCH_HEAD | PG_WATCH_REFS));
+    CHECK(pg_watch_refresh_mask(PG_WATCH_TARGET_DIFF,
+                                PG_DIFF_STAGED_REVISION, 1) ==
+          (PG_WATCH_INDEX | PG_WATCH_HEAD | PG_WATCH_REFS));
+    CHECK(pg_watch_refresh_mask(PG_WATCH_TARGET_DIFF, PG_DIFF_PREVIEW, 0) ==
+          PG_WATCH_WORKTREE);
+    CHECK(pg_watch_refresh_mask(PG_WATCH_TARGET_DIFF, PG_DIFF_COMMIT, 1) ==
+          PG_WATCH_NONE);
+}
+
+static void test_watch_coalescer(void)
+{
+    PgWatchCoalescer coalescer;
+
+    pg_watch_coalescer_init(&coalescer);
+    CHECK(pg_watch_coalescer_timeout_ms(&coalescer, 1000) == -1);
+    CHECK(pg_watch_coalescer_take(&coalescer, 1000) == PG_WATCH_NONE);
+
+    /* A burst coalesces to one batch and the timer trails the latest
+     * relevant event by a fixed 500 ms. */
+    pg_watch_coalescer_offer(&coalescer, PG_WATCH_WORKTREE, 1000);
+    CHECK(pg_watch_coalescer_timeout_ms(&coalescer, 1000) == 500);
+    pg_watch_coalescer_offer(&coalescer, PG_WATCH_INDEX, 1100);
+    CHECK(pg_watch_coalescer_timeout_ms(&coalescer, 1100) == 500);
+    pg_watch_coalescer_offer(&coalescer, PG_WATCH_HEAD, 1200);
+    CHECK(pg_watch_coalescer_timeout_ms(&coalescer, 1200) == 500);
+    CHECK(pg_watch_coalescer_timeout_ms(&coalescer, 1500) == 200);
+    CHECK(pg_watch_coalescer_take(&coalescer, 1699) == PG_WATCH_NONE);
+    CHECK(pg_watch_coalescer_timeout_ms(&coalescer, 1699) == 1);
+    CHECK(pg_watch_coalescer_take(&coalescer, 1700) ==
+          (PG_WATCH_WORKTREE | PG_WATCH_INDEX | PG_WATCH_HEAD));
+    CHECK(pg_watch_coalescer_timeout_ms(&coalescer, 1700) == -1);
+    CHECK(pg_watch_coalescer_take(&coalescer, 1700) == PG_WATCH_NONE);
+
+    /* Continuous events keep deferring until the stream goes quiet; there
+     * is no shorter batch-age cap. */
+    pg_watch_coalescer_offer(&coalescer, PG_WATCH_WORKTREE, 2000);
+    pg_watch_coalescer_offer(&coalescer, PG_WATCH_INDEX, 2400);
+    pg_watch_coalescer_offer(&coalescer, PG_WATCH_HEAD, 2800);
+    pg_watch_coalescer_offer(&coalescer, PG_WATCH_REFS, 3200);
+    CHECK(pg_watch_coalescer_timeout_ms(&coalescer, 3200) == 500);
+    CHECK(pg_watch_coalescer_take(&coalescer, 3600) == PG_WATCH_NONE);
+    CHECK(pg_watch_coalescer_timeout_ms(&coalescer, 3600) == 100);
+    CHECK(pg_watch_coalescer_take(&coalescer, 3700) ==
+          (PG_WATCH_WORKTREE | PG_WATCH_INDEX | PG_WATCH_HEAD |
+           PG_WATCH_REFS));
+    CHECK(pg_watch_coalescer_timeout_ms(&coalescer, 3700) == -1);
+
+    /* Taking a due batch (as a synchronous refresh begins) and then
+     * receiving events during that refresh forms a fresh trailing batch. */
+    pg_watch_coalescer_offer(&coalescer, PG_WATCH_WORKTREE, 5000);
+    CHECK(pg_watch_coalescer_take(&coalescer, 5500) == PG_WATCH_WORKTREE);
+    pg_watch_coalescer_offer(&coalescer, PG_WATCH_INDEX, 5500);
+    CHECK(pg_watch_coalescer_timeout_ms(&coalescer, 5500) == 500);
+    CHECK(pg_watch_coalescer_take(&coalescer, 5999) == PG_WATCH_NONE);
+    CHECK(pg_watch_coalescer_take(&coalescer, 6000) == PG_WATCH_INDEX);
+
+    pg_watch_coalescer_offer(&coalescer, PG_WATCH_NONE, 7000);
+    CHECK(pg_watch_coalescer_timeout_ms(&coalescer, 7000) == -1);
+}
+
+static void test_watch_pruning_decisions(void)
+{
+    const PgWatchPaths main_paths = {
+        "/repo", "/repo/.git", "/repo/.git", "/repo/.git/index"};
+    const PgWatchPaths linked = {
+        "/wt", "/main/.git/worktrees/wt", "/main/.git",
+        "/main/.git/worktrees/wt/index"};
+    const char *prefixes[] = {"/repo/a", "/repo/c/d"};
+
+    CHECK(pg_watch_dir_is_prunable(1, 0) == 1);
+    CHECK(pg_watch_dir_is_prunable(1, 1) == 0);
+    CHECK(pg_watch_dir_is_prunable(0, 0) == 0);
+    CHECK(pg_watch_dir_is_prunable(0, 1) == 0);
+
+    CHECK(pg_watch_path_matches_prefix("/repo/build", "/repo/build") == 1);
+    CHECK(pg_watch_path_matches_prefix("/repo/build/file", "/repo/build") ==
+          1);
+    CHECK(pg_watch_path_matches_prefix("/repo/build2/file", "/repo/build") ==
+          0);
+    CHECK(pg_watch_path_matches_prefix("/repo/buil", "/repo/build") == 0);
+    CHECK(pg_watch_path_in_prefixes(prefixes, 2, "/repo/a") == 1);
+    CHECK(pg_watch_path_in_prefixes(prefixes, 2, "/repo/a/x") == 1);
+    CHECK(pg_watch_path_in_prefixes(prefixes, 2, "/repo/c/d/x") == 1);
+    CHECK(pg_watch_path_in_prefixes(prefixes, 2, "/repo/c/other") == 0);
+    CHECK(pg_watch_path_in_prefixes(prefixes, 2, "/repo/c") == 0);
+    CHECK(pg_watch_path_in_prefixes(prefixes, 2, "/repo/b") == 0);
+    CHECK(pg_watch_path_in_prefixes(prefixes, 2, "/repo/z") == 0);
+    CHECK(pg_watch_path_in_prefixes(NULL, 0, "/repo/a") == 0);
+
+    CHECK(pg_watch_rebuild_trigger_mask(&main_paths, "/repo/.gitignore") ==
+          PG_WATCH_WORKTREE);
+    CHECK(pg_watch_rebuild_trigger_mask(&main_paths,
+                                        "/repo/sub/.gitignore") ==
+          PG_WATCH_WORKTREE);
+    CHECK(pg_watch_rebuild_trigger_mask(&main_paths,
+                                        "/repo/.git/info/exclude") ==
+          PG_WATCH_WORKTREE);
+    CHECK(pg_watch_rebuild_trigger_mask(&main_paths, "/repo/.git/index") ==
+          PG_WATCH_INDEX);
+    CHECK(pg_watch_rebuild_trigger_mask(&main_paths, "/repo/notes.txt") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_rebuild_trigger_mask(&main_paths,
+                                        "/repo/not.gitignore") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_rebuild_trigger_mask(&main_paths,
+                                        "/repo/.gitignore.bak") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_rebuild_trigger_mask(&main_paths,
+                                        "/repo/.git/.gitignore") ==
+          PG_WATCH_NONE);
+    CHECK(pg_watch_rebuild_trigger_mask(&linked,
+                                        "/main/.git/info/exclude") ==
+          PG_WATCH_WORKTREE);
+    CHECK(pg_watch_rebuild_trigger_mask(
+              &linked, "/main/.git/worktrees/wt/info/exclude") ==
+          PG_WATCH_WORKTREE);
+    CHECK(pg_watch_rebuild_trigger_mask(&linked, "/wt/.gitignore") ==
+          PG_WATCH_WORKTREE);
+    CHECK(pg_watch_rebuild_trigger_mask(&linked,
+                                        "/main/.git/worktrees/wt/HEAD") ==
+          PG_WATCH_NONE);
+}
+
+static void test_watch_open_cleanup(void)
+{
+    const char *saved = getenv("PRETTYGIT_TEST_WATCH_UNAVAILABLE");
+    char *saved_copy = saved ? strdup(saved) : NULL;
+    PgWatch *watch;
+    int i;
+
+    unsetenv("PRETTYGIT_TEST_WATCH_UNAVAILABLE");
+    for (i = 0; i < 2; i++) {
+        int fd;
+
+        watch = pg_watch_open();
+        CHECK(watch != NULL);
+        if (!watch) {
+            continue;
+        }
+        fd = pg_watch_fd(watch);
+#if defined(__APPLE__) || defined(__linux__)
+        CHECK(fd >= 0);
+        if (fd >= 0) {
+            CHECK((pg_watch_drain(watch) & ~PG_WATCH_ALL) == 0);
+        }
+#else
+        CHECK(fd < 0);
+        CHECK(pg_watch_last_error(watch) != NULL);
+#endif
+        pg_watch_destroy(watch);
+        if (fd >= 0) {
+            errno = 0;
+            CHECK(fcntl(fd, F_GETFD) == -1 && errno == EBADF);
+        }
+    }
+
+    CHECK(setenv("PRETTYGIT_TEST_WATCH_UNAVAILABLE", "1", 1) == 0);
+    watch = pg_watch_open();
+    CHECK(watch != NULL);
+    if (watch) {
+        CHECK(pg_watch_fd(watch) < 0);
+        CHECK(pg_watch_last_error(watch) != NULL);
+        if (pg_watch_last_error(watch)) {
+            CHECK(strstr(pg_watch_last_error(watch), "unavailable") != NULL);
+        }
+        CHECK(pg_watch_drain(watch) == PG_WATCH_NONE);
+        pg_watch_destroy(watch);
+    }
+    if (saved_copy) {
+        CHECK(setenv("PRETTYGIT_TEST_WATCH_UNAVAILABLE", saved_copy, 1) == 0);
+    } else {
+        unsetenv("PRETTYGIT_TEST_WATCH_UNAVAILABLE");
+    }
+    free(saved_copy);
+}
+
 static PgInputEvent feed_one(const char *text)
 {
     PgInputParser parser;
@@ -2006,6 +2327,11 @@ int main(void)
     test_process_write_stdin_and_clipboard();
     test_diff_worker();
     test_git_process();
+    test_watch_classify();
+    test_watch_mapping();
+    test_watch_coalescer();
+    test_watch_pruning_decisions();
+    test_watch_open_cleanup();
     test_input_parser();
 
     if (failures != 0) {

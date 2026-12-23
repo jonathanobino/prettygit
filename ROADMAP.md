@@ -157,10 +157,10 @@ Acceptance criteria:
 Keep the active view up to date as local files and Git state change.
 
 Acceptance criteria:
-- [ ] Add opt-in watch mode for log, status and diff. Coalesce local worktree, index and ref notifications. Refresh only the affected active view without polling or fetching.
-- [ ] Preserve selection and scroll position where possible. Invalidate stale results and cancel searches affected by a refresh.
-- [ ] Keep manual refresh (`r`) available even when filesystem notifications are unavailable. Document the fallback and how to enable watch mode.
-- [ ] Test bursts of changes, unrelated events, unavailable notifications and cleanup on exit on macOS and Linux.
+- [x] Add opt-in watch mode for log, status and diff. Coalesce local worktree, index and ref notifications. Refresh only the affected active view without polling or fetching.
+- [x] Preserve selection and scroll position where possible. Invalidate stale results and cancel searches affected by a refresh.
+- [x] Keep manual refresh (`r`) available even when filesystem notifications are unavailable. Document the fallback and how to enable watch mode.
+- [x] Test bursts of changes, unrelated events, unavailable notifications and cleanup on exit on macOS and Linux.
 
 ## v1.2 — Themes
 

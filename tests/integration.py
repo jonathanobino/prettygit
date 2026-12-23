@@ -372,6 +372,8 @@ def test_plain_cli(repo):
     check(result.returncode == 0, "--help exits 0 without a TUI")
     check(b"--graph" in result.stdout and b"--first-parent" in result.stdout,
           "--help documents the supported log options")
+    check(b"--watch" in result.stdout,
+          "--help documents opt-in watch mode")
     check(("PrettyGit %s" % VERSION).encode() in result.stdout,
           "--help reports the shared version")
 
@@ -425,6 +427,10 @@ def test_plain_cli(repo):
     result = plain_run(["show", "--help"], repo)
     check(result.returncode == 0 and b"show" in result.stdout,
           "show --help exits 0")
+
+    result = plain_run(["show", "--watch"], repo)
+    check(result.returncode != 0 and b"--watch is not supported"
+          in result.stderr, "show --watch is rejected explicitly")
 
     # No TUI command may write to a pipe or touch global git config.
     for args in (["log"], ["status"], ["diff"], ["show", "HEAD"]):
@@ -2693,6 +2699,411 @@ def test_fake_git_failure(repo):
         shutil.rmtree(fake_dir, ignore_errors=True)
 
 
+
+
+def make_watch_log_repo(path):
+    os.makedirs(path)
+    git(path, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(path, "tracked.txt"), "w") as handle:
+        handle.write("base\n")
+    git(path, "add", "tracked.txt")
+    t0 = 1700000000
+    git(path, "commit", "-q", "-m", "watch base commit",
+        env_extra={"GIT_AUTHOR_DATE": "%d +0000" % t0,
+                   "GIT_COMMITTER_DATE": "%d +0000" % t0})
+    commit(path, "watch middle commit", t0 + 3600)
+    commit(path, "watch tip commit", t0 + 7200)
+    return path
+
+
+def make_watch_status_repo(path):
+    os.makedirs(path)
+    git(path, "init", "-q", "-b", "main", ".")
+    for name, content in (
+        ("a.txt", "a base\n"),
+        ("z.txt", "z base\n"),
+    ):
+        with open(os.path.join(path, name), "w") as handle:
+            handle.write(content)
+    git(path, "add", ".")
+    commit(path, "watch status base", 1700000000)
+    with open(os.path.join(path, "a.txt"), "a") as handle:
+        handle.write("a-unstaged-marker\n")
+    with open(os.path.join(path, "z.txt"), "a") as handle:
+        handle.write("z-unstaged-marker\n")
+    return path
+
+
+def make_watch_diff_repo(path):
+    os.makedirs(path)
+    git(path, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(path, "file.txt"), "w") as handle:
+        handle.write("one\ntwo\nthree\n")
+    git(path, "add", "file.txt")
+    commit(path, "watch diff base", 1700000000)
+    with open(os.path.join(path, "file.txt"), "a") as handle:
+        handle.write("initial-unstaged-line\n")
+    return path
+
+
+def make_watch_hscroll_repo(path):
+    os.makedirs(path)
+    git(path, "init", "-q", "-b", "main", ".")
+    old_line = "x" * 90 + "HSCROLL-OLD\n"
+    new_line = "x" * 90 + "HSCROLL-NEW\n"
+    with open(os.path.join(path, "file.txt"), "w") as handle:
+        handle.write(old_line + "tail\n")
+    git(path, "add", "file.txt")
+    commit(path, "watch hscroll base", 1700000000)
+    with open(os.path.join(path, "file.txt"), "w") as handle:
+        handle.write(new_line + "tail\n")
+    return path
+
+
+def test_watch_smoke(root):
+    repo = make_watch_log_repo(os.path.join(root, "watch-smoke"))
+    session = PtySession(["log", "--watch"], repo)
+    try:
+        check(session.read_until("Live refresh enabled", timeout=6),
+              "successful watch start shows the footer toast")
+        check(session.read_until("watch tip commit"),
+              "watch smoke view loads")
+        with open(os.path.join(repo, "tracked.txt"), "a") as handle:
+            for i in range(20):
+                handle.write("burst line %d\n" % i)
+        for i in range(5):
+            with open(os.path.join(repo, "burst-%d.txt" % i), "w") as handle:
+                handle.write("x\n")
+        rc = session.quit()
+        check(rc == 0, "immediate quit after a change burst exits cleanly")
+        check(b"1049l" in session.output,
+              "terminal is restored after quitting a watch burst")
+    finally:
+        session.close()
+
+
+def test_watch_refresh(root):
+    # (1) Log: external refs appear automatically with selection preserved;
+    # worktree-only edits neither reload the log nor cancel edit search.
+    repo = make_watch_log_repo(os.path.join(root, "watch-log"))
+    session = PtySession(["log", "--watch"], repo)
+    try:
+        check(session.read_until("watch tip commit"), "watch log loads")
+        check(session.read_until("Live refresh enabled", timeout=6),
+              "watch log shows enabled toast")
+        session.drain(0.2)
+        session.send("j")
+        session.drain(0.2)
+        session.send("/zzz")
+        session.drain(0.2)
+        with open(os.path.join(repo, "tracked.txt"), "a") as handle:
+            handle.write("dirty worktree edit\n")
+        session.drain(1.2)
+        session.output = b""
+        session.send("\r")
+        check(session.read_until('No matches for "zzz"'),
+              "worktree-only change does not reload log or cancel search edit")
+        session.send("\x1b")
+        session.drain(0.2)
+        session.output = b""
+        commit(repo, "watch external live commit", int(time.time()))
+        check(session.read_until("watch external live commit", timeout=10),
+              "external commit appears without r in watched log")
+        session.output = b""
+        session.send("m")
+        check(session.read_until("watch middle commit", timeout=6),
+              "log selection is preserved across watch refresh")
+        session.send("\x1b")
+        session.drain(0.2)
+        rc = session.quit()
+        check(rc == 0, "watch log session exits cleanly")
+    finally:
+        session.close()
+
+    # (2) Status: a burst of worktree writes plus git add refreshes without
+    # r and keeps the selected entry identity when rows shift.
+    repo = make_watch_status_repo(os.path.join(root, "watch-status"))
+    session = PtySession(["status", "--watch"], repo)
+    try:
+        check(session.read_until("z.txt"), "watch status loads")
+        session.drain(0.2)
+        session.send("j")
+        session.drain(0.2)
+        for i in range(3):
+            with open(os.path.join(repo, "a.txt"), "a") as handle:
+                handle.write("a burst %d\n" % i)
+            with open(os.path.join(repo, "z.txt"), "a") as handle:
+                handle.write("z burst %d\n" % i)
+        with open(os.path.join(repo, "new.txt"), "w") as handle:
+            handle.write("staged new file\n")
+        git(repo, "add", "new.txt")
+        check(session.read_until("new.txt", timeout=10),
+              "status burst updates without r")
+        session.drain(0.4)
+        session.output = b""
+        session.send("\r")
+        check(session.read_until("a-unstaged-marker", timeout=8),
+              "status selection identity is preserved across watch refresh")
+        rc = session.quit()
+        check(rc == 0, "watch status session exits cleanly")
+    finally:
+        session.close()
+
+    # (3) Diff: editing a tracked file refreshes the active patch without r.
+    repo = make_watch_diff_repo(os.path.join(root, "watch-diff"))
+    session = PtySession(["diff", "--watch"], repo, cols=100, lines=24)
+    try:
+        check(session.read_until("initial-unstaged-line"),
+              "watch diff loads")
+        session.output = b""
+        with open(os.path.join(repo, "file.txt"), "a") as handle:
+            handle.write("live-watch-marker\n")
+        check(session.read_until("live-watch-marker", timeout=10),
+              "diff patch updates without r in watch mode")
+        rc = session.quit()
+        check(rc == 0, "watch diff session exits cleanly")
+    finally:
+        session.close()
+
+    # (3b) Diff horizontal scroll survives a live refresh for the same file.
+    repo = make_watch_hscroll_repo(os.path.join(root, "watch-diff-hscroll"))
+    session = PtySession(["diff", "--watch"], repo, cols=100, lines=24)
+    try:
+        check(session.read_until("tail"), "hscroll diff loads")
+        session.output = b""
+        session.send("\x1b[C" * 16)
+        check(session.read_until("HSCROLL-NEW", timeout=6, plain=True),
+              "right arrow scrolls diff horizontally to the marker")
+        session.output = b""
+        live_line = "x" * 90 + "HSCROLL-LIVE\n"
+        with open(os.path.join(repo, "file.txt"), "w") as handle:
+            handle.write(live_line + "tail\n")
+        check(session.read_until("HSCROLL-LIVE", timeout=10, plain=True),
+              "diff horizontal offset is preserved across watch refresh")
+        rc = session.quit()
+        check(rc == 0, "hscroll watch session exits cleanly")
+    finally:
+        session.close()
+
+    # (4) Unavailable notifications: visible warning, manual refresh works,
+    # clean exit and repository state untouched.
+    repo = make_watch_log_repo(os.path.join(root, "watch-unavailable"))
+    session = PtySession(["log", "--watch"], repo,
+                         env_extra={"PRETTYGIT_TEST_WATCH_UNAVAILABLE": "1"})
+    try:
+        check(session.read_until("Live refresh unavailable"),
+              "unavailable watcher shows the fallback warning")
+        check(session.read_until("press r to refresh"),
+              "fallback warning mentions manual r")
+        check(session.proc.poll() is None,
+              "UI stays interactive when watcher is unavailable")
+        commit(repo, "unavailable manual refresh commit", int(time.time()))
+        session.output = b""
+        session.send("r")
+        check(session.read_until("unavailable manual refresh commit",
+                                 timeout=8),
+              "manual r still refreshes when watch is unavailable")
+        before = repo_snapshot(repo)
+        rc = session.quit()
+        after = repo_snapshot(repo)
+        check(rc == 0, "unavailable watch session exits cleanly")
+        check(before == after,
+              "unavailable watch session leaves repository unchanged")
+    finally:
+        session.close()
+
+    # (5) Moving the repository root disables watching visibly and keeps the
+    # UI usable for manual refresh/quit.
+    repo = make_watch_log_repo(os.path.join(root, "watch-root-move"))
+    moved = repo + "-moved"
+    session = PtySession(["log", "--watch"], repo)
+    try:
+        check(session.read_until("watch tip commit"), "root-move log loads")
+        os.rename(repo, moved)
+        check(session.read_until("repository moved", timeout=8),
+              "moving the repository root disables watching visibly")
+        check(session.proc.poll() is None,
+              "UI remains usable after the repository root moves")
+        rc = session.quit()
+        check(rc == 0, "root-move watch session exits cleanly")
+    finally:
+        session.close()
+
+
+def make_watch_pruning_repo(path, ignore_entry, ignored_dir):
+    os.makedirs(path)
+    git(path, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(path, ".gitignore"), "w") as handle:
+        handle.write(ignore_entry)
+    with open(os.path.join(path, "base.txt"), "w") as handle:
+        handle.write("base\n")
+    git(path, "add", ".gitignore", "base.txt")
+    commit(path, "watch pruning base", 1700000000)
+    os.makedirs(os.path.join(path, ignored_dir))
+    with open(os.path.join(path, ignored_dir, "seed.txt"), "w") as handle:
+        handle.write("seed\n")
+    return path
+
+
+def test_watch_pruning(root):
+    # (a) Churn inside a pruned ignored directory produces no refresh, and
+    # a real worktree change afterwards still refreshes in one batch.
+    repo = make_watch_pruning_repo(
+        os.path.join(root, "watch-ignored-churn"),
+        "ignored-dir/\n", "ignored-dir")
+    with open(os.path.join(repo, "base.txt"), "a") as handle:
+        handle.write("unstaged base marker\n")
+    session = PtySession(["status", "--watch"], repo)
+    try:
+        check(session.read_until("base.txt"), "ignored-churn status loads")
+        # An auto refresh cancels unconfirmed search editing, so keeping an
+        # edit alive across ignored-directory churn proves no refresh ran.
+        session.drain(0.2)
+        session.send("/zzz")
+        session.drain(0.2)
+        for i in range(5):
+            with open(os.path.join(repo, "ignored-dir", "churn-%d.txt" % i),
+                      "w") as handle:
+                handle.write("ignored churn %d\n" % i)
+        with open(os.path.join(repo, "ignored-dir", "seed.txt"), "a") as handle:
+            handle.write("more ignored churn\n")
+        session.drain(1.1)
+        session.output = b""
+        session.send("\r")
+        check(session.read_until(
+                  'No matches for "zzz" in loaded status entries'),
+              "churn inside an ignored directory produces no refresh")
+        session.send("\x1b")
+        session.drain(0.2)
+        session.output = b""
+        with open(os.path.join(repo, "visible-after-churn.txt"), "w") as handle:
+            handle.write("visible\n")
+        check(session.read_until("visible-after-churn.txt", timeout=10),
+              "real worktree change still refreshes after ignored churn")
+        rc = session.quit()
+        check(rc == 0, "ignored-churn watch session exits cleanly")
+    finally:
+        session.close()
+
+    # (b) A force-added file inside an ignored directory stops the pruning;
+    # subsequent external modifications refresh status without r.
+    repo = make_watch_pruning_repo(
+        os.path.join(root, "watch-ignored-tracked"),
+        "ignored-tracked/\n", "ignored-tracked")
+    session = PtySession(["status", "--watch"], repo)
+    try:
+        check(session.read_until("Branch main"),
+              "ignored-tracked status loads")
+        with open(os.path.join(repo, "ignored-tracked", "inside.txt"),
+                  "w") as handle:
+            handle.write("inside base\n")
+        git(repo, "add", "-f", "ignored-tracked/inside.txt")
+        check(session.read_until("inside.txt", timeout=10),
+              "force-added ignored file appears after index rebuild")
+        # Wait past the trailing 500 ms debounce plus the refresh/revalidation
+        # drain so the following modification can only be proved by the newly
+        # installed watch, not by an earlier trailing batch.
+        session.drain(1.2)
+        session.output = b""
+        with open(os.path.join(repo, "ignored-tracked", "inside.txt"),
+                  "a") as handle:
+            handle.write("modified tracked inside ignored dir\n")
+        check(session.read_until("Unstaged changes", timeout=10),
+              "tracked file inside ignored dir still refreshes status")
+        session.send("G")
+        session.drain(0.2)
+        session.output = b""
+        session.send("\r")
+        check(session.read_until("modified tracked inside ignored dir",
+                                 timeout=8),
+              "tracked ignored-dir file's own diff content refreshes")
+        rc = session.quit()
+        check(rc == 0, "ignored-tracked watch session exits cleanly")
+    finally:
+        session.close()
+
+    # (c) Editing .gitignore to un-ignore a directory rebuilds the filter,
+    # and a later modification inside that directory refreshes status.
+    repo = make_watch_pruning_repo(
+        os.path.join(root, "watch-unignore"),
+        "unignore-dir/\n", "unignore-dir")
+    session = PtySession(["status", "--watch"], repo)
+    try:
+        check(session.read_until("Branch main"),
+              "unignore status loads")
+        # Let the startup toast expire so a later redraw is unambiguous.
+        session.drain(2.4)
+        with open(os.path.join(repo, ".gitignore"), "w") as handle:
+            handle.write("# unignore-dir is no longer ignored\n")
+        check(session.read_until("unignore-dir", timeout=10),
+              "un-ignored directory appears after .gitignore rebuild")
+        # The modified .gitignore stays as the only status entry once the
+        # single untracked file is removed; removing it inside the un-ignored
+        # directory must be observed after the filter rebuild. Wait past the
+        # trailing 500 ms debounce plus drain so no earlier batch can satisfy
+        # this check.
+        session.drain(1.2)
+        session.output = b""
+        os.remove(os.path.join(repo, "unignore-dir", "seed.txt"))
+        removed_output = session.drain(1.2)
+        check(removed_output != b"" and b"unignore-dir" not in removed_output,
+              "change in un-ignored directory refreshes status")
+        rc = session.quit()
+        check(rc == 0, "unignore watch session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_watch_extras(root):
+    # Dirty inactive view reloads on switch without r.
+    repo = os.path.join(root, "watch-dirty-switch")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(repo, "base.txt"), "w") as handle:
+        handle.write("base\n")
+    git(repo, "add", "base.txt")
+    commit(repo, "watch dirty switch base", 1700000000)
+    session = PtySession(["status", "--watch"], repo)
+    try:
+        check(session.read_until("Branch main"),
+              "dirty-switch status loads")
+        session.send("1")
+        check(session.read_until("watch dirty switch base"),
+              "switches to log view")
+        session.drain(0.2)
+        with open(os.path.join(repo, "dirty-while-log.txt"), "w") as handle:
+            handle.write("created while log active\n")
+        session.drain(1.4)
+        session.output = b""
+        session.send("2")
+        check(session.read_until("dirty-while-log.txt", timeout=6),
+              "dirty inactive status view reloads on switch without r")
+        rc = session.quit()
+        check(rc == 0, "dirty-switch watch session exits cleanly")
+    finally:
+        session.close()
+
+    # Worktree *.lock files are not filtered as git metadata locks.
+    repo = os.path.join(root, "watch-lock")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(repo, "Cargo.lock"), "w") as handle:
+        handle.write("version = 1\n")
+    git(repo, "add", "Cargo.lock")
+    commit(repo, "watch lock base", 1700000000)
+    session = PtySession(["status", "--watch"], repo)
+    try:
+        check(session.read_until("Branch main"), "lock status loads")
+        with open(os.path.join(repo, "Cargo.lock"), "a") as handle:
+            handle.write("changed = true\n")
+        check(session.read_until("Cargo.lock", timeout=8),
+              "worktree Cargo.lock change refreshes status")
+        rc = session.quit()
+        check(rc == 0, "lock watch session exits cleanly")
+    finally:
+        session.close()
+
+
 def main():
     if not os.path.exists(BIN):
         print("binary not found: %s" % BIN)
@@ -2703,6 +3114,7 @@ def main():
         make_repo(repo)
         test_plain_cli(repo)
         test_basic_session(repo)
+        test_watch_smoke(root)
         test_empty_repo()
         test_fake_git_failure(repo)
         if not QUICK:
@@ -2736,6 +3148,9 @@ def main():
             test_mouse(repo)
             test_paging(root)
             test_go_end(root)
+            test_watch_refresh(root)
+            test_watch_pruning(root)
+            test_watch_extras(root)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

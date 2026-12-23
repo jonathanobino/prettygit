@@ -4,6 +4,18 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## Unreleased — v1.1 Live refresh
+
+- Add opt-in `--watch` for `log`, `status` and `diff`: local worktree,
+  index and ref changes refresh only the affected active view after a
+  fixed trailing 500 ms debounce, preserving selection and scroll.
+  Backends are FSEvents on macOS and recursive inotify on Linux, with
+  ignored directories pruned via Git's own ignore rules (tracked files
+  are never excluded). When filesystem notifications are unavailable
+  the viewer warns once and keeps working with manual `r` refresh;
+  nothing is polled or fetched.
+- Document the v1.1 candidate measurements in [BENCHMARKS.md](BENCHMARKS.md).
+
 ## v1.0.1 — macOS deployment target fix
 
 - Build the macOS release archive for macOS 14 or newer. The v1.0.0

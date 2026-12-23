@@ -25,6 +25,7 @@ typedef struct {
     PgDiffMode mode;
     int no_highlight;
     int include_untracked; /* unstaged mode only: list untracked as additions */
+    int watch;             /* opt-in filesystem live refresh */
     const char *const *revisions; /* borrowed argv strings */
     size_t revision_count;
     const char *const *pathspecs; /* borrowed argv strings */

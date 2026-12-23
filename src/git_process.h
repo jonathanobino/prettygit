@@ -32,6 +32,12 @@ enum PgGitStatus {
 int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
                PgGitResult *result);
 
+/* As pg_git_run, also feeding input_len bytes to the child's stdin while
+ * draining stdout/stderr (non-blocking, bounded by the caller's input). */
+int pg_git_run_with_input(char *const argv[], const char *input,
+                          size_t input_len, size_t max_output,
+                          size_t max_error, PgGitResult *result);
+
 /* As pg_git_run, but polls with a short timeout and kills/reaps the child
  * promptly when *cancel becomes nonzero. Used by the diff worker so the UI
  * stays responsive and superseded requests can be discarded. */

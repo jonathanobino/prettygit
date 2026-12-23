@@ -126,12 +126,14 @@ void pg_git_result_free(PgGitResult *result)
     pg_git_result_init(result);
 }
 
-static int run_process(char *const argv[], size_t max_output,
+static int run_process(char *const argv[], const char *input,
+                       size_t input_len, size_t max_output,
                        size_t max_error, PgGitResult *result,
                        const atomic_bool *cancel)
 {
     int output_pipe[2] = {-1, -1};
     int error_pipe[2] = {-1, -1};
+    int input_pipe[2] = {-1, -1};
     posix_spawn_file_actions_t actions;
     char **child_env = NULL;
     size_t child_env_count = 0;
@@ -141,10 +143,14 @@ static int run_process(char *const argv[], size_t max_output,
     struct capture err_capture;
     int out_open = 1;
     int err_open = 1;
+    int in_open = 0;
+    size_t input_written = 0;
     int too_large = 0;
     int out_of_memory = 0;
     int io_error = 0;
     int cancelled = 0;
+    struct sigaction old_pipe_action;
+    int pipe_ignored = 0;
     char chunk[8192];
 
     pg_git_result_init(result);
@@ -158,7 +164,17 @@ static int run_process(char *const argv[], size_t max_output,
     if (!argv || !argv[0]) {
         return PG_GIT_SPAWN_FAILED;
     }
+    if (!input) {
+        input_len = 0;
+    }
     if (pipe(output_pipe) != 0 || pipe(error_pipe) != 0) {
+        close_fd(output_pipe[0]);
+        close_fd(output_pipe[1]);
+        close_fd(error_pipe[0]);
+        close_fd(error_pipe[1]);
+        return PG_GIT_SPAWN_FAILED;
+    }
+    if (input_len > 0 && pipe(input_pipe) != 0) {
         close_fd(output_pipe[0]);
         close_fd(output_pipe[1]);
         close_fd(error_pipe[0]);
@@ -172,6 +188,8 @@ static int run_process(char *const argv[], size_t max_output,
         close_fd(output_pipe[1]);
         close_fd(error_pipe[0]);
         close_fd(error_pipe[1]);
+        close_fd(input_pipe[0]);
+        close_fd(input_pipe[1]);
         return PG_GIT_OUT_OF_MEMORY;
     }
 
@@ -181,10 +199,16 @@ static int run_process(char *const argv[], size_t max_output,
         close_fd(output_pipe[1]);
         close_fd(error_pipe[0]);
         close_fd(error_pipe[1]);
+        close_fd(input_pipe[0]);
+        close_fd(input_pipe[1]);
         return PG_GIT_SPAWN_FAILED;
     }
     posix_spawn_file_actions_adddup2(&actions, output_pipe[1], STDOUT_FILENO);
     posix_spawn_file_actions_adddup2(&actions, error_pipe[1], STDERR_FILENO);
+    if (input_len > 0) {
+        posix_spawn_file_actions_adddup2(&actions, input_pipe[0],
+                                         STDIN_FILENO);
+    }
     if (output_pipe[0] > STDERR_FILENO) {
         posix_spawn_file_actions_addclose(&actions, output_pipe[0]);
     }
@@ -197,30 +221,65 @@ static int run_process(char *const argv[], size_t max_output,
     if (error_pipe[1] > STDERR_FILENO) {
         posix_spawn_file_actions_addclose(&actions, error_pipe[1]);
     }
+    if (input_pipe[0] > STDERR_FILENO) {
+        posix_spawn_file_actions_addclose(&actions, input_pipe[0]);
+    }
+    if (input_pipe[1] > STDERR_FILENO) {
+        posix_spawn_file_actions_addclose(&actions, input_pipe[1]);
+    }
     spawn_status = posix_spawnp(&pid, argv[0], &actions, NULL, argv, child_env);
     posix_spawn_file_actions_destroy(&actions);
     free(child_env);
     close_fd(output_pipe[1]);
     close_fd(error_pipe[1]);
+    if (input_len > 0) {
+        close_fd(input_pipe[0]);
+        input_pipe[0] = -1;
+    }
     if (spawn_status != 0) {
         close_fd(output_pipe[0]);
         close_fd(error_pipe[0]);
+        close_fd(input_pipe[1]);
         return PG_GIT_SPAWN_FAILED;
     }
+    if (input_len > 0) {
+        int flags = fcntl(input_pipe[1], F_GETFL, 0);
 
-    while (out_open || err_open) {
-        struct pollfd fds[2];
+        if (flags < 0 ||
+            fcntl(input_pipe[1], F_SETFL, flags | O_NONBLOCK) < 0) {
+            io_error = 1;
+            close_fd(input_pipe[1]);
+            input_pipe[1] = -1;
+        } else {
+            struct sigaction ignore_action;
 
+            memset(&ignore_action, 0, sizeof(ignore_action));
+            ignore_action.sa_handler = SIG_IGN;
+            sigemptyset(&ignore_action.sa_mask);
+            sigaction(SIGPIPE, &ignore_action, &old_pipe_action);
+            pipe_ignored = 1;
+            in_open = 1;
+        }
+    }
+
+    while (out_open || err_open || in_open) {
+        struct pollfd fds[3];
+        nfds_t nfds = 0;
+        size_t out_index = 0;
+        size_t err_index = 0;
+        size_t in_index = 0;
+        int poll_status;
+
+        if (in_open && input_written >= input_len) {
+            close_fd(input_pipe[1]);
+            input_pipe[1] = -1;
+            in_open = 0;
+        }
         if (cancel && atomic_load(cancel)) {
             kill(pid, SIGKILL);
             cancelled = 1;
             break;
         }
-        nfds_t nfds = 0;
-        size_t out_index = 0;
-        size_t err_index = 0;
-        int poll_status;
-
         if (out_open) {
             out_index = nfds;
             fds[nfds].fd = output_pipe[0];
@@ -235,6 +294,16 @@ static int run_process(char *const argv[], size_t max_output,
             fds[nfds].revents = 0;
             nfds++;
         }
+        if (in_open) {
+            in_index = nfds;
+            fds[nfds].fd = input_pipe[1];
+            fds[nfds].events = POLLOUT;
+            fds[nfds].revents = 0;
+            nfds++;
+        }
+        if (nfds == 0) {
+            break;
+        }
         poll_status = poll(fds, nfds, cancel ? 100 : -1);
         if (poll_status < 0) {
             if (errno == EINTR) {
@@ -243,6 +312,38 @@ static int run_process(char *const argv[], size_t max_output,
             io_error = 1;
             kill(pid, SIGKILL);
             break;
+        }
+        if (in_open && (fds[in_index].revents &
+                        (POLLOUT | POLLERR | POLLHUP))) {
+            size_t remaining = input_len - input_written;
+            ssize_t written = -1;
+
+            if (fds[in_index].revents & POLLOUT) {
+                written = write(input_pipe[1], input + input_written,
+                                remaining);
+            }
+            if (written > 0) {
+                input_written += (size_t)written;
+            } else if (written < 0 && errno == EINTR) {
+                /* retry on the next poll */
+            } else if (written < 0 && (errno == EAGAIN ||
+                                       errno == EWOULDBLOCK)) {
+                /* pipe full: wait for POLLOUT again */
+            } else if (written < 0 && errno == EPIPE) {
+                close_fd(input_pipe[1]);
+                input_pipe[1] = -1;
+                in_open = 0;
+            } else if (written == 0 || (fds[in_index].revents &
+                                        (POLLERR | POLLHUP))) {
+                close_fd(input_pipe[1]);
+                input_pipe[1] = -1;
+                in_open = 0;
+            } else {
+                io_error = 1;
+                close_fd(input_pipe[1]);
+                input_pipe[1] = -1;
+                in_open = 0;
+            }
         }
         if (out_open && (fds[out_index].revents & (POLLIN | POLLHUP | POLLERR))) {
             ssize_t count = read(output_pipe[0], chunk, sizeof(chunk));
@@ -298,6 +399,10 @@ static int run_process(char *const argv[], size_t max_output,
     }
     close_fd(output_pipe[0]);
     close_fd(error_pipe[0]);
+    close_fd(input_pipe[1]);
+    if (pipe_ignored) {
+        sigaction(SIGPIPE, &old_pipe_action, NULL);
+    }
 
     {
         int status = 0;
@@ -360,14 +465,22 @@ static int run_process(char *const argv[], size_t max_output,
 int pg_git_run(char *const argv[], size_t max_output, size_t max_error,
                PgGitResult *result)
 {
-    return run_process(argv, max_output, max_error, result, NULL);
+    return run_process(argv, NULL, 0, max_output, max_error, result, NULL);
+}
+
+int pg_git_run_with_input(char *const argv[], const char *input,
+                          size_t input_len, size_t max_output,
+                          size_t max_error, PgGitResult *result)
+{
+    return run_process(argv, input, input_len, max_output, max_error, result,
+                       NULL);
 }
 
 int pg_git_run_cancelable(char *const argv[], size_t max_output,
                           size_t max_error, PgGitResult *result,
                           const atomic_bool *cancel)
 {
-    return run_process(argv, max_output, max_error, result, cancel);
+    return run_process(argv, NULL, 0, max_output, max_error, result, cancel);
 }
 
 int pg_process_write_stdin(char *const argv[], const char *input,

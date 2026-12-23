@@ -28,6 +28,13 @@ typedef struct {
     PgStatus *initial_status;
     PgDiffMeta *initial_diff_meta;
     PgCommitInfo *initial_inspector;
+    /* Optional opt-in live refresh watcher created by the caller before
+     * preloads. Ownership transfers to the app (destroyed on exit). A
+     * non-NULL handle may be disabled (pg_watch_fd() -1), in which case the
+     * app shows the fallback warning and keeps manual refresh working. */
+    struct PgWatch *watch;
+    int watch_requested;
+    const char *watch_error; /* borrowed fallback when watch is NULL */
 } PgAppConfig;
 
 /* Run the interactive UI until 'q' or a termination signal.

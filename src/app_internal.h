@@ -7,6 +7,7 @@
 #include "event_input.h"
 #include "scrollbar.h"
 #include "theme.h"
+#include "watch.h"
 
 #define PG_EDIT_MAX 255
 
@@ -116,6 +117,7 @@ typedef struct {
     long long diff_hscroll;
     size_t diff_max_line_width;
     int diff_focus_file;
+    int diff_scroll_restore_pending;
     int diff_tree_visible;
     int diff_tree_manual;
     int diff_sidebar_w_override;
@@ -141,6 +143,13 @@ typedef struct {
     /* Transient toast (bottom-right, auto-dismisses). */
     char *toast_message;
     long long toast_deadline_ms;
+
+    /* Opt-in live refresh (--watch). */
+    PgWatch *watch;
+    int watch_requested;
+    int watch_warned;
+    PgWatchCoalescer watch_coalescer;
+    unsigned dirty_views; /* bit per PgView, for inactive primary views */
 
     int help_mode;
     long long help_scroll;
@@ -203,6 +212,7 @@ void search_jump_log(App *app, int forward);
 
 /* Search helpers (app.c). */
 void encode_utf8(uint32_t cp, char *out, size_t *length);
+void cancel_search_edit(App *app);
 void search_start(App *app);
 void search_clear(App *app);
 void show_current_search_status(App *app);
@@ -262,10 +272,11 @@ void handle_inspector_special(App *app, PgSpecialKey special);
 void handle_inspector_mouse(App *app, const PgInputEvent *event);
 
 /* Events (app_events.c). */
-void refresh_diff(App *app);
+int refresh_diff_ex(App *app, int announce);
 int handle_diff_char(App *app, uint32_t cp);
 void handle_diff_special(App *app, PgSpecialKey special);
 void handle_diff_mouse(App *app, const PgInputEvent *event);
+void apply_watch_refresh(App *app, unsigned mask);
 int handle_event(App *app, const PgInputEvent *event);
 
 void draw_log(const App *app);

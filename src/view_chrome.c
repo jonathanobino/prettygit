@@ -52,6 +52,8 @@ static const char *const help_lines_log[] = {
     "  Loads 500 commits at a time; keeps at most 4 pages (2000 commits).",
     "  Further history loads on demand unless -n limits it.",
     "  Search covers loaded metadata only (subject, author, hash, refs).",
+    "  --watch refreshes ~0.5 s after local changes; r is fallback.",
+    "  Ignored dirs without tracked files are skipped; edits rebuild.",
     "  Graph connectors at a page boundary are drawn for that page.",
     "",
     "PrettyGit is read-only: it never writes repository files, index or refs.",
@@ -91,6 +93,8 @@ static const char *const help_lines_status[] = {
     "  Branch, upstream and ahead/behind counts are shown when available.",
     "  A file can appear under both Staged and Unstaged changes.",
     "  Ignored files are excluded. Search covers loaded paths only.",
+    "  --watch refreshes ~0.5 s after local changes; r is fallback.",
+    "  Ignored dirs without tracked files are skipped; edits rebuild.",
     "",
     "PrettyGit is read-only: it never writes repository files, index or refs.",
 };
@@ -135,6 +139,8 @@ static const char *const help_lines_diff[] = {
     "Scope and limits",
     "  Only the selected file's patch is loaded (on demand, cancellable).",
     "  Patches are capped at 16 MiB; binary files show metadata only.",
+    "  --watch refreshes ~0.5 s after local changes; r is fallback.",
+    "  Ignored dirs without tracked files are skipped; edits rebuild.",
     "",
     "PrettyGit is read-only: it never writes repository files, index or refs.",
 };

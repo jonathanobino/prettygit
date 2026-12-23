@@ -30,14 +30,22 @@ static void reset_diff_patch_state(App *app)
     app->diff_patch_loaded = 0;
     app->diff_cached_total[0] = app->diff_cached_total[1] = -1;
     app->diff_lang = PG_LANG_PLAIN;
+    app->diff_scroll_restore_pending = 0;
 }
 
 void install_diff_job(App *app, PgDiffJob *job)
 {
     {
-        int same_path = app->diff_patch_loaded && app->diff_patch_path &&
-                        job->path &&
-                        strcmp(app->diff_patch_path, job->path) == 0;
+        /* Compare against the currently selected metadata path: refresh
+         * metadata reloads clear the installed patch before the async job
+         * arrives. */
+        int same_path =
+            app->diff_has_selection &&
+            app->diff_selected < app->diff_meta.count &&
+            app->diff_meta.files[app->diff_selected].path && job->path &&
+            strcmp(app->diff_meta.files[app->diff_selected].path,
+                   job->path) == 0;
+
         if (!same_path) {
             app->diff_hscroll = 0;
         }
@@ -72,12 +80,15 @@ void install_diff_job(App *app, PgDiffJob *job)
         if (app->diff_pending_bottom) {
             app->diff_pending_bottom = 0;
             app->diff_scroll = (long long)1 << 40;
-            clamp_diff_scrolls(app);
         }
+        clamp_diff_scrolls(app);
     } else if (job->result != 1) {
+        app->diff_scroll = 0;
+        app->diff_hscroll = 0;
         app->diff_patch_path = job->path ? strdup(job->path) : NULL;
         app->diff_patch_error = job->error;
         job->error = NULL;
+        clamp_diff_scrolls(app);
     }
     pg_diff_job_free(job);
     /* File matches precede patch lines and keep their positions when the
@@ -467,6 +478,17 @@ void clamp_diff_scrolls(App *app)
     if (maximum < 0) {
         maximum = 0;
     }
+    if (app->diff_scroll_restore_pending && !app->diff_patch_loaded) {
+        /* A refresh restored the previous offsets; wait for the new patch
+         * to arrive and clamp vertical/horizontal offsets there. */
+        if (app->diff_scroll < 0) {
+            app->diff_scroll = 0;
+        }
+        if (app->diff_hscroll < 0) {
+            app->diff_hscroll = 0;
+        }
+        return;
+    }
     if (app->diff_scroll > maximum) {
         app->diff_scroll = maximum;
     }
@@ -711,6 +733,7 @@ void select_diff_entry(App *app, size_t index)
         app->diff_scroll = 0;
         app->diff_hscroll = 0;
         app->diff_pending_bottom = 0;
+        app->diff_scroll_restore_pending = 0;
         start_diff_load_for_selected(app);
     }
 }
@@ -950,6 +973,7 @@ int load_diff_metadata(App *app, const char *select_path)
     if (app->diff_has_selection) {
         start_diff_load_for_selected(app);
     }
+    app->dirty_views &= ~(1u << PG_VIEW_DIFF);
     return 1;
 }
 

@@ -135,6 +135,8 @@ int pg_diff_parse_options(int argc, char **argv, int start_index,
             options->no_highlight = 1;
         } else if (strcmp(arg, "--untracked") == 0) {
             options->include_untracked = 1;
+        } else if (strcmp(arg, "--watch") == 0) {
+            options->watch = 1;
         } else if (arg[0] == '-' && arg[1] != '\0') {
             pg_set_error(error_out, "unsupported option: %s", arg);
             pg_diff_options_free(options);

@@ -523,27 +523,56 @@ static void diff_scroll_lines_by(App *app, long long delta)
     clamp_diff_scrolls(app);
 }
 
-void refresh_diff(App *app)
+int refresh_diff_ex(App *app, int announce)
 {
     char *selected_path = NULL;
     int saved_focus = app->diff_focus_file;
+    int saved_has_selection = app->diff_has_selection;
+    long long saved_file_scroll = app->diff_file_scroll;
+    long long saved_scroll = app->diff_scroll;
+    long long saved_hscroll = app->diff_hscroll;
+    int same_path = 0;
 
     if (app->diff_options.mode == PG_DIFF_PREVIEW) {
         if (app->diff_has_selection) {
             start_diff_load_for_selected(app);
-            set_status(app, "Refreshed");
+            app->dirty_views &= ~(1u << PG_VIEW_DIFF);
+            if (announce) {
+                set_status(app, "Refreshed");
+            }
         }
-        return;
+        return 1;
     }
-    if (app->diff_has_selection &&
-        app->diff_selected < app->diff_meta.count) {
+    if (saved_has_selection && app->diff_selected < app->diff_meta.count) {
         selected_path = strdup(app->diff_meta.files[app->diff_selected].path);
     }
-    if (load_diff_metadata(app, selected_path)) {
-        app->diff_focus_file = saved_focus;
-        set_status(app, "Refreshed");
+    if (!load_diff_metadata(app, selected_path)) {
+        free(selected_path);
+        return 0;
+    }
+    app->diff_focus_file = saved_focus;
+    if (selected_path && app->diff_has_selection &&
+        app->diff_selected < app->diff_meta.count &&
+        strcmp(app->diff_meta.files[app->diff_selected].path,
+               selected_path) == 0) {
+        same_path = 1;
+    }
+    if (same_path) {
+        app->diff_file_scroll = saved_file_scroll;
+        app->diff_scroll = saved_scroll;
+        app->diff_hscroll = saved_hscroll;
+        app->diff_scroll_restore_pending = 1;
+        /* Keep restored scroll offsets until the new patch arrives; install
+         * clamps them against the fresh rows and widest line. */
+        clamp_diff_scrolls(app);
+    } else {
+        app->diff_scroll_restore_pending = 0;
     }
     free(selected_path);
+    if (announce) {
+        set_status(app, "Refreshed");
+    }
+    return 1;
 }
 
 static int diff_page_lines(const App *app)
@@ -605,6 +634,7 @@ int handle_diff_char(App *app, uint32_t cp)
         app->diff_layout_sbs_pref = current ? 0 : 1;
         app->diff_layout_manual = 1;
         app->diff_scroll = 0;
+        app->diff_scroll_restore_pending = 0;
         diff_geometry(app, &sidebar_w, &diff_x, &diff_w, &tree_visible, &sbs);
         set_status(app, sbs ? "Side-by-side diff" : "Unified diff");
         clamp_diff_scrolls(app);
@@ -624,7 +654,7 @@ int handle_diff_char(App *app, uint32_t cp)
         return 0;
     }
     if (cp == 'r') {
-        refresh_diff(app);
+        (void)refresh_diff_ex(app, 1);
         return 0;
     }
     if (cp == 'g') {
@@ -1046,6 +1076,51 @@ static int handle_normal_event(App *app, const PgInputEvent *event)
         }
     }
     return 0;
+}
+
+void apply_watch_refresh(App *app, unsigned mask)
+{
+    unsigned log_mask = pg_watch_refresh_mask(
+        PG_WATCH_TARGET_LOG, app->diff_options.mode,
+        app->diff_options.revision_count);
+    unsigned status_mask = pg_watch_refresh_mask(
+        PG_WATCH_TARGET_STATUS, app->diff_options.mode,
+        app->diff_options.revision_count);
+    unsigned diff_mask = pg_watch_refresh_mask(
+        PG_WATCH_TARGET_DIFF, app->diff_options.mode,
+        app->diff_options.revision_count);
+    int status_reloaded = 0;
+
+    if (mask & log_mask) {
+        if (app->view == PG_VIEW_LOG) {
+            cancel_search_edit(app);
+            (void)reload_window(app);
+        } else {
+            app->dirty_views |= 1u << PG_VIEW_LOG;
+        }
+    }
+    if (mask & status_mask) {
+        if (app->view == PG_VIEW_STATUS) {
+            cancel_search_edit(app);
+            if (load_status(app)) {
+                status_reloaded = 1;
+            }
+        } else {
+            app->dirty_views |= 1u << PG_VIEW_STATUS;
+        }
+    }
+    if (mask & diff_mask) {
+        if (app->view == PG_VIEW_DIFF) {
+            cancel_search_edit(app);
+            (void)refresh_diff_ex(app, 0);
+        } else {
+            app->dirty_views |= 1u << PG_VIEW_DIFF;
+        }
+    }
+    if ((mask & PG_WATCH_HEAD) &&
+        !(app->view == PG_VIEW_STATUS && status_reloaded)) {
+        update_branch(app, NULL);
+    }
 }
 
 int handle_event(App *app, const PgInputEvent *event)

@@ -140,6 +140,25 @@ leaves your shell profile alone.
   250,000 grouped entries; diff file metadata shares the same style of
   bound (16 MiB captured output, 250,000 files). Larger outputs fail with
   a visible error instead of growing memory without limit.
+- `--watch` (opt-in; there is no `w` key) relies on FSEvents on macOS and
+  inotify on Linux, coalesces relevant events for about 500 ms after the
+  last event, refreshes only the affected active view (inactive views
+  reload when entered), preserves selection/scroll where possible, and
+  never polls or fetches. On Linux, exceeding 4096 watches or 2 MiB of
+  watched path storage disables watching with a visible warning and
+  manual `r` fallback; macOS caps ignore-prefix filtering only and keeps
+  watching conservatively. Platforms without notifications use the same
+  manual fallback warning.
+- With `--watch`, ignored directories without tracked index entries are
+  pruned from watching; ignored files directly in watched directories
+  still trigger conservative refreshes, and a directory containing
+  tracked entries (including submodules) is never pruned. `.gitignore`
+  and `.git/info/exclude` changes rebuild the filter (as does a queue
+  overflow), and index changes revalidate pruned directories so
+  force-added files start being watched; changes to a configured global
+  excludes file take effect at the next rebuild or restart. Changes inside a
+  submodule's internal Git metadata (such as its checked-out HEAD) are not
+  seen as parent ref updates — use `r` or make a worktree change.
 - Each loaded patch is capped at 16 MiB (only the active file is loaded;
   previous patches are discarded), and stored line text is capped at
   64 KiB per line (longer lines are truncated, not fatal). Combined merge
@@ -219,7 +238,7 @@ built-in side-by-side diff view and no `show` subcommand; its log view was
 used for the commit-subject measurement.
 [Full results, limitations and raw data](BENCHMARKS.md#v10-release-candidate)
 
-## Usage (v1.0.1)
+## Usage
 
 ```sh
 prettygit                       # Open the log (all refs, graph off)
@@ -232,8 +251,12 @@ prettygit log --max-count=100    # Same as -n 100 (-n100 also accepted)
 prettygit log --first-parent HEAD
 prettygit log --group-by-day     # Date headers are on by default (toggle with 'd')
 prettygit log --no-group-by-day  # Start without date headers (toggle with 'd')
+prettygit log --watch            # Opt-in live refresh from local changes
+prettygit --watch                # Same for the default log view
 prettygit status                 # Branch/upstream + grouped working tree
+prettygit status --watch         # Live-refreshing status view
 prettygit diff                   # Unstaged tracked changes
+prettygit diff --watch           # Live-refreshing diff view
 prettygit diff --staged          # Staged changes (--cached is an alias)
 prettygit diff main...HEAD       # Three-dot (merge-base) comparison
 prettygit diff main..HEAD        # Two-endpoint range (same as main HEAD)
@@ -249,12 +272,33 @@ prettygit --version
 Only the options above are accepted; anything else fails with an explicit
 error instead of being passed through to Git. `-h` and `-V` are short
 aliases for `--help` and `--version`; `log` also accepts
-`--max-count <count>` and `-n<count>`. `status` takes no arguments,
-`show` takes at most one revision (default `HEAD`), `--staged`/`--cached`
-accepts at most one revision, and `--untracked` is valid only for the
-unstaged diff. Revisions, ranges and pathspecs (after `--`) keep native Git
-semantics. Exit status is 0 for `--help`/`--version` and clean quits, 2 for
-command-line usage errors, and 1 for terminal, Git or runtime errors.
+`--max-count <count>` and `-n<count>`. `status` takes only `--watch`,
+`show` takes at most one revision (default `HEAD`) and rejects `--watch`,
+`--staged`/`--cached` accepts at most one revision, and `--untracked` is
+valid only for the unstaged diff. Revisions, ranges and pathspecs (after
+`--`) keep native Git semantics. Exit status is 0 for `--help`/`--version`
+and clean quits, 2 for command-line usage errors, and 1 for terminal, Git
+or runtime errors.
+
+`--watch` is opt-in and CLI-only (there is no `w` toggle). After a
+relevant local filesystem or Git metadata event it waits about 500 ms of
+quiet (each relevant event restarts the debounce) and then refreshes only
+the affected active view from local state; inactive views are marked dirty
+and reload when entered. It never polls or fetches. Ignored directories
+that contain no tracked index entries are omitted from watching, while
+ignored individual files inside watched directories still trigger a
+conservative refresh. Editing `.gitignore` or `.git/info/exclude`, or
+overflow of the notification queue, rebuilds the watch filters; index
+changes (for example `git add -f` inside an ignored directory) trigger
+targeted revalidation that unprunes directories which gained tracked
+entries. Changes to a configured global excludes file take effect at the
+next rebuild or restart. Linux caps watching at 4096
+watches / 2 MiB of path storage and macOS caps ignore-prefix filtering
+(disabling filtering only); Linux watch-budget exhaustion falls back to
+manual `r` with a visible warning, as do platforms without filesystem
+notifications. Changes to a submodule's checked-out HEAD inside its
+internal Git metadata are not classified as parent ref changes (worktree
+changes in the submodule still refresh; use `r` if needed).
 
 PrettyGit requires stdin and stdout to be terminals (`TERM` unset or `dumb`
 is rejected) and must run inside a Git worktree; subdirectories are found
@@ -298,7 +342,7 @@ header.
 | `g` | Toggle graph |
 | `d` | Toggle day grouping (Today/Yesterday/Dec 15, 2026 headers, display only) |
 | `m` | Open the selected commit's full message (log only; `m` toggles it in the inspector) |
-| `r` | Refresh from local Git state (never fetches) |
+| `r` | Refresh from local Git state (never fetches); with `--watch` the view also refreshes automatically after ~500 ms of quiet |
 | `?` | Open the help modal (Esc or `?` closes it) |
 | `1` / `2` / `3` | Switch to log / status / diff view |
 | `q` | Quit (terminal state is restored) |
@@ -337,7 +381,7 @@ untracked files, so PrettyGit does too by default in `prettygit diff`;
 | `m` (inspector) | Toggle the full commit message; navigation keys and wheel scroll it while shown |
 | `y` (inspector) | Copy the full hash to the clipboard |
 | `/`, `n`/`N`, Esc | Search, next/previous match, cancel/clear search |
-| `r` | Refresh from local Git state (never fetches) |
+| `r` | Refresh from local Git state (never fetches); with `--watch` the view also refreshes automatically after ~500 ms of quiet |
 | `1` / `2` / `3` | Switch to log / status / diff view |
 | `?` | Help for the current view |
 | Esc (inspector) | Return to the previous view |

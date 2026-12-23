@@ -365,6 +365,7 @@ int load_status(App *app)
     }
     free_status_identity(&identity);
     recompute_status_matches(app);
+    app->dirty_views &= ~(1u << PG_VIEW_STATUS);
     return 1;
 }
 
@@ -400,6 +401,7 @@ int ensure_log_loaded(App *app)
     }
     app->scroll_line = 0;
     recompute_log_matches(app);
+    app->dirty_views &= ~(1u << PG_VIEW_LOG);
     return 1;
 }
 
@@ -410,8 +412,14 @@ void switch_view(App *app, PgView target)
         return;
     }
     if (target == PG_VIEW_STATUS) {
-        if (!app->status_loaded && !load_status(app)) {
-            return; /* stay in current view; footer holds the error */
+        if (!app->status_loaded) {
+            if (!load_status(app)) {
+                return; /* stay in current view; footer holds the error */
+            }
+        } else if (app->dirty_views & (1u << PG_VIEW_STATUS)) {
+            if (!load_status(app)) {
+                return;
+            }
         }
     } else if (target == PG_VIEW_DIFF) {
         if (app->diff_options.mode == PG_DIFF_COMMIT) {
@@ -423,11 +431,23 @@ void switch_view(App *app, PgView target)
             app->diff_options = app->base_diff_options;
             app->diff_loaded = 0;
         }
-        if (!app->diff_loaded && !load_diff_metadata(app, NULL)) {
+        if (!app->diff_loaded) {
+            if (!load_diff_metadata(app, NULL)) {
+                return;
+            }
+        } else if (app->dirty_views & (1u << PG_VIEW_DIFF)) {
+            if (!refresh_diff_ex(app, 0)) {
+                return;
+            }
+        }
+    } else if (!app->log_loaded) {
+        if (!ensure_log_loaded(app)) {
+            return; /* stay in current view; footer holds the error */
+        }
+    } else if (app->dirty_views & (1u << PG_VIEW_LOG)) {
+        if (!reload_window(app)) {
             return;
         }
-    } else if (!ensure_log_loaded(app)) {
-        return; /* stay in current view; footer holds the error */
     }
     /* Search is scoped to the current view. */
     free(app->confirmed_query);

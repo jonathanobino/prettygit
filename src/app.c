@@ -167,6 +167,13 @@ void encode_utf8(uint32_t cp, char *out, size_t *length)
     out[*length] = '\0';
 }
 
+void cancel_search_edit(App *app)
+{
+    app->search_editing = 0;
+    app->edit_length = 0;
+    app->edit_buffer[0] = '\0';
+}
+
 void search_start(App *app)
 {
     app->search_editing = 1;
@@ -406,7 +413,7 @@ int handle_inspector_char(App *app, uint32_t cp)
         } else if (cp == 'N') {
             search_jump_current(app, 0);
         } else if (cp == 'r') {
-            refresh_diff(app);
+            (void)refresh_diff_ex(app, 1);
         }
         return 0;
     }
@@ -580,8 +587,32 @@ static void restore_signals(const struct signal_state *state)
     sigaction(SIGPIPE, &state->pipe_action, NULL);
 }
 
+static char *watch_unavailable_message(const char *reason)
+{
+    if (!reason || reason[0] == '\0') {
+        reason = "filesystem notifications unavailable";
+    }
+    return dup_printf("Live refresh unavailable: %s; press r to refresh",
+                      reason);
+}
+
+static void warn_watch_if_disabled(App *app)
+{
+    if (!app->watch || app->watch_warned) {
+        return;
+    }
+    if (pg_watch_fd(app->watch) >= 0) {
+        return;
+    }
+    set_status_error_owned(
+        app, watch_unavailable_message(pg_watch_last_error(app->watch)));
+    app->watch_warned = 1;
+}
+
 static void app_free(App *app)
 {
+    pg_watch_destroy(app->watch);
+    app->watch = NULL;
     pg_diff_worker_destroy(&app->worker);
     free_window_pages(app);
     free(app->confirmed_query);
@@ -619,9 +650,12 @@ int pg_app_run(const PgAppConfig *config)
     int result = 0;
 
     memset(&app, 0, sizeof(app));
+    pg_watch_coalescer_init(&app.watch_coalescer);
     pg_diff_worker_init(&app.worker);
     app.diff_search_cursor = -1;
     app.diff_cursor_row = -1;
+    app.watch = config ? (PgWatch *)config->watch : NULL;
+    app.watch_requested = config ? config->watch_requested : 0;
     if (config && config->log_options) {
         app.options = *config->log_options;
     } else {
@@ -725,6 +759,24 @@ int pg_app_run(const PgAppConfig *config)
     request_terminal_background();
     pg_theme_init(&app.theme);
     terminal_mouse(1);
+    if (app.watch) {
+        if (pg_watch_fd(app.watch) >= 0) {
+            show_toast_owned(&app, strdup("Live refresh enabled"));
+        } else {
+            set_status_error_owned(
+                &app,
+                watch_unavailable_message(pg_watch_last_error(app.watch)));
+            app.watch_warned = 1;
+        }
+    } else if (app.watch_requested) {
+        const char *reason =
+            config && config->watch_error
+                ? config->watch_error
+                : "filesystem notifications unavailable";
+
+        set_status_error_owned(&app, watch_unavailable_message(reason));
+        app.watch_warned = 1;
+    }
     if (app.view != PG_VIEW_INSPECTOR) {
         app.diff_top_offset = branch_rows();
         update_branch(&app, app.status_loaded ? &app.status : NULL);
@@ -822,13 +874,28 @@ int pg_app_run(const PgAppConfig *config)
         }
 
         {
-            struct pollfd pfds[2];
-            /* 100 ms to reassemble a split escape sequence before treating
-             * a lone ESC as the Esc key; otherwise wake up when the toast
-             * expires so the next repaint removes it. */
-            int timeout = pg_input_has_pending(parser) ? 100
-                                                       : toast_poll_timeout(&app);
+            struct pollfd pfds[3];
+            /* Wake on input, worker completion, watcher readability, or the
+             * earliest of: pending escape-sequence timeout, toast expiry,
+             * coalesced watch batch deadline. -1 blocks until an event. */
+            long long now_ms = now_monotonic_ms();
+            int timeout = -1;
+            int candidate;
             int poll_result;
+
+            candidate = pg_input_has_pending(parser) ? 100 : -1;
+            if (candidate >= 0) {
+                timeout = candidate;
+            }
+            candidate = toast_poll_timeout(&app);
+            if (candidate >= 0 && (timeout < 0 || candidate < timeout)) {
+                timeout = candidate;
+            }
+            candidate =
+                pg_watch_coalescer_timeout_ms(&app.watch_coalescer, now_ms);
+            if (candidate >= 0 && (timeout < 0 || candidate < timeout)) {
+                timeout = candidate;
+            }
 
             pfds[0].fd = STDIN_FILENO;
             pfds[0].events = POLLIN;
@@ -836,7 +903,10 @@ int pg_app_run(const PgAppConfig *config)
             pfds[1].fd = app.worker.notify[0];
             pfds[1].events = POLLIN;
             pfds[1].revents = 0;
-            poll_result = poll(pfds, 2, timeout);
+            pfds[2].fd = app.watch ? pg_watch_fd(app.watch) : -1;
+            pfds[2].events = POLLIN;
+            pfds[2].revents = 0;
+            poll_result = poll(pfds, 3, timeout);
             if (poll_result < 0) {
                 if (errno == EINTR) {
                     continue;
@@ -845,30 +915,61 @@ int pg_app_run(const PgAppConfig *config)
             }
             if (poll_result == 0) {
                 pg_input_flush_timeout(parser);
-                continue;
-            }
-            if (pfds[1].revents & (POLLIN | POLLHUP | POLLERR)) {
-                PgDiffJob *job = pg_diff_worker_take(&app.worker);
-                if (job) {
-                    install_diff_job(&app, job);
+            } else {
+                if (pfds[1].revents & (POLLIN | POLLHUP | POLLERR)) {
+                    PgDiffJob *job = pg_diff_worker_take(&app.worker);
+                    if (job) {
+                        install_diff_job(&app, job);
+                    }
                 }
-                continue;
-            }
-            if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
-                unsigned char buffer[1024];
-                ssize_t count = read(STDIN_FILENO, buffer, sizeof(buffer));
-                if (count > 0) {
-                    pg_input_feed(parser, buffer, (size_t)count);
-                } else if (count == 0) {
-                    break; /* stdin EOF: terminal went away */
-                } else if (errno == EINTR) {
-                    continue;
-                } else if (errno == EIO) {
-                    break;
-                } else {
-                    break;
+                if (pfds[2].fd >= 0 &&
+                    (pfds[2].revents & (POLLIN | POLLHUP | POLLERR))) {
+                    unsigned mask = pg_watch_drain(app.watch);
+
+                    if (app.watch &&
+                        pg_watch_last_error(app.watch) != NULL) {
+                        if (!app.watch_warned) {
+                            set_status_error_owned(
+                                &app,
+                                watch_unavailable_message(
+                                    pg_watch_last_error(app.watch)));
+                            app.watch_warned = 1;
+                        }
+                        pg_watch_destroy(app.watch);
+                        app.watch = NULL;
+                    }
+                    if (mask != PG_WATCH_NONE) {
+                        pg_watch_coalescer_offer(&app.watch_coalescer, mask,
+                                                 now_monotonic_ms());
+                    }
+                }
+                if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
+                    unsigned char buffer[1024];
+                    ssize_t count =
+                        read(STDIN_FILENO, buffer, sizeof(buffer));
+
+                    if (count > 0) {
+                        pg_input_feed(parser, buffer, (size_t)count);
+                    } else if (count == 0) {
+                        break; /* stdin EOF: terminal went away */
+                    } else if (errno == EINTR) {
+                        continue;
+                    } else if (errno == EIO) {
+                        break;
+                    } else {
+                        break;
+                    }
                 }
             }
+        }
+        {
+            unsigned ready_mask = pg_watch_coalescer_take(
+                &app.watch_coalescer, now_monotonic_ms());
+
+            if (ready_mask != PG_WATCH_NONE) {
+                apply_watch_refresh(&app, ready_mask);
+            }
+            warn_watch_if_disabled(&app);
         }
     }
 

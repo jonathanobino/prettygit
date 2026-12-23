@@ -30,13 +30,24 @@ Non-goals: staging, commits, checkout, fetch/pull/push, merge/rebase, conflict r
 | `prettygit log -n 100` | At most 100 commits |
 | `prettygit log --no-merges` | Exclude merge commits |
 | `prettygit log --first-parent` | Follow first parents |
+| `prettygit [log] --watch` | Opt-in live refresh from local changes; no polling or fetch |
 | `prettygit status` | Index and working tree state |
+| `prettygit status --watch` | Opt-in live status refresh |
 | `prettygit diff` | Unstaged tracked changes |
+| `prettygit diff --watch` | Opt-in live diff refresh |
 | `prettygit diff --staged` / `--cached` | Staged changes |
 | `prettygit diff main...HEAD` | Native Git three-dot diff semantics |
 | `prettygit diff A B` / `A..B` | Native Git two-endpoint diff semantics |
-| `prettygit show HEAD` | Inspect the given commit |
+| `prettygit show HEAD` | Inspect the given commit; rejects `--watch` |
 | `prettygit --help` / `--version` | Plain output; no TUI |
+
+`--watch` is CLI-only (no interactive toggle key), off by default, and
+available for log, status and diff. Relevant local filesystem/metadata
+events are debounced for about 500 ms after the last event before
+refreshing the affected active view from local Git state; there is no
+polling or fetching. When filesystem notifications are unavailable, the
+UI continues in manual mode with a visible warning and `r` still
+refreshes. `show --watch` is rejected explicitly.
 
 Support `--` pathspec separation for log and diff. Initially accept only explicitly implemented options and reject unsupported ones with a useful error rather than silently ignoring them. Document supported flags. Never pass arbitrary flags through to Git: options such as output-file, external diff or configuration overrides could defeat read-only behavior or parser assumptions.
 
@@ -126,7 +137,12 @@ Language-aware syntax highlighting is a core requirement of the diff engine, ena
 Conceptual module boundaries (adjust only when justified). The current
 implementation keeps these responsibilities in flat `src/*.c` files
 (`main`, `app`, `event_input`, `git_process`, `*_query`/`*_model`,
-`highlight`, `text_util`) rather than the subdirectories sketched below:
+`highlight`, `text_util`) rather than the subdirectories sketched below.
+Opt-in live refresh lives in `watch.c` (repository path discovery, event
+classification, debounce coalescer, view-scope masks and Git-backed
+ignore-directory pruning) with platform notification backends in
+`watch_fsevents.c` (macOS), `watch_inotify.c` (Linux) and `watch_stub.c`
+(other platforms).
 
 ```text
 src/
@@ -175,6 +191,10 @@ Memory usage must be bounded by explicit limits for retained commit pages, file 
 Initial proposed defaults: 500 commits per initial log page, 16 MiB total patch cache, 64 KiB maximum rendered input line (clip/report larger lines), and a bounded file metadata model. Document actual limits and eviction behavior. Very large single-file patches may use bounded windows with re-read or controlled temporary backing storage outside the repository; do not imply all patches are fully resident.
 
 Use a blocking event loop while idle; no recurring polling or background fetch. Render only on state changes. Slow Git queries must not freeze input once asynchronous loading is introduced. Refresh and navigation cancel superseded work. Do not cache working-tree results across refresh without invalidation.
+
+Opt-in `--watch` keeps the blocking loop: it adds a pollable notification descriptor plus a debounce deadline, with no recurring polling, timers or fetches when idle or unavailable. Relevant (classified, unfiltered) events coalesce into one refresh about 500 ms after the last event; ignored/filtered events must not reset the timer, and events arriving during a synchronous refresh form a new batch. Only the affected active view reloads (log on HEAD/refs; status on all; diff by comparison mode; commit inspection never auto-reloads); other primary views are marked dirty and reload when entered. Unconfirmed search editing is cancelled before an automatic reload, and selection/scroll state is preserved where the item still exists.
+
+Ignored directories are pruned from watching using Git itself: `git check-ignore` (batched `-z --stdin` where feasible) for directory ignore state, and `git ls-files -z -- <dir>` to veto pruning whenever any tracked index entry (including a submodule entry) exists below the directory. Individual ignored files inside watched directories remain conservative triggers. `.gitignore` in the worktree and `.git/info/exclude` in the actual/common Git directory trigger a bounded full watch-filter rebuild (as does notification queue overflow); index changes trigger targeted revalidation of pruned directories so force-added files become watched; global excludes-file changes take effect at the next rebuild or restart. Drain may perform that bounded, cap-limited Git oracle work on trigger events, never unbounded scans or waiting for future events. Platform notifications may use bounded ignore-prefix filtering (macOS; exceeding caps disables filtering only) or bounded directory watches (Linux: at most 4096 watches and 2 MiB of watched path storage; exceeding after pruning disables watching with a visible warning and manual `r` fallback). Changes to a submodule's internal Git metadata such as its checked-out HEAD are not treated as parent ref updates; worktree changes inside it still refresh.
 
 Initial engineering targets, not guarantees:
 

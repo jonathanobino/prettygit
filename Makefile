@@ -45,6 +45,19 @@ CFLAGS += -fsanitize=address,undefined -fno-sanitize-recover=all -O1 -g
 LDFLAGS += -fsanitize=address,undefined
 endif
 
+ifeq ($(shell uname -s),Darwin)
+WATCH_SRC := src/watch_fsevents.c
+WATCH_LIBS := -framework CoreServices
+else
+ifeq ($(shell uname -s),Linux)
+WATCH_SRC := src/watch_inotify.c
+WATCH_LIBS :=
+else
+WATCH_SRC := src/watch_stub.c
+WATCH_LIBS :=
+endif
+endif
+
 CORE_SRCS := src/app.c src/app_log.c src/app_status.c \
              src/app_diff.c src/app_events.c src/log_view.c \
              src/status_view.c src/diff_render.c src/inspector_view.c \
@@ -54,7 +67,8 @@ CORE_SRCS := src/app.c src/app_log.c src/app_status.c \
              src/git_process.c src/highlight.c \
              src/inspect_query.c src/log_graph.c src/log_model.c \
              src/log_query.c \
-             src/status_model.c src/status_query.c src/text_util.c
+             src/status_model.c src/status_query.c src/text_util.c \
+             src/watch.c $(WATCH_SRC)
 SRCS := src/main.c $(CORE_SRCS)
 
 OBJS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRCS))
@@ -66,7 +80,7 @@ TEST_OBJS := $(CORE_OBJS) $(BUILD_DIR)/test_prettygit.o
 all: prettygit
 
 $(BUILD_DIR)/prettygit: $(OBJS)
-	$(CC) $(LDFLAGS) -pthread $(OBJS) -o $@ $(NCURSES_LIBS)
+	$(CC) $(LDFLAGS) -pthread $(OBJS) -o $@ $(NCURSES_LIBS) $(WATCH_LIBS)
 	@if [ "$(RELEASE)" = "1" ]; then strip $@; fi
 
 prettygit: $(BUILD_DIR)/prettygit
@@ -83,7 +97,7 @@ $(BUILD_DIR)/test_prettygit.o: tests/test_prettygit.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR)/test_prettygit: $(TEST_OBJS) $(BUILD_DIR)/prettygit
-	$(CC) $(LDFLAGS) -pthread $(TEST_OBJS) -o $@ $(NCURSES_LIBS)
+	$(CC) $(LDFLAGS) -pthread $(TEST_OBJS) -o $@ $(NCURSES_LIBS) $(WATCH_LIBS)
 
 run: all
 	./prettygit $(ARGS)
