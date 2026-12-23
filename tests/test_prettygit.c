@@ -1395,6 +1395,37 @@ static void test_diff_file_tree(void)
         }
     }
 
+    /* 'o' on a direct file whose node contains everything keeps the node
+     * collapsed and parks the cursor on its header when there is no
+     * visible fallback entry. */
+    {
+        static const char *paths[] = {
+            "top/a/one.ts",
+            "top/b/two.ts",
+            "top/rootfile.ts"
+        };
+        static const long long adds[] = {1, 2, 3};
+
+        load_tree_fixture(&app, paths, adds, 3);
+        CHECK(app.diff_row_count == 6);
+        if (app.diff_row_count == 6) {
+            CHECK(app.diff_rows[0].is_header &&
+                  tree_label_equals(&app.diff_rows[0], "top"));
+            app.diff_has_selection = 1;
+            app.diff_selected = 2;
+            app.diff_cursor_row = diff_row_for_entry(&app, 2);
+            CHECK(app.diff_cursor_row == 5);
+            diff_toggle_directory(&app, "top", 3);
+            CHECK(diff_dir_is_collapsed(&app, "top", 3));
+            CHECK(app.diff_row_count == 1);
+            CHECK(app.diff_rows[0].is_header &&
+                  tree_label_equals(&app.diff_rows[0], "top"));
+            CHECK(diff_row_for_entry(&app, 2) < 0);
+            CHECK(app.diff_cursor_row == 0);
+            app.diff_has_selection = 0;
+        }
+    }
+
     /* One immediate-parent run emits plain file rows without headers. */
     {
         static const char *paths[] = {"sub/one.ts", "sub/two.ts"};

@@ -701,8 +701,33 @@ static int diff_tree_indent(int depth)
     return depth * DIFF_TREE_INDENT_STEP;
 }
 
+/* Draw the final path component within avail cells. When it exceeds the
+ * budget, keep its tail after an ellipsis so siblings differing only at
+ * the end remain distinguishable. */
+static int draw_tree_final(int y, int x, int avail, const char *final,
+                           size_t final_width, attr_t attr)
+{
+    if (avail <= 0) {
+        return x;
+    }
+    if (final_width <= (size_t)avail || avail == 1) {
+        return draw_segment(y, x, avail, final, attr);
+    }
+    {
+        int end = x + avail;
+        size_t tail_width = (size_t)avail - 1;
+        size_t offset = final_width - tail_width;
+
+        x = draw_segment(y, x, 1, "\xE2\x80\xA6", attr);
+        if (x < end) {
+            x = draw_segment_offset(y, x, end - x, final, attr, offset);
+        }
+        return x;
+    }
+}
+
 /* Draw one header label within avail cells, eliding leading components
- * ("…/trailing/components") and clipping the final component's tail only
+ * ("…/trailing/components") and preserving the final component's tail
  * when it alone exceeds the budget. */
 static int draw_tree_label(int y, int x, int avail, const char *label,
                            size_t label_len, attr_t attr)
@@ -771,12 +796,12 @@ static int draw_tree_label(int y, int x, int avail, const char *label,
                     x = draw_segment(y, x, label_end - x, copy + best, attr);
                 }
             } else {
-                x = draw_segment(y, x, avail, final, attr);
+                x = draw_tree_final(y, x, avail, final, final_width, attr);
             }
         } else {
             /* Even the final component alone leaves no room beside the
-             * elision marker: keep it and clip its tail safely. */
-            x = draw_segment(y, x, avail, final, attr);
+             * elision marker: keep its tail visible instead. */
+            x = draw_tree_final(y, x, avail, final, final_width, attr);
         }
     }
     free(copy);
@@ -836,12 +861,8 @@ static void draw_diff_file_list(const App *app, int area_w)
             size_t label_len;
             char suffix[48];
             int suffix_w;
+            int remaining;
 
-            if (indent >= width) {
-                continue;
-            }
-            x = draw_segment(y, indent, width - indent,
-                             closed ? "▸" : "▾", base | A_BOLD);
             if (item->dir_len == 0) {
                 label = "Root";
                 label_len = 4;
@@ -854,10 +875,23 @@ static void draw_diff_file_list(const App *app, int area_w)
             }
             snprintf(suffix, sizeof(suffix), " (%zu)", item->group_count);
             suffix_w = (int)strlen(suffix);
-            x = draw_tree_label(y, x, width - x - suffix_w, label, label_len,
+            if (indent > 0 && width - indent - 1 - suffix_w < 1) {
+                indent = 0;
+            }
+            x = draw_segment(y, indent, width - indent,
+                             closed ? "▸" : "▾", base | A_BOLD);
+            remaining = width - x;
+            x = draw_tree_label(y, x, remaining - suffix_w, label, label_len,
                                 base | A_BOLD);
-            if (x < width) {
-                x = draw_segment(y, x, width - x, suffix, base | A_BOLD);
+            remaining = width - x;
+            if (remaining > 0) {
+                if (suffix_w <= remaining) {
+                    x = draw_segment(y, x, remaining, suffix, base | A_BOLD);
+                } else {
+                    x = draw_segment_offset(y, x, remaining, suffix,
+                                            base | A_BOLD,
+                                            (size_t)(suffix_w - remaining));
+                }
             }
             end = x;
             if (closed && end + counts <= width) {

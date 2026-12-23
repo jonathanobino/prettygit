@@ -2346,6 +2346,28 @@ def test_diff_file_tree(root):
         check(b"+12" in session.output,
               "file-tree title keeps total added counts")
         session.drain(0.4)
+
+        # Collapse Root (SGR row 3), then search into its hidden subtree.
+        session.output = b""
+        session.send("\x1b[<0;5;3M")
+        session.send("\x1b[<0;5;3m")
+        session.drain(0.5)
+        text = session.output.decode("utf-8", "replace")
+        check("one.ts" not in text and "two.ts" not in text and
+              "use.ts" not in text and "get.ts" not in text,
+              "collapsing Root hides the whole changed tree")
+        check("▸" in text, "collapsed Root shows the collapsed marker")
+        session.output = b""
+        session.send("/two.ts\r")
+        check(session.read_until("const two = 2;", plain=True),
+              "search expands a collapsed Root and opens the file")
+        session.drain(0.4)
+        plain = without_styles(session.output)
+        check(b"api (2)" in plain and b"two.ts" in plain,
+              "search into a collapsed Root redraws the file row and parent header")
+        session.send("\x1b")  # clear search before the next collapsed-node search
+        session.drain(0.3)
+
         session.output = b""
         # SGR rows (1-based): 1 branch, 2 Files, 3 Root, 4 compressed node.
         session.send("\x1b[<0;5;4M")
@@ -2361,8 +2383,198 @@ def test_diff_file_tree(root):
         session.send("/two.ts\r")
         check(session.read_until("const two = 2;", plain=True),
               "search expands hidden ancestors and opens the file")
+        session.drain(0.4)
+        plain = without_styles(session.output)
+        check(b"api (2)" in plain and b"two.ts" in plain,
+              "search expands the redrawn file row and parent header")
         rc = session.quit()
         check(rc == 0, "file-tree session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_diff_tree_refresh_preserve(root):
+    repo = os.path.join(root, "tree-refresh-repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    files = [
+        ("apps/shared/feature/alpha/one.ts", "const one = 1;\n"),
+        ("apps/shared/feature/alpha/two.ts", "const two = 2;\n"),
+        ("apps/shared/feature/beta/three.ts", "const three = 3;\n"),
+    ]
+    for rel, content in files:
+        path = os.path.join(repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write(content)
+    git(repo, "add", "-N", ".")
+
+    session = PtySession(["diff"], repo, cols=100, lines=24)
+    try:
+        check(session.read_until("Files (3)"), "tree-refresh diff loads")
+        check(session.read_until("alpha (2)") and
+              session.read_until("beta (1)"),
+              "shared top node shows its child directories")
+        session.drain(0.4)
+        session.output = b""
+        # SGR row 3: branch, Files, depth-0 shared compressed node.
+        session.send("\x1b[<0;5;3M")
+        session.send("\x1b[<0;5;3m")
+        session.drain(0.5)
+        text = session.output.decode("utf-8", "replace")
+        check("one.ts" not in text and "two.ts" not in text and
+              "three.ts" not in text,
+              "clicking the shared top node hides every file")
+        check("▸" in text, "collapsed shared top node shows collapsed marker")
+        session.output = b""
+        session.send("r")
+        check(session.read_until("Refreshed"),
+              "refresh completes after collapsing the selected file's node")
+        session.drain(0.4)
+        plain = without_styles(session.output)
+        check(b"alpha (2)" not in plain and b"beta (1)" not in plain and
+              b"A one.ts" not in plain and b"A two.ts" not in plain and
+              b"A three.ts" not in plain,
+              "refresh keeps the collapsed node hidden")
+        session.output = b""
+        session.send("\r")
+        check(session.read_until("alpha (2)", plain=True) and
+              session.read_until("one.ts", plain=True),
+              "Enter on the refreshed collapsed header reopens the subtree")
+        rc = session.quit()
+        check(rc == 0, "tree-refresh session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_diff_tree_refresh_viewport(root):
+    repo = os.path.join(root, "tree-refresh-viewport-repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    for i in range(12):
+        rel = os.path.join("dir", "part%02d" % (i % 3), "file%02d.txt" % i)
+        path = os.path.join(repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write("line %02d\n" % i)
+    git(repo, "add", "-N", ".")
+
+    session = PtySession(["diff"], repo, cols=100, lines=8)
+    try:
+        check(session.read_until("Files (12)"), "refresh-viewport diff loads")
+        check(session.read_until("line 00", plain=True),
+              "refresh-viewport initial patch loads")
+        session.drain(0.5)
+        session.output = b""
+        for _ in range(6):
+            session.send("\x1b[<65;10;5M")  # wheel down over the file pane
+        session.drain(0.6)
+        session.output = b""
+        session.send("tt")  # full repaint of the scrolled rows
+        session.drain(0.6)
+        plain = without_styles(session.output)
+        check(b"file00.txt" not in plain and b"file11.txt" in plain,
+              "wheel scrolling moves the selected first row offscreen")
+        session.output = b""
+        session.send("r")
+        check(session.read_until("Refreshed"),
+              "refresh completes with the selection scrolled away")
+        session.drain(0.4)
+        check(session.read_until("line 00", plain=True),
+              "refreshed patch reloads without scrolling the list")
+        session.output = b""
+        session.send("tt")  # full repaint after refresh
+        session.drain(0.6)
+        plain = without_styles(session.output)
+        check(b"file00.txt" not in plain and b"file11.txt" in plain,
+              "refresh keeps the scrolled viewport instead of snapping to selection")
+        rc = session.quit()
+        check(rc == 0, "refresh-viewport session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_diff_tree_orderfile(root):
+    repo = os.path.join(root, "tree-order-repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    files = [
+        ("a/b/one.ts", "const one = 1;\n"),
+        ("a/z.txt", "const z = 3;\n"),
+        ("a/b/two.ts", "const two = 2;\n"),
+        ("root.txt", "const root = 4;\n"),
+    ]
+    for rel, content in files:
+        path = os.path.join(repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write(content)
+    order = os.path.join(repo, ".order")
+    with open(order, "w") as handle:
+        handle.write("a/b/one.ts\na/z.txt\na/b/two.ts\nroot.txt\n")
+    git(repo, "config", "diff.orderFile", order)
+    git(repo, "add", "a/b/one.ts", "a/z.txt", "a/b/two.ts", "root.txt")
+
+    session = PtySession(["diff", "--staged"], repo, cols=100, lines=24)
+    try:
+        check(session.read_until("Files (4)"), "orderFile diff loads")
+        session.drain(0.5)
+        text = without_styles(session.output)
+        names = [b"one.ts", b"two.ts", b"z.txt", b"root.txt"]
+        positions = [text.find(name) for name in names]
+        check(all(pos >= 0 for pos in positions) and
+              positions == sorted(positions),
+              "orderFile metadata is sorted before building the tree")
+        rc = session.quit()
+        check(rc == 0, "orderFile session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_diff_tree_narrow_labels(root):
+    repo = os.path.join(root, "tree-narrow-repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    base = os.path.join("apps", "lending", "screens")
+    sibling_a = os.path.join(
+        base, "beneficial-owners-identification-experience-alpha")
+    sibling_b = os.path.join(
+        base, "beneficial-owners-identification-experience-beta")
+    files = [
+        (os.path.join(sibling_a, "one.ts"), "const one = 1;\n"),
+        (os.path.join(sibling_b, "two.ts"), "const two = 2;\n"),
+    ]
+    for rel, content in files:
+        path = os.path.join(repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write(content)
+    git(repo, "add", "-N", ".")
+
+    session = PtySession(["diff"], repo, cols=80, lines=24)
+    try:
+        check(session.read_until("Files (2)"), "narrow-label diff loads")
+        session.drain(0.4)
+        session.output = b""
+        # Shrink sidebar to its 16-column minimum, then repaint the full
+        # rows (ncurses otherwise keeps unchanged tail cells).
+        session.send("---tt")
+        session.drain(0.8)
+        plain = without_styles(session.output)
+        valid = True
+        try:
+            plain.decode("utf-8")
+        except UnicodeDecodeError:
+            valid = False
+        check(valid and b"\xef\xbf\xbd" not in plain,
+              "narrow header labels stay valid UTF-8")
+        check(b"alpha" in plain and b"beta" in plain,
+              "narrow labels keep distinguishing tails of long siblings")
+        check(plain.count(b"(1)") >= 2,
+              "narrow labels keep group count suffixes visible")
+        rc = session.quit()
+        check(rc == 0, "narrow-label session exits cleanly")
     finally:
         session.close()
 
@@ -3205,6 +3417,10 @@ def main():
             test_focus_selection(root)
             test_diff_dir_collapse(root)
             test_diff_file_tree(root)
+            test_diff_tree_refresh_preserve(root)
+            test_diff_tree_refresh_viewport(root)
+            test_diff_tree_orderfile(root)
+            test_diff_tree_narrow_labels(root)
             test_search_highlights(root)
             test_search(repo)
             test_refresh_and_readonly(repo)

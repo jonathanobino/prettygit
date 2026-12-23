@@ -465,8 +465,8 @@ int pg_diff_fetch_metadata(const PgDiffOptions *options, PgDiffMeta *meta,
                                             "file list");
             return -1;
         }
-        pg_diff_sort_meta(meta);
     }
+    pg_diff_sort_meta(meta);
     return 0;
 }
 

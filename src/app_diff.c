@@ -660,7 +660,7 @@ static int diff_expand_entry_group(App *app, size_t entry)
     }
     dir = diff_entry_parent(&app->diff_meta.files[entry], &len);
     for (pos = 0; pos <= len; pos++) {
-        if ((pos == len || dir[pos] == '/') &&
+        if ((pos == 0 || pos == len || dir[pos] == '/') &&
             diff_dir_is_collapsed(app, dir, pos)) {
             diff_dir_set_collapsed(app, dir, pos, 0);
             changed = 1;
@@ -734,22 +734,98 @@ void clamp_diff_scrolls(App *app)
     }
 }
 
-static void ensure_diff_file_visible(App *app)
+static long long diff_header_row_for_dir(const App *app, const char *dir,
+                                         size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < app->diff_row_count; i++) {
+        const PgDiffListRow *row = &app->diff_rows[i];
+
+        if (row->is_header && row->dir_len == len &&
+            memcmp(row->dir, dir, len) == 0) {
+            return (long long)i;
+        }
+    }
+    return -1;
+}
+
+/* Deepest visible header whose directory prefix contains entry. */
+static long long diff_ancestor_header_row(const App *app, size_t entry)
+{
+    const char *dir;
+    size_t dir_len;
+    size_t i;
+    long long best = -1;
+    size_t best_len = 0;
+
+    if (entry >= app->diff_meta.count) {
+        return -1;
+    }
+    dir = diff_entry_parent(&app->diff_meta.files[entry], &dir_len);
+    for (i = 0; i < app->diff_row_count; i++) {
+        const PgDiffListRow *row = &app->diff_rows[i];
+
+        if (!row->is_header || row->dir_len > dir_len) {
+            continue;
+        }
+        if (row->dir_len == 0) {
+            /* Root covers every entry. */
+        } else if (memcmp(row->dir, dir, row->dir_len) != 0 ||
+                   (row->dir_len < dir_len && dir[row->dir_len] != '/')) {
+            continue;
+        }
+        if (best < 0 || row->dir_len > best_len) {
+            best = (long long)i;
+            best_len = row->dir_len;
+        }
+    }
+    return best;
+}
+
+/* Selected file row when visible, else its deepest visible ancestor
+ * header; -1 when there is no selection. */
+long long diff_selection_target_row(App *app)
+{
+    long long row;
+
+    if (!app->diff_has_selection || app->diff_selected >= app->diff_meta.count) {
+        return -1;
+    }
+    row = diff_row_for_entry(app, app->diff_selected);
+    if (row < 0) {
+        row = diff_ancestor_header_row(app, app->diff_selected);
+    }
+    return row;
+}
+
+long long ensure_diff_file_visible_ex(App *app, int expand)
 {
     long long visible = content_height() - app->diff_top_offset - 1;
     long long row;
 
-    if (!app->diff_has_selection || visible <= 0) {
+    if (!app->diff_has_selection) {
         clamp_diff_scrolls(app);
-        return;
+        return -1;
     }
-    /* Landing on a file (search, status, cross-file navigation, refresh)
-     * expands its directory group so the selection is visible. */
-    (void)diff_expand_entry_group(app, app->diff_selected);
-    row = diff_row_for_entry(app, app->diff_selected);
+    if (visible <= 0) {
+        clamp_diff_scrolls(app);
+        row = diff_row_for_entry(app, app->diff_selected);
+        if (row < 0 && !expand) {
+            row = diff_ancestor_header_row(app, app->diff_selected);
+        }
+        return row;
+    }
+    /* Landing on a file (search, status, cross-file navigation) expands
+     * its directory groups; refresh keeps collapsed nodes collapsed. */
+    if (expand) {
+        (void)diff_expand_entry_group(app, app->diff_selected);
+    }
+    row = expand ? diff_row_for_entry(app, app->diff_selected)
+                 : diff_selection_target_row(app);
     if (row < 0) {
         clamp_diff_scrolls(app);
-        return;
+        return -1;
     }
     if (row < app->diff_file_scroll) {
         app->diff_file_scroll = row;
@@ -757,6 +833,12 @@ static void ensure_diff_file_visible(App *app)
         app->diff_file_scroll = row - visible + 1;
     }
     clamp_diff_scrolls(app);
+    return row;
+}
+
+static void ensure_diff_file_visible(App *app)
+{
+    (void)ensure_diff_file_visible_ex(app, 1);
 }
 
 void diff_ensure_cursor_visible(App *app)
@@ -796,11 +878,13 @@ void diff_toggle_directory(App *app, const char *dir, size_t len)
     size_t i;
     size_t fallback = (size_t)-1;
     size_t previous = (size_t)-1;
+    int hid_selection = 0;
 
     diff_dir_set_collapsed(app, dir, len, !was_collapsed);
     diff_rebuild_rows(app);
     if (!was_collapsed && app->diff_has_selection &&
         diff_row_for_entry(app, app->diff_selected) < 0) {
+        hid_selection = 1;
         for (i = 0; i < app->diff_row_count; i++) {
             size_t entry;
 
@@ -831,6 +915,15 @@ void diff_toggle_directory(App *app, const char *dir, size_t len)
     if (cursor_on_header) {
         app->diff_cursor_row = cursor_before;
         diff_ensure_cursor_visible(app);
+    } else if (hid_selection) {
+        long long header_row = diff_header_row_for_dir(app, dir, len);
+
+        if (header_row >= 0) {
+            app->diff_cursor_row = header_row;
+            diff_ensure_cursor_visible(app);
+        } else {
+            clamp_diff_scrolls(app);
+        }
     } else if (app->diff_has_selection) {
         ensure_diff_file_visible(app);
         app->diff_cursor_row =
@@ -1160,11 +1253,13 @@ void search_jump_diff(App *app, int forward)
     show_diff_search_status(app);
 }
 
-int load_diff_metadata(App *app, const char *select_path)
+int load_diff_metadata_ex(App *app, const char *select_path,
+                          int expand_selected)
 {
     PgDiffMeta fresh;
     char *error = NULL;
     size_t i;
+    long long selected_row;
 
     pg_diff_worker_cancel(&app->worker);
     if (pg_diff_fetch_metadata(&app->diff_options, &fresh, &error) != 0) {
@@ -1195,17 +1290,20 @@ int load_diff_metadata(App *app, const char *select_path)
     app->diff_hscroll = 0;
     app->diff_focus_file = COLS >= 80;
     reset_diff_patch_state(app);
-    ensure_diff_file_visible(app);
+    selected_row = ensure_diff_file_visible_ex(app, expand_selected);
     app->diff_cursor_row =
-        app->diff_has_selection
-            ? diff_row_for_entry(app, app->diff_selected)
-            : -1;
+        app->diff_has_selection ? selected_row : -1;
     recompute_diff_matches(app);
     if (app->diff_has_selection) {
         start_diff_load_for_selected(app);
     }
     app->dirty_views &= ~(1u << PG_VIEW_DIFF);
     return 1;
+}
+
+int load_diff_metadata(App *app, const char *select_path)
+{
+    return load_diff_metadata_ex(app, select_path, 1);
 }
 
 void clear_search_silent(App *app)

@@ -532,6 +532,7 @@ int refresh_diff_ex(App *app, int announce)
     long long saved_scroll = app->diff_scroll;
     long long saved_hscroll = app->diff_hscroll;
     int same_path = 0;
+    int was_visible = 0;
 
     if (app->diff_options.mode == PG_DIFF_PREVIEW) {
         if (app->diff_has_selection) {
@@ -543,10 +544,21 @@ int refresh_diff_ex(App *app, int announce)
         }
         return 1;
     }
+    {
+        long long visible_rows =
+            content_height() - app->diff_top_offset - 1;
+        long long target_row = diff_selection_target_row(app);
+
+        if (app->diff_has_selection && visible_rows > 0 &&
+            target_row >= saved_file_scroll &&
+            target_row - saved_file_scroll < visible_rows) {
+            was_visible = 1;
+        }
+    }
     if (saved_has_selection && app->diff_selected < app->diff_meta.count) {
         selected_path = strdup(app->diff_meta.files[app->diff_selected].path);
     }
-    if (!load_diff_metadata(app, selected_path)) {
+    if (!load_diff_metadata_ex(app, selected_path, 0)) {
         free(selected_path);
         return 0;
     }
@@ -567,6 +579,13 @@ int refresh_diff_ex(App *app, int announce)
         clamp_diff_scrolls(app);
     } else {
         app->diff_scroll_restore_pending = 0;
+    }
+    if (was_visible) {
+        long long row = ensure_diff_file_visible_ex(app, 0);
+
+        if (app->diff_has_selection) {
+            app->diff_cursor_row = row;
+        }
     }
     free(selected_path);
     if (announce) {

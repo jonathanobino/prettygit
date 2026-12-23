@@ -253,6 +253,8 @@ void diff_rebuild_rows(App *app);
 long long diff_row_for_entry(App *app, size_t entry);
 void clamp_diff_scrolls(App *app);
 void diff_ensure_cursor_visible(App *app);
+long long diff_selection_target_row(App *app);
+long long ensure_diff_file_visible_ex(App *app, int expand);
 void diff_toggle_directory(App *app, const char *dir, size_t len);
 void show_diff_search_status(App *app);
 void select_diff_entry(App *app, size_t index);
@@ -265,6 +267,8 @@ void jump_diff_hunk(App *app, int forward);
 void search_confirm_diff(App *app);
 void search_jump_diff(App *app, int forward);
 int load_diff_metadata(App *app, const char *select_path);
+int load_diff_metadata_ex(App *app, const char *select_path,
+                          int expand_selected);
 void clear_search_silent(App *app);
 int open_diff_for_status_entry(App *app, const PgStatusEntry *entry);
 
