@@ -142,7 +142,7 @@ Acceptance criteria:
 
 ## v1.0 — First stable release
 
-Released in v1.0.0; latest release is v1.1.0.
+Released in v1.0.0; latest release is v1.2.0.
 
 Acceptance criteria:
 - [x] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
@@ -167,6 +167,8 @@ Acceptance criteria:
 ## v1.2 — Hierarchical file tree
 
 Replace the flat per-directory grouping in the diff file list (and the inspector diffs reusing it) with a hierarchical file tree, so deep paths and sibling directories sharing a long prefix stop repeating one truncated header per leaf directory.
+
+Released in v1.2.0.
 
 Acceptance criteria:
 - [x] Build the tree from the changed file paths: intermediate nodes for shared path prefixes, files nested under their directories, and the repository `Root` for root-level files. Compress single-child chains that contain no direct files into a single node, so a shared prefix is shown once instead of once per leaf directory at every depth.
