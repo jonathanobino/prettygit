@@ -19,6 +19,7 @@
 #include "event_input.h"
 #include "git_process.h"
 #include "app_internal.h"
+#include "config.h"
 #include "log_graph.h"
 #include "log_model.h"
 #include "diff_model.h"
@@ -2623,6 +2624,236 @@ static void test_input_parser(void)
     CHECK(pg_input_next(&parser, &event) == 1 && event.codepoint == 'j');
 }
 
+static void test_config_path(void)
+{
+    char path[256];
+
+    CHECK(pg_config_resolve_path("/tmp/xdg", "/home/u", path, sizeof(path)) ==
+          1);
+    CHECK_STREQ(path, "/tmp/xdg/prettygit/config");
+    CHECK(pg_config_resolve_path("/tmp/xdg/", "/home/u", path,
+                                 sizeof(path)) == 1);
+    CHECK_STREQ(path, "/tmp/xdg/prettygit/config");
+    CHECK(pg_config_resolve_path("/", "/home/u", path, sizeof(path)) == 1);
+    CHECK_STREQ(path, "/prettygit/config");
+
+    CHECK(pg_config_resolve_path("", "/home/u", path, sizeof(path)) == 1);
+    CHECK_STREQ(path, "/home/u/.config/prettygit/config");
+    CHECK(pg_config_resolve_path("relative/xdg", "/home/u", path,
+                                 sizeof(path)) == 1);
+    CHECK_STREQ(path, "/home/u/.config/prettygit/config");
+    CHECK(pg_config_resolve_path(NULL, "/home/u/", path, sizeof(path)) == 1);
+    CHECK_STREQ(path, "/home/u/.config/prettygit/config");
+    CHECK(pg_config_resolve_path(NULL, "/", path, sizeof(path)) == 1);
+    CHECK_STREQ(path, "/.config/prettygit/config");
+
+    CHECK(pg_config_resolve_path(NULL, NULL, path, sizeof(path)) == 0);
+    CHECK_STREQ(path, "");
+    CHECK(pg_config_resolve_path("", "", path, sizeof(path)) == 0);
+    CHECK(pg_config_resolve_path("rel", "rel-home", path, sizeof(path)) == 0);
+    CHECK(pg_config_resolve_path(NULL, "", path, sizeof(path)) == 0);
+    CHECK(pg_config_resolve_path(NULL, "home", path, sizeof(path)) == 0);
+    CHECK(pg_config_resolve_path("/tmp/xdg", "/home/u", path, 8) == 0);
+    CHECK_STREQ(path, "");
+}
+
+static void test_config_parser(void)
+{
+    PgConfig config;
+    const char *full =
+        "\xEF\xBB\xBF# comment\r\n"
+        "; another comment\r\n"
+        "\r\n"
+        "[general]\r\n"
+        " watch = false \r\n"
+        "[log]\n"
+        "graph=true\n"
+        "group_by_day = false\n"
+        "[diff]\n"
+        "highlight = false\n"
+        "untracked=true\n";
+
+    pg_config_init(&config);
+    CHECK(config.watch == 0 && config.watch_set == 0);
+    CHECK(config.graph == 0 && config.graph_set == 0);
+    CHECK(config.group_by_day == 1 && config.group_by_day_set == 0);
+    CHECK(config.highlight == 1 && config.highlight_set == 0);
+    CHECK(config.untracked == 1 && config.untracked_set == 0);
+    CHECK(config.warning == NULL);
+    pg_config_parse_text(&config, full, strlen(full));
+    CHECK(config.watch == 0 && config.watch_set == 1);
+    CHECK(config.graph == 1 && config.graph_set == 1);
+    CHECK(config.group_by_day == 0 && config.group_by_day_set == 1);
+    CHECK(config.highlight == 0 && config.highlight_set == 1);
+    CHECK(config.untracked == 1 && config.untracked_set == 1);
+    CHECK(config.warning == NULL);
+    pg_config_free(&config);
+
+    /* Duplicate sections merge; the last valid value wins, while a later
+     * invalid value is warned and leaves the valid value in place. */
+    pg_config_init(&config);
+    pg_config_parse_text(
+        &config,
+        "[log]\ngraph = true\n"
+        "[general]\nwatch = true\n"
+        "[log]\ngroup_by_day = false\ngraph = maybe\n",
+        strlen("[log]\ngraph = true\n"
+               "[general]\nwatch = true\n"
+               "[log]\ngroup_by_day = false\ngraph = maybe\n"));
+    CHECK(config.watch == 1 && config.watch_set == 1);
+    CHECK(config.graph == 1);
+    CHECK(config.group_by_day == 0);
+    CHECK(config.warning != NULL &&
+          strstr(config.warning, "line 7") != NULL &&
+          strstr(config.warning, "invalid value") != NULL);
+    pg_config_free(&config);
+
+    /* Every malformed class produces a warning and continues. */
+    {
+        struct {
+            const char *text;
+            const char *needle;
+        } cases[] = {
+            {"log\n", "expected key = value"},
+            {"= true\n", "missing key"},
+            {"[log\ngraph = true\n", "unterminated section"},
+            {"[log] junk\n", "unexpected text after section header"},
+            {"[log]\ngraph = yes\n", "invalid value"},
+            {"[log]\ngraph =\n", "empty value"},
+            {"[log]\nunknown = true\n", "unknown key"},
+            {"[nope]\ngraph = true\n", "unknown section"},
+            {"[general]\ngraph = true\n", "unknown key"},
+            {"graph = true\n", "outside a section"},
+        };
+        size_t i;
+
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            pg_config_init(&config);
+            pg_config_parse_text(&config, cases[i].text,
+                                 strlen(cases[i].text));
+            CHECK(config.warning != NULL &&
+                  strstr(config.warning, cases[i].needle) != NULL);
+            CHECK(config.graph_set == 0 && config.watch_set == 0);
+            pg_config_free(&config);
+        }
+    }
+
+    /* Unknown/misplaced keys never apply; values are strict lowercase. */
+    pg_config_init(&config);
+    pg_config_parse_text(&config, "[log]\ngraph = True\n",
+                         strlen("[log]\ngraph = True\n"));
+    CHECK(config.graph_set == 0 && config.graph == 0);
+    CHECK(config.warning && strstr(config.warning, "line 2"));
+    pg_config_free(&config);
+
+    /* Control bytes from the file are sanitized in warnings. */
+    pg_config_init(&config);
+    {
+        const char bad[] = "[log]\ngraph = tr\x01ue\n";
+        pg_config_parse_text(&config, bad, sizeof(bad) - 1);
+        CHECK(config.warning != NULL);
+        if (config.warning) {
+            CHECK(strchr(config.warning, '\x01') == NULL);
+        }
+    }
+    pg_config_free(&config);
+
+    /* Warnings stay bounded when many lines are malformed. */
+    {
+        char *many = malloc(200 * 9);
+        size_t i;
+
+        CHECK(many != NULL);
+        if (many) {
+            for (i = 0; i < 200; i++) {
+                memcpy(many + i * 9, "bad line\n", 9);
+            }
+            pg_config_init(&config);
+            pg_config_parse_text(&config, many, 200 * 9);
+            CHECK(config.warning != NULL);
+            if (config.warning) {
+                CHECK(strlen(config.warning) < PG_CONFIG_WARNING_MAX);
+            }
+            pg_config_free(&config);
+            free(many);
+        }
+    }
+}
+
+static void test_config_loader(void)
+{
+    PgConfig config;
+    char temp_template[] = "/tmp/pg-config-XXXXXX";
+    char *temp_dir;
+    int fd = -1;
+
+    pg_config_init(&config);
+    pg_config_load_file(&config, "/nonexistent/pg-config-missing");
+    CHECK(config.warning == NULL);
+    CHECK(config.group_by_day == 1 && config.highlight == 1 &&
+          config.untracked == 1);
+    pg_config_free(&config);
+
+    /* A valid file applies values and leaves no warning. */
+    fd = mkstemp(temp_template);
+    CHECK(fd >= 0);
+    if (fd >= 0) {
+        const char *text = "[log]\ngraph = true\n[general]\nwatch = true\n";
+        CHECK(write(fd, text, strlen(text)) == (ssize_t)strlen(text));
+        close(fd);
+        pg_config_init(&config);
+        pg_config_load_file(&config, temp_template);
+        CHECK(config.warning == NULL);
+        CHECK(config.graph == 1 && config.graph_set == 1);
+        CHECK(config.watch == 1 && config.watch_set == 1);
+        CHECK(config.group_by_day == 1);
+        pg_config_free(&config);
+        unlink(temp_template);
+    }
+
+    /* An oversize file warns and applies no values. */
+    fd = mkstemp(temp_template);
+    CHECK(fd >= 0);
+    if (fd >= 0) {
+        const char *prefix = "[log]\ngraph = true\n";
+        char fill[1024];
+        size_t remaining = PG_CONFIG_MAX_BYTES + 1 - strlen(prefix);
+
+        memset(fill, '#', sizeof(fill));
+        fill[sizeof(fill) - 1] = '\n';
+        CHECK(write(fd, prefix, strlen(prefix)) == (ssize_t)strlen(prefix));
+        while (remaining > 0) {
+            size_t chunk = remaining < sizeof(fill) ? remaining : sizeof(fill);
+            CHECK(write(fd, fill, chunk) == (ssize_t)chunk);
+            remaining -= chunk;
+        }
+        close(fd);
+        pg_config_init(&config);
+        pg_config_load_file(&config, temp_template);
+        CHECK(config.warning != NULL &&
+              strstr(config.warning, "exceeds") != NULL);
+        CHECK(config.graph_set == 0 && config.graph == 0);
+        pg_config_free(&config);
+        unlink(temp_template);
+    }
+
+    /* A directory path warns and keeps defaults. */
+    {
+        char dir_template[] = "/tmp/pg-config-dir-XXXXXX";
+        temp_dir = mkdtemp(dir_template);
+        CHECK(temp_dir != NULL);
+        if (temp_dir) {
+            pg_config_init(&config);
+            pg_config_load_file(&config, temp_dir);
+            CHECK(config.warning != NULL &&
+                  strstr(config.warning, "directory") != NULL);
+            CHECK(config.group_by_day == 1);
+            pg_config_free(&config);
+            rmdir(temp_dir);
+        }
+    }
+}
+
 int main(void)
 {
     setlocale(LC_ALL, "");
@@ -2658,6 +2889,9 @@ int main(void)
     test_watch_pruning_decisions();
     test_watch_open_cleanup();
     test_input_parser();
+    test_config_path();
+    test_config_parser();
+    test_config_loader();
 
     if (failures != 0) {
         fprintf(stderr, "%d of %d checks FAILED\n", failures, checks);
