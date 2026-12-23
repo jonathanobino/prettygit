@@ -25,13 +25,12 @@ Benchmarked on macOS arm64, v1.2.0. [Full comparison](#performance)
 
 ## Features
 
-- Two-line log grouped by local day (on by default), optional graph.
-- Grouped, collapsible status view.
-- Diff with file list, unified/side-by-side layouts, language-aware
-  syntax highlighting on by default.
-- Commit inspector via Enter/click or `show`; click the hash to copy it.
-- Responsive, bounded-memory UI with on-demand Git loading — no
-  runtime, daemon or repository writes.
+- **Commit history** — Browse and search a day-grouped history, with an optional graph.
+- **Working tree** — Inspect staged, unstaged, untracked and conflicted files.
+- **Code review** — Unified and side-by-side diffs with syntax highlighting on by default and a collapsible file tree.
+- **Commit inspector** — Explore individual commits, full messages and changes; copy the full hash in one click.
+- **Live refresh** — Follow local repository changes automatically with `--watch`.
+- **Lightweight by design** — Single native binary, bounded memory, no background daemon and no repository writes.
 
 ## Performance
 
@@ -53,21 +52,12 @@ only). Timing caveats: [BENCHMARKS.md](BENCHMARKS.md#v12-hierarchical-file-tree)
 
 ## Install
 
-### Prerequisites
-
-- Git 2.15+, GNU Make (3.81-compatible), a C17 compiler and the ncurses
-  development headers (`xcode-select --install` on macOS 14+; your
-  distribution's ncurses package on Linux).
-
-See [USAGE.md](USAGE.md#prerequisites-and-platforms) for Git version
-details and the CI matrix.
-
 ### Install from a release
 
-The installer fetches the latest verified binary (macOS arm64, Linux
-x86_64 including Arch), checks its SHA-256 and installs it at
-`~/.local/bin/prettygit`; unsupported platforms build from source.
-Re-run it to update.
+With Git 2.15+ and no compiler required, the installer fetches the
+latest verified binary (macOS arm64, Linux x86_64 including Arch),
+checks its SHA-256 and installs it at `~/.local/bin/prettygit`;
+unsupported platforms build from source. Re-run it to update.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/install.sh | sh
@@ -75,24 +65,6 @@ prettygit --version
 ```
 
 Custom prefix: replace `| sh` with `| sh -s -- --prefix /absolute/path`.
-
-### Build from source
-
-```sh
-git clone https://github.com/jonathanobino/prettygit.git
-cd prettygit
-make release
-./prettygit --version
-```
-
-`make` for development, `make release` for the optimized stripped
-binary. `./install.sh` installs this checkout (custom prefix:
-`./install.sh --prefix /absolute/path`); or via Make (default prefix
-`/usr/local`, `DESTDIR` supported):
-
-```sh
-make install PREFIX="$HOME/.local"
-```
 
 ### First run
 
@@ -206,19 +178,43 @@ explanation. See [USAGE.md](USAGE.md#status-view).
 
 ## Development
 
-C17, system ncurses (wide-character API), POSIX, Make, native Git CLI
-(macOS/Linux). Strictly read-only — argv Git, no shell, no repo writes;
-detection, CI matrix and versions in
+C17, system ncurses (wide-character API), POSIX, Make and the native
+Git CLI (macOS/Linux). Strictly read-only — argv Git, no shell, no
+repository writes. Detection, the CI matrix and tested versions are in
 [USAGE.md](USAGE.md#prerequisites-and-platforms).
+
+### Build from source
+
+#### Prerequisites
+
+- Git 2.15+, GNU Make (3.81-compatible), a C17 compiler and the ncurses
+  development headers (`xcode-select --install` on macOS 14+; your
+  distribution's ncurses package on Linux).
+
+```sh
+git clone https://github.com/jonathanobino/prettygit.git
+cd prettygit
+make release
+./prettygit --version
+```
+
+`make` builds for development, `make release` the optimized, stripped
+binary above. `./install.sh` installs this checkout (custom prefix:
+`./install.sh --prefix /absolute/path`), or use Make directly (default
+prefix `/usr/local`, `DESTDIR` supported):
+
+```sh
+make install PREFIX="$HOME/.local"
+```
+
+### Development targets
 
 ```sh
 make            # debug build -> ./prettygit
 make test       # unit tests + pty integration tests on temp repositories
 make sanitize   # ASan/UBSan unit tests + smoke integration run
 make bench      # release build + reproducible benchmarks (see BENCHMARKS.md)
-make release    # optimized, stripped build
 make run        # build and open the log in the current repository
-make install    # PREFIX=/usr/local by default; DESTDIR supported
 make clean
 ```
 
