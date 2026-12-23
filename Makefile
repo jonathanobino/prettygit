@@ -47,14 +47,11 @@ endif
 
 ifeq ($(shell uname -s),Darwin)
 WATCH_SRC := src/watch_fsevents.c
-WATCH_LIBS := -framework CoreServices
 else
 ifeq ($(shell uname -s),Linux)
 WATCH_SRC := src/watch_inotify.c
-WATCH_LIBS :=
 else
 WATCH_SRC := src/watch_stub.c
-WATCH_LIBS :=
 endif
 endif
 
@@ -80,7 +77,7 @@ TEST_OBJS := $(CORE_OBJS) $(BUILD_DIR)/test_prettygit.o
 all: prettygit
 
 $(BUILD_DIR)/prettygit: $(OBJS)
-	$(CC) $(LDFLAGS) -pthread $(OBJS) -o $@ $(NCURSES_LIBS) $(WATCH_LIBS)
+	$(CC) $(LDFLAGS) -pthread $(OBJS) -o $@ $(NCURSES_LIBS)
 	@if [ "$(RELEASE)" = "1" ]; then strip $@; fi
 
 prettygit: $(BUILD_DIR)/prettygit
@@ -97,7 +94,7 @@ $(BUILD_DIR)/test_prettygit.o: tests/test_prettygit.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR)/test_prettygit: $(TEST_OBJS) $(BUILD_DIR)/prettygit
-	$(CC) $(LDFLAGS) -pthread $(TEST_OBJS) -o $@ $(NCURSES_LIBS) $(WATCH_LIBS)
+	$(CC) $(LDFLAGS) -pthread $(TEST_OBJS) -o $@ $(NCURSES_LIBS)
 
 run: all
 	./prettygit $(ARGS)

@@ -7,11 +7,14 @@
 
 #include <CoreServices/CoreServices.h>
 #include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -19,8 +22,39 @@
 #define FS_REVALIDATE_REQUEST (1u << 29)
 #define FS_REBUILD_REQUEST (1u << 30)
 
+#define FS_CORE_SERVICES_PATH \
+    "/System/Library/Frameworks/CoreServices.framework/CoreServices"
+#define FS_CORE_FOUNDATION_PATH \
+    "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
+
+typedef struct {
+    FSEventStreamRef (*stream_create)(
+        CFAllocatorRef allocator, FSEventStreamCallback callback,
+        FSEventStreamContext *context, CFArrayRef paths_to_watch,
+        FSEventStreamEventId since_when, CFTimeInterval latency,
+        FSEventStreamCreateFlags flags);
+    Boolean (*stream_start)(FSEventStreamRef stream);
+    void (*stream_stop)(FSEventStreamRef stream);
+    void (*stream_invalidate)(FSEventStreamRef stream);
+    void (*stream_release)(FSEventStreamRef stream);
+    void (*stream_set_dispatch_queue)(FSEventStreamRef stream,
+                                      dispatch_queue_t queue);
+    CFMutableArrayRef (*array_create_mutable)(
+        CFAllocatorRef allocator, CFIndex capacity,
+        const CFArrayCallBacks *callbacks);
+    void (*array_append_value)(CFMutableArrayRef array, const void *value);
+    CFStringRef (*string_create_with_cstring)(CFAllocatorRef allocator,
+                                              const char *c_string,
+                                              CFStringEncoding encoding);
+    void (*cf_release)(CFTypeRef type_ref);
+    const CFArrayCallBacks *type_array_callbacks;
+} FsApi;
+
 typedef struct {
     PgWatch *watch;
+    FsApi api;
+    void *core_services_handle;
+    void *core_foundation_handle;
     FSEventStreamRef stream;
     dispatch_queue_t queue;
     int pipefd[2];
@@ -31,6 +65,172 @@ typedef struct {
     size_t prefix_bytes;
     pthread_mutex_t prefix_lock;
 } FsBackend;
+
+static char *format_error(const char *format, ...)
+{
+    va_list args;
+    va_list copy;
+    int needed;
+    char *buffer;
+
+    va_start(args, format);
+    va_copy(copy, args);
+    needed = vsnprintf(NULL, 0, format, copy);
+    va_end(copy);
+    if (needed < 0) {
+        va_end(args);
+        return NULL;
+    }
+    buffer = malloc((size_t)needed + 1);
+    if (!buffer) {
+        va_end(args);
+        return NULL;
+    }
+    vsnprintf(buffer, (size_t)needed + 1, format, args);
+    va_end(args);
+    return buffer;
+}
+
+static const char *loader_error(void)
+{
+    const char *message = dlerror();
+
+    return message && message[0] != '\0' ? message
+                                         : "unknown dynamic loader error";
+}
+
+static void report_error(char **error_out, char *message)
+{
+    if (error_out) {
+        *error_out = message;
+    } else {
+        free(message);
+    }
+}
+
+static int try_symbol(void *handle, const char *name, void *target)
+{
+    void *symbol;
+
+    dlerror();
+    symbol = dlsym(handle, name);
+    if (dlerror() != NULL || !symbol) {
+        return 0;
+    }
+    memcpy(target, &symbol, sizeof(symbol));
+    return 1;
+}
+
+static int resolve_symbol(void *handle, const char *library, const char *name,
+                          void *target, char **error_out)
+{
+    void *symbol;
+    const char *error;
+
+    dlerror();
+    symbol = dlsym(handle, name);
+    error = dlerror();
+    if (error != NULL || !symbol) {
+        report_error(error_out,
+                     format_error("cannot resolve %s from %s: %s", name,
+                                  library, error ? error
+                                                 : "symbol not found"));
+        return -1;
+    }
+    memcpy(target, &symbol, sizeof(symbol));
+    return 0;
+}
+
+static int load_watch_api(FsBackend *backend, char **error_out)
+{
+    FsApi *api = &backend->api;
+    void *core_services;
+    void *core_foundation = NULL;
+    int have_all_cf;
+
+    dlerror();
+    core_services = dlopen(FS_CORE_SERVICES_PATH, RTLD_NOW | RTLD_LOCAL);
+    if (!core_services) {
+        report_error(error_out,
+                     format_error("cannot load CoreServices for watch mode: %s",
+                                  loader_error()));
+        return -1;
+    }
+    backend->core_services_handle = core_services;
+
+#define RESOLVE_WATCH_SYMBOL(handle, library, name, field)                    \
+    do {                                                                       \
+        if (resolve_symbol((handle), (library), (name), &(field),              \
+                           error_out) != 0) {                                  \
+            goto fail;                                                         \
+        }                                                                      \
+    } while (0)
+
+    RESOLVE_WATCH_SYMBOL(core_services, "CoreServices", "FSEventStreamCreate",
+                         api->stream_create);
+    RESOLVE_WATCH_SYMBOL(core_services, "CoreServices", "FSEventStreamStart",
+                         api->stream_start);
+    RESOLVE_WATCH_SYMBOL(core_services, "CoreServices", "FSEventStreamStop",
+                         api->stream_stop);
+    RESOLVE_WATCH_SYMBOL(core_services, "CoreServices",
+                         "FSEventStreamInvalidate", api->stream_invalidate);
+    RESOLVE_WATCH_SYMBOL(core_services, "CoreServices", "FSEventStreamRelease",
+                         api->stream_release);
+    RESOLVE_WATCH_SYMBOL(core_services, "CoreServices",
+                         "FSEventStreamSetDispatchQueue",
+                         api->stream_set_dispatch_queue);
+
+    have_all_cf =
+        try_symbol(core_services, "CFArrayCreateMutable",
+                   &api->array_create_mutable) &&
+        try_symbol(core_services, "CFArrayAppendValue",
+                   &api->array_append_value) &&
+        try_symbol(core_services, "CFStringCreateWithCString",
+                   &api->string_create_with_cstring) &&
+        try_symbol(core_services, "CFRelease", &api->cf_release) &&
+        try_symbol(core_services, "kCFTypeArrayCallBacks",
+                   &api->type_array_callbacks);
+    if (!have_all_cf) {
+        dlerror();
+        core_foundation =
+            dlopen(FS_CORE_FOUNDATION_PATH, RTLD_NOW | RTLD_LOCAL);
+        if (!core_foundation) {
+            report_error(
+                error_out,
+                format_error("cannot load CoreFoundation for watch mode: %s",
+                             loader_error()));
+            goto fail;
+        }
+        backend->core_foundation_handle = core_foundation;
+        RESOLVE_WATCH_SYMBOL(core_foundation, "CoreFoundation",
+                             "CFArrayCreateMutable",
+                             api->array_create_mutable);
+        RESOLVE_WATCH_SYMBOL(core_foundation, "CoreFoundation",
+                             "CFArrayAppendValue",
+                             api->array_append_value);
+        RESOLVE_WATCH_SYMBOL(core_foundation, "CoreFoundation",
+                             "CFStringCreateWithCString",
+                             api->string_create_with_cstring);
+        RESOLVE_WATCH_SYMBOL(core_foundation, "CoreFoundation", "CFRelease",
+                             api->cf_release);
+        RESOLVE_WATCH_SYMBOL(core_foundation, "CoreFoundation",
+                             "kCFTypeArrayCallBacks",
+                             api->type_array_callbacks);
+    }
+#undef RESOLVE_WATCH_SYMBOL
+    return 0;
+
+fail:
+    if (backend->core_foundation_handle) {
+        dlclose(backend->core_foundation_handle);
+        backend->core_foundation_handle = NULL;
+    }
+    if (backend->core_services_handle) {
+        dlclose(backend->core_services_handle);
+        backend->core_services_handle = NULL;
+    }
+    return -1;
+}
 
 static void noop_on_queue(void *context)
 {
@@ -248,9 +448,15 @@ static void release_backend(PgWatch *watch, FsBackend *backend)
         return;
     }
     if (backend->stream) {
-        FSEventStreamStop(backend->stream);
-        FSEventStreamInvalidate(backend->stream);
-        FSEventStreamRelease(backend->stream);
+        if (backend->api.stream_stop) {
+            backend->api.stream_stop(backend->stream);
+        }
+        if (backend->api.stream_invalidate) {
+            backend->api.stream_invalidate(backend->stream);
+        }
+        if (backend->api.stream_release) {
+            backend->api.stream_release(backend->stream);
+        }
         backend->stream = NULL;
     }
     if (backend->queue) {
@@ -274,6 +480,15 @@ static void release_backend(PgWatch *watch, FsBackend *backend)
     if (backend->pipefd[1] >= 0) {
         close(backend->pipefd[1]);
         backend->pipefd[1] = -1;
+    }
+    /* No callback can run after the stream release and queue barrier. */
+    if (backend->core_foundation_handle) {
+        dlclose(backend->core_foundation_handle);
+        backend->core_foundation_handle = NULL;
+    }
+    if (backend->core_services_handle) {
+        dlclose(backend->core_services_handle);
+        backend->core_services_handle = NULL;
     }
     free(backend);
     watch->backend = NULL;
@@ -323,6 +538,21 @@ int pg_watch_backend_open(PgWatch *watch, char **error_out)
     backend->pipefd[0] = backend->pipefd[1] = -1;
     atomic_init(&backend->pending, 0);
     atomic_init(&backend->fatal, 0);
+    {
+        char *load_error = NULL;
+
+        if (load_watch_api(backend, &load_error) != 0) {
+            release_backend(watch, backend);
+            if (error_out) {
+                *error_out =
+                    load_error ? load_error
+                               : strdup("cannot load filesystem event API");
+            } else {
+                free(load_error);
+            }
+            return -1;
+        }
+    }
 
     dirs[dir_count++] = watch->paths.worktree;
     dirs[dir_count++] = watch->paths.git_dir;
@@ -382,8 +612,8 @@ int pg_watch_backend_open(PgWatch *watch, char **error_out)
         }
         return -1;
     }
-    cf_paths = CFArrayCreateMutable(kCFAllocatorDefault, (CFIndex)dir_count,
-                                    &kCFTypeArrayCallBacks);
+    cf_paths = backend->api.array_create_mutable(
+        NULL, (CFIndex)dir_count, backend->api.type_array_callbacks);
     if (!cf_paths) {
         release_backend(watch, backend);
         free(parent);
@@ -393,12 +623,11 @@ int pg_watch_backend_open(PgWatch *watch, char **error_out)
         return -1;
     }
     for (i = 0; i < dir_count; i++) {
-        CFStringRef path_string =
-            CFStringCreateWithCString(kCFAllocatorDefault, dirs[i],
-                                      kCFStringEncodingUTF8);
+        CFStringRef path_string = backend->api.string_create_with_cstring(
+            NULL, dirs[i], kCFStringEncodingUTF8);
 
         if (!path_string) {
-            CFRelease(cf_paths);
+            backend->api.cf_release(cf_paths);
             release_backend(watch, backend);
             free(parent);
             if (error_out) {
@@ -406,20 +635,20 @@ int pg_watch_backend_open(PgWatch *watch, char **error_out)
             }
             return -1;
         }
-        CFArrayAppendValue(cf_paths, path_string);
-        CFRelease(path_string);
+        backend->api.array_append_value(cf_paths, path_string);
+        backend->api.cf_release(path_string);
     }
     free(parent);
     parent = NULL;
 
     memset(&context, 0, sizeof(context));
     context.info = backend;
-    backend->stream = FSEventStreamCreate(
-        kCFAllocatorDefault, fsevents_callback, &context, cf_paths,
+    backend->stream = backend->api.stream_create(
+        NULL, fsevents_callback, &context, cf_paths,
         kFSEventStreamEventIdSinceNow, 0.10,
         kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot |
             kFSEventStreamCreateFlagNoDefer);
-    CFRelease(cf_paths);
+    backend->api.cf_release(cf_paths);
     if (!backend->stream) {
         release_backend(watch, backend);
         if (error_out) {
@@ -436,12 +665,12 @@ int pg_watch_backend_open(PgWatch *watch, char **error_out)
         }
         return -1;
     }
-    FSEventStreamSetDispatchQueue(backend->stream, backend->queue);
+    backend->api.stream_set_dispatch_queue(backend->stream, backend->queue);
     /* Build the ignored-directory prefix set before events can arrive.
      * Exceeding caps or an oracle failure disables filtering only; the
      * watch itself keeps working conservatively. */
     refresh_prefixes(watch, backend);
-    if (!FSEventStreamStart(backend->stream)) {
+    if (!backend->api.stream_start(backend->stream)) {
         release_backend(watch, backend);
         if (error_out) {
             *error_out = strdup("cannot start filesystem event stream");

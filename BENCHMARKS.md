@@ -199,51 +199,54 @@ python3 benchmarks/report.py /tmp/prettygit-v1.0-rc.json
 
 Measured 2026-12-23 on Apple M1, macOS 14.8.3 (23.6.0), arm64 with
 Apple Clang 16.0.0, `-std=c17 -O2 -g` (`make release`, stripped), GNU
-Make 3.81 and Git 2.39.5. The candidate was the uncommitted v1.1 tree
-on `30bc7ea` measured with the standard suite (`bench.py`/`hunks.py`);
-`history.py --candidate` takes a git ref and cannot measure a dirty
-tree, so do not compare these numbers directly with the published
-`history.py` tables. The `v1.0.1` baseline was built from its tag in a
-temporary directory and measured in the same session.
+Make 3.81 and Git 2.39.5. The candidate was the v1.1 tree (commit
+`becab96` plus the on-demand `dlopen` delta) measured with the
+standard suite (`bench.py`/`hunks.py`); `history.py --candidate`
+takes a git ref and cannot measure a dirty tree, so do not compare
+these numbers directly with the published `history.py` tables. The
+`v1.0.1` baseline was built from its tag in a temporary directory and
+measured in an earlier pass the same day; small latency deltas are
+within run-to-run variation.
 
 | Measure | v1.0.1 | v1.1 candidate | Change |
 | --- | ---: | ---: | ---: |
-| Binary (bytes) | 193,096 | 211,832 | +18,736 |
-| Log first frame, median (ms) | 68.4 | 67.1 | -1.3 |
-| Log RSS (MiB) | 2.41 | 4.06 | +1.65 |
+| Binary (bytes) | 193,096 | 211,176 | +18,080 |
+| Log first frame, median (ms) | 68.4 | 58.9 | -9.5 |
+| Log RSS (MiB) | 2.41 | 2.27 | -0.14 |
 | Idle CPU, 2 s (%) | 0.00 | 0.00 | 0.00 |
-| Log `j` (ms) | 1.3 | 0.9 | -0.4 |
-| Log `r` incl. Git (ms) | 74.0 | 66.9 | -7.1 |
-| Status first frame / RSS | 11.3 ms / 2.22 MiB | 13.9 ms / 3.92 MiB | +2.6 ms / +1.70 MiB |
-| Diff first frame hl / no-hl (ms) | 24.5 / 24.7 | 25.7 / 25.3 | +1.2 / +0.6 |
-| Unified PageUp / RSS | 1.57 ms / 3.22 MiB | 1.60 ms / 4.91 MiB | +0.03 ms / +1.69 MiB |
-| Side-by-side PageUp / RSS | 2.18 ms / 3.44 MiB | 2.18 ms / 5.36 MiB | 0.00 ms / +1.92 MiB |
-| Inspector first frame / RSS | 24.5 ms / 2.20 MiB | 30.6 ms / 3.88 MiB | +6.1 ms / +1.68 MiB |
+| Log `j` (ms) | 1.3 | 1.4 | +0.1 |
+| Log `r` incl. Git (ms) | 74.0 | 59.6 | -14.4 |
+| Status first frame / RSS | 11.3 ms / 2.22 MiB | 11.8 ms / 2.17 MiB | +0.5 ms / -0.05 MiB |
+| Diff first frame hl / no-hl (ms) | 24.5 / 24.7 | 23.9 / 23.7 | -0.6 / -1.0 |
+| Unified PageUp / RSS | 1.57 ms / 3.22 MiB | 1.29 ms / 3.11 MiB | -0.28 ms / -0.11 MiB |
+| Side-by-side PageUp / RSS | 2.18 ms / 3.44 MiB | 1.64 ms / 3.27 MiB | -0.54 ms / -0.17 MiB |
+| Inspector first frame / RSS | 24.5 ms / 2.20 MiB | 23.8 ms / 2.17 MiB | -0.7 ms / -0.03 MiB |
 
 Watch probe on the candidate (log view, medians of 3): startup to
-first frame 69.0 ms with `--watch` vs 36.3 ms without; viewer RSS
-3.94 MiB vs 3.69 MiB; idle CPU 0.00% over 2 s in both modes. An
-external commit became visible a median 608.8 ms after `git commit`
-finished (range 601.5–611.6 ms), matching the fixed trailing 500 ms
+first frame 53.7 ms with `--watch` vs 31.3 ms without; viewer RSS
+4.23 MiB vs 2.03 MiB; idle CPU 0.00% over 2 s in both modes. An
+external commit became visible a median 632.1 ms after `git commit`
+finished (range 630.8–634.2 ms), matching the fixed trailing 500 ms
 debounce plus FSEvents delivery.
 
-All SPEC §10 targets pass on the candidate: binary 0.202 MiB (< 1),
-every median startup < 100 ms, log RSS 4.06 MiB (< 10), diff RSS
-≤ 5.36 MiB (< 30), redraw ≤ 2.18 ms (< 16), idle CPU 0.00%.
+All SPEC §10 targets pass on the candidate: binary 0.201 MiB (< 1),
+every median startup < 100 ms, log RSS 2.27 MiB (< 10), diff RSS
+≤ 3.27 MiB (< 30), redraw ≤ 1.64 ms (< 16), idle CPU 0.00%.
 `make sanitize` passed with 740 ASan/UBSan unit checks and 53 quick
 integration checks (including the watch smoke tests) and no findings;
 the full integration suite passed 504 checks with 0 failures.
 
 Accepted deviations and limits:
 
-- **RSS rises by about 1.7 MiB even with `--watch` off.** Linking
-  CoreServices for FSEvents makes dyld map the framework at process
-  start regardless of the runtime flag; most of the delta is shared
-  pages (the private watch-on delta measured 0.25 MiB). Loading the
-  framework on demand with `dlopen` was considered and deferred while
-  RSS remains far below the limits.
+- **Framework RSS is paid only with `--watch`.** CoreServices and
+  CoreFoundation are loaded via `dlopen` when watch mode is activated
+  and closed on teardown, so with `--watch` off the candidate RSS
+  matches the baseline (log 2.27 vs 2.41 MiB). In the probe, watch-on
+  RSS was 4.23 MiB vs 2.03 MiB off (framework pages), still far below
+  the limits. An earlier pass with the framework statically linked had
+  shown about +1.7 MiB even with `--watch` off; `dlopen` removes that.
 - **First-frame tails are noisy** in both builds (candidate max
-  368.9 ms, baseline max 223.0 ms over 7 log runs); medians are
+  392.3 ms, baseline max 223.0 ms over 7 log runs); medians are
   unaffected.
 - **Linux inotify is not runtime-measured here.** Measurements are
   macOS/arm64 only, as above; the inotify backend was syntax-checked

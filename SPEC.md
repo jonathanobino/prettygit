@@ -142,7 +142,10 @@ Opt-in live refresh lives in `watch.c` (repository path discovery, event
 classification, debounce coalescer, view-scope masks and Git-backed
 ignore-directory pruning) with platform notification backends in
 `watch_fsevents.c` (macOS), `watch_inotify.c` (Linux) and `watch_stub.c`
-(other platforms).
+(other platforms). On macOS the CoreServices/FSEvents and (if needed)
+CoreFoundation frameworks are loaded on demand via `dlopen` only when
+`--watch` is enabled and closed again on teardown, so watch-off runs pay no
+framework load or RSS cost.
 
 ```text
 src/
