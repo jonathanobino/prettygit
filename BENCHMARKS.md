@@ -307,7 +307,12 @@ medians: binary 227,720 bytes, log startup 32.79 ms, log RSS
 2.28 MiB, log `j` 0.97 ms, local search 6.31 ms, unified startup
 34.88 ms, side-by-side startup 36.09 ms, inspector startup 31.27 ms.
 These are the medians shown in the README and site comparison
-tables.
+tables. Timing caveats for the comparison tables: the PrettyGit search
+figure includes typing the query and ends on the search status, while
+the Hunk/Lazygit medians from the earlier cross-tool run were timed
+from Enter to the match. Lazygit has no built-in side-by-side diff
+view and no `show` subcommand, so its log view was used for the
+commit-subject measurement.
 
 Patch candidate run. The v1.2.1 fix candidate (`e940813` plus this
 documentation) was measured with the standard suite on the same host
