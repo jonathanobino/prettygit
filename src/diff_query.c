@@ -26,6 +26,7 @@ void pg_diff_options_init(PgDiffOptions *options)
 {
     memset(options, 0, sizeof(*options));
     options->mode = PG_DIFF_UNSTAGED;
+    options->include_untracked = 1;
 }
 
 void pg_diff_options_free(PgDiffOptions *options)
@@ -91,6 +92,7 @@ int pg_diff_parse_options(int argc, char **argv, int start_index,
         argc > start_index ? (size_t)(argc - start_index) : 1;
     int pathspec_mode = 0;
     int staged_flag = 0;
+    int no_untracked_flag = 0;
     int i;
 
     if (error_out) {
@@ -133,8 +135,9 @@ int pg_diff_parse_options(int argc, char **argv, int start_index,
             staged_flag = 1;
         } else if (strcmp(arg, "--no-highlight") == 0) {
             options->no_highlight = 1;
-        } else if (strcmp(arg, "--untracked") == 0) {
-            options->include_untracked = 1;
+        } else if (strcmp(arg, "--no-untracked") == 0) {
+            options->include_untracked = 0;
+            no_untracked_flag = 1;
         } else if (strcmp(arg, "--watch") == 0) {
             options->watch = 1;
         } else if (arg[0] == '-' && arg[1] != '\0') {
@@ -162,10 +165,10 @@ int pg_diff_parse_options(int argc, char **argv, int start_index,
         pg_diff_options_free(options);
         return -1;
     }
-    if (options->include_untracked &&
+    if (no_untracked_flag &&
         (staged_flag || options->revision_count > 0)) {
         pg_set_error(error_out,
-                  "--untracked only applies to the unstaged diff");
+                  "--no-untracked only applies to the unstaged diff");
         pg_diff_options_free(options);
         return -1;
     }
@@ -303,7 +306,8 @@ char **pg_diff_build_patch_argv(const PgDiffOptions *options,
                            argc_out);
 }
 
-char **pg_diff_build_untracked_argv(size_t *argc_out)
+char **pg_diff_build_untracked_argv(const PgDiffOptions *options,
+                                    size_t *argc_out)
 {
     /* Read-only enumeration of untracked, non-ignored files. This never
      * touches the index (unlike `git add -N`, which we must not use). */
@@ -318,6 +322,12 @@ char **pg_diff_build_untracked_argv(size_t *argc_out)
     memset(&builder, 0, sizeof(builder));
     for (i = 0; i < sizeof(args) / sizeof(args[0]) && !fail; i++) {
         fail |= pg_builder_push(&builder, args[i]) != 0;
+    }
+    if (!fail && options->pathspec_count > 0) {
+        fail |= pg_builder_push(&builder, "--") != 0;
+        for (i = 0; i < options->pathspec_count && !fail; i++) {
+            fail |= pg_builder_push(&builder, options->pathspecs[i]) != 0;
+        }
     }
     if (fail) {
         pg_builder_free_all(&builder);
@@ -441,7 +451,7 @@ int pg_diff_fetch_metadata(const PgDiffOptions *options, PgDiffMeta *meta,
 
     if (options->include_untracked &&
         options->mode == PG_DIFF_UNSTAGED) {
-        argv = pg_diff_build_untracked_argv(&argc);
+        argv = pg_diff_build_untracked_argv(options, &argc);
         if (!argv) {
             pg_diff_meta_free(meta);
             pg_set_error(error_out, "out of memory");

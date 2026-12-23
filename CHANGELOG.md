@@ -4,6 +4,14 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## v1.2.2 — Untracked files in unstaged diffs
+
+- Include untracked, non-ignored files as additions in the unstaged
+  `prettygit diff` by default, with `--no-untracked` as the opt-out.
+  `--untracked` is removed, and explicit pathspecs now filter untracked
+  entries consistently.
+- Update CLI/in-app help, docs and tests for the new default.
+
 ## v1.2.1 — Hierarchical file tree fixes
 
 - Fix post-release review findings in the v1.2 file tree: sort diff

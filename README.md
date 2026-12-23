@@ -138,14 +138,14 @@ prettygit log --watch            # Opt-in live refresh from local changes
 prettygit --watch                # Same for the default log view
 prettygit status                 # Branch/upstream + grouped working tree
 prettygit status --watch         # Live-refreshing status view
-prettygit diff                   # Unstaged tracked changes
+prettygit diff                   # Unstaged changes + untracked files
 prettygit diff --watch           # Live-refreshing diff view
 prettygit diff --staged          # Staged changes (--cached is an alias)
 prettygit diff main...HEAD       # Three-dot (merge-base) comparison
 prettygit diff main..HEAD        # Two-endpoint range (same as main HEAD)
 prettygit diff main HEAD -- src/ # Two-endpoint comparison, one path
 prettygit diff --no-highlight    # Diff without syntax highlighting
-prettygit diff --untracked       # Unstaged + untracked files as additions
+prettygit diff --no-untracked    # Unstaged tracked changes only
 prettygit show HEAD              # Inspect a commit (default revision: HEAD)
 prettygit log main..HEAD -- src/
 prettygit --help                 # Plain help, no TUI

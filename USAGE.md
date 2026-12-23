@@ -52,7 +52,7 @@ fails with an explicit error instead of being passed through to Git.
 also accepts `--max-count <count>` and `-n<count>`. `status` takes
 only `--watch`, `show` takes at most one revision (default `HEAD`)
 and rejects `--watch`, `--staged`/`--cached` accepts at most one
-revision, and `--untracked` is valid only for the unstaged diff.
+revision, and `--no-untracked` is valid only for the unstaged diff.
 Revisions, ranges and pathspecs (after `--`) keep native Git
 semantics. Exit status is 0 for `--help`/`--version` and clean quits,
 2 for command-line usage errors, and 1 for terminal, Git or runtime
@@ -152,8 +152,9 @@ staged or unstaged file opens its diff, on an untracked file opens the
 unstaged+untracked diff with that file selected (bounded read-only
 preview rendered as an added file), and on a conflicted file an
 explanation (conflicts stay read-only). Native `git diff` ignores
-untracked files, so PrettyGit does too by default in
-`prettygit diff`; `--untracked` opts in for the unstaged view only.
+untracked files, so PrettyGit lists them as additions by default in
+the unstaged `prettygit diff`; `--no-untracked` excludes them from
+the unstaged view.
 
 ## Diff and inspector
 

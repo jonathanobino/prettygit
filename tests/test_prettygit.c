@@ -1662,20 +1662,44 @@ static void test_diff_options_and_argv(void)
 
     {
         const char *args[] = {"diff"};
+        const char *expected[] = {"git", "--no-pager", "ls-files", "--others",
+                                  "--exclude-standard", "-z"};
         options = parse_diff_or_fail(args, 1);
         CHECK(options.mode == PG_DIFF_UNSTAGED);
         CHECK(options.revision_count == 0 && options.no_highlight == 0);
-        CHECK(options.include_untracked == 0);
+        CHECK(options.include_untracked == 1);
+        argv = pg_diff_build_untracked_argv(&options, &argc);
+        CHECK(argv != NULL);
+        if (argv) {
+            check_argv(argv, argc, expected,
+                       sizeof(expected) / sizeof(expected[0]));
+            pg_diff_free_argv(argv, argc);
+        }
         pg_diff_options_free(&options);
     }
     {
-        const char *args[] = {"diff", "--untracked"};
+        const char *args[] = {"diff", "--no-untracked"};
         const char *expected[] = {"git", "--no-pager", "ls-files", "--others",
                                   "--exclude-standard", "-z"};
         options = parse_diff_or_fail(args, 2);
         CHECK(options.mode == PG_DIFF_UNSTAGED);
-        CHECK(options.include_untracked == 1);
-        argv = pg_diff_build_untracked_argv(&argc);
+        CHECK(options.include_untracked == 0);
+        argv = pg_diff_build_untracked_argv(&options, &argc);
+        CHECK(argv != NULL);
+        if (argv) {
+            check_argv(argv, argc, expected,
+                       sizeof(expected) / sizeof(expected[0]));
+            pg_diff_free_argv(argv, argc);
+        }
+        pg_diff_options_free(&options);
+    }
+    {
+        const char *args[] = {"diff", "--", "src/"};
+        const char *expected[] = {"git", "--no-pager", "ls-files", "--others",
+                                  "--exclude-standard", "-z", "--", "src/"};
+        options = parse_diff_or_fail(args, 3);
+        CHECK(options.pathspec_count == 1);
+        argv = pg_diff_build_untracked_argv(&options, &argc);
         CHECK(argv != NULL);
         if (argv) {
             check_argv(argv, argc, expected,
@@ -1771,9 +1795,14 @@ static void test_diff_options_and_argv(void)
         free(error);
         error = NULL;
         storage[0] = (char *)"diff";
-        storage[1] = (char *)"--untracked";
+        storage[1] = (char *)"--no-untracked";
         storage[2] = (char *)"--staged";
         CHECK(pg_diff_parse_options(3, storage, 1, &bad, &error) == -1);
+        free(error);
+        error = NULL;
+        storage[0] = (char *)"diff";
+        storage[1] = (char *)"--untracked";
+        CHECK(pg_diff_parse_options(2, storage, 1, &bad, &error) == -1);
         free(error);
     }
 }

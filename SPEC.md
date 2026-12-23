@@ -1,6 +1,6 @@
 # PrettyGit — Specification
 
-Status: implementation contract, implemented through v1.2 (current release v1.2.1). See ROADMAP.md for delivery order.
+Status: implementation contract, implemented through v1.2 (current release v1.2.2). See ROADMAP.md for delivery order.
 
 ## 1. Product and scope
 
@@ -33,7 +33,8 @@ Non-goals: staging, commits, checkout, fetch/pull/push, merge/rebase, conflict r
 | `prettygit [log] --watch` | Opt-in live refresh from local changes; no polling or fetch |
 | `prettygit status` | Index and working tree state |
 | `prettygit status --watch` | Opt-in live status refresh |
-| `prettygit diff` | Unstaged tracked changes |
+| `prettygit diff` | Unstaged changes + untracked files as additions |
+| `prettygit diff --no-untracked` | Unstaged tracked changes only |
 | `prettygit diff --watch` | Opt-in live diff refresh |
 | `prettygit diff --staged` / `--cached` | Staged changes |
 | `prettygit diff main...HEAD` | Native Git three-dot diff semantics |

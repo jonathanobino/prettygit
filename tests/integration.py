@@ -446,9 +446,9 @@ def test_plain_cli(repo):
     finally:
         shutil.rmtree(tmp_home, ignore_errors=True)
 
-    result = plain_run(["diff", "--untracked", "--staged"], repo)
-    check(result.returncode != 0 and b"--untracked only applies" in result.stderr,
-          "--untracked is rejected outside the unstaged diff")
+    result = plain_run(["diff", "--no-untracked", "--staged"], repo)
+    check(result.returncode != 0 and b"--no-untracked only applies" in result.stderr,
+          "--no-untracked is rejected outside the unstaged diff")
 
     result = plain_run([], repo)
     check(result.returncode != 0 and b"terminal" in result.stderr,
@@ -1209,7 +1209,7 @@ def test_diff(root):
     # Default unstaged diff at 100 cols: sidebar + unified, highlighting on.
     session = PtySession(["diff"], repo, cols=100, lines=24)
     try:
-        check(session.read_until("Files (7)"),
+        check(session.read_until("Files (8)"),
               "diff file list loads (unstaged scope)")
         check(session.read_until("Binary files"),
               "binary file shows binary patch metadata")
@@ -1219,7 +1219,7 @@ def test_diff(root):
               "file-list title shows total added/deleted lines")
         check(b"[Files]" in session.output,
               "footer initially shows the file-list focus")
-        check(b"Root (7)" in session.output and b"sub (1)" in session.output
+        check(b"Root (8)" in session.output and b"sub (1)" in session.output
               and b"nested.txt" in session.output and b"sub/" not in session.output,
               "tree headers replace repeated directory prefixes")
         check(b"+0" not in session.output and b"-0" not in session.output,
@@ -1369,14 +1369,14 @@ def test_diff(root):
     finally:
         session.close()
 
-    # Opt-in untracked inclusion (unstaged only).
-    session = PtySession(["diff", "--untracked"], repo)
+    # Untracked files are included by default in the unstaged diff.
+    session = PtySession(["diff"], repo)
     try:
         check(session.read_until("Files (8)"),
-              "--untracked adds untracked files to the unstaged list")
+              "untracked files are listed in the unstaged list by default")
         session.drain(0.5)
         check(b"ignored.log" not in session.output,
-              "--untracked excludes ignored files")
+              "untracked inclusion excludes ignored files")
         session.output = b""
         session.send("G")  # last entry after merge-sort: untracked.txt
         check(session.read_until("brand new file"),
@@ -1388,10 +1388,26 @@ def test_diff(root):
     finally:
         session.close()
 
+    # --no-untracked opts out for the unstaged diff only.
+    session = PtySession(["diff", "--no-untracked"], repo)
+    try:
+        check(session.read_until("Files (7)"),
+              "--no-untracked excludes untracked files from the unstaged list")
+        session.drain(0.5)
+        check(b"untracked.txt" not in session.output,
+              "--no-untracked hides untracked entries")
+        session.output = b""
+        session.send("G")
+        check(session.read_until("nested changed", plain=True),
+              "--no-untracked keeps the tracked sub file as the last entry")
+        session.quit()
+    finally:
+        session.close()
+
     # Highlighting disabled from the CLI.
     session = PtySession(["diff", "--no-highlight"], repo)
     try:
-        check(session.read_until("Files (7)"), "no-highlight session loads")
+        check(session.read_until("Files (8)"), "no-highlight session loads")
         session.output = b""
         session.send("j")
         session.drain(0.8)
@@ -1769,7 +1785,7 @@ def test_continuous_nav(root):
     repo = make_diff_repo(os.path.join(root, "continuous-repo"))
     session = PtySession(["diff"], repo, cols=100, lines=24)
     try:
-        check(session.read_until("Files (7)"), "continuous session loads")
+        check(session.read_until("Files (8)"), "continuous session loads")
         session.drain(0.6)
         session.send("\t")  # focus the diff pane (bin.dat patch is short)
         session.drain(0.4)
@@ -1778,8 +1794,8 @@ def test_continuous_nav(root):
               "scrolling past the end moves to the next file")
         session.output = b""
         session.send("\x1b[F")  # End: last file, bottom
-        check(session.read_until("nested changed", plain=True, timeout=10) and
-              b"nested changed" in without_styles(session.output),
+        check(session.read_until("brand new file", plain=True, timeout=10) and
+              b"brand new file" in without_styles(session.output),
               "End goes to the bottom of the last file")
         session.output = b""
         session.send("\x1b[H")  # Home: first file, top
@@ -2021,7 +2037,7 @@ def test_scrollbars(root):
 
     session = PtySession(["diff"], repo, cols=80, lines=12)
     try:
-        check(session.read_until("Files (1)"), "scroll diff loads")
+        check(session.read_until("Files (31)"), "scroll diff loads")
         check(session.read_until("head 000"), "large patch loads")
         session.drain(0.6)
         check(thumb in session.output,
@@ -2038,7 +2054,7 @@ def test_scrollbars(root):
     diff_repo = make_diff_repo(os.path.join(root, "scrollbar-filelist-repo"))
     session = PtySession(["diff"], diff_repo, cols=100, lines=8)
     try:
-        check(session.read_until("Files (7)"), "file-list scrollbar loads")
+        check(session.read_until("Files (8)"), "file-list scrollbar loads")
         session.drain(0.5)
         check(thumb in session.output,
               "file-list scrollbar appears when files exceed the viewport")
@@ -2098,7 +2114,7 @@ def test_diff_affordances(root):
 
     session = PtySession(["diff"], repo, cols=160, lines=24)
     try:
-        check(session.read_until("Files (7)"), "affordance diff loads")
+        check(session.read_until("Files (8)"), "affordance diff loads")
         session.drain(0.3)
         session.output = b""
         session.send("j")  # bin.dat -> code.ts
@@ -2118,7 +2134,7 @@ def test_diff_affordances(root):
 
     session = PtySession(["diff"], repo, cols=80, lines=24)
     try:
-        check(session.read_until("Files (7)"), "hscroll diff loads")
+        check(session.read_until("Files (8)"), "hscroll diff loads")
         session.send("jjj")  # -> longline.txt
         session.drain(0.8)
         check("─".encode("utf-8") not in session.output,
@@ -2242,14 +2258,14 @@ def test_focus_selection(root):
     repo = make_diff_repo(os.path.join(root, "focus-diff-repo"))
     session = PtySession(["diff"], repo, cols=100, lines=24)
     try:
-        check(session.read_until("Files (7)"), "focus diff loads")
+        check(session.read_until("Files (8)"), "focus diff loads")
         session.drain(0.4)
         session.send("\t")  # focus the diff pane
         session.drain(0.4)
         session.output = b""
-        session.send("G")  # cross-file jump: selects nested.txt
+        session.send("G")  # cross-file jump: selects untracked.txt
         session.drain(0.6)
-        codes = sgr_before(session.output, b"nested.txt")
+        codes = sgr_before(session.output, b"untracked.txt")
         check("▎".encode() in session.output and "4" not in codes and
               b"48;5;28m" in session.output,
               "unfocused selection keeps the marker and a subdued background")
@@ -2266,15 +2282,16 @@ def test_diff_dir_collapse(root):
     git(repo, "add", "-N", "sub/extra.txt")
     session = PtySession(["diff"], repo, cols=100, lines=24)
     try:
-        check(session.read_until("Files (8)"), "dir-collapse diff loads")
+        check(session.read_until("Files (9)"), "dir-collapse diff loads")
         check(session.read_until("sub (2)"),
               "directory header is shown in the file list")
         check(session.read_until("nested.txt"),
               "nested entry is visible before collapsing")
         session.drain(0.4)
         session.output = b""
-        # Rows (0-based): 0 branch, 1 Files, 2 root header, 3..8 entries,
-        # 9 sub header, 10..11 files. Click the sub header (SGR y=10).
+        # Rows (0-based): 0 branch, 1 Files, 2 root header, 3..8 root
+        # entries, 9 sub header, 10..11 sub files, 12 untracked.txt.
+        # Click the sub header (SGR y=10).
         session.send("\x1b[<0;5;10M")
         session.send("\x1b[<0;5;10m")
         session.drain(0.6)
@@ -2609,7 +2626,7 @@ def test_search_highlights(root):
                 session.resize(128, 26)
                 session.output = b""
                 session.send("?")
-                check(session.read_until("Files (7)") and session.read_until(word)
+                check(session.read_until("Files (8)") and session.read_until(word)
                       and marked(session.output, word, True),
                       "file match remains current after patch load and resize")
             session.quit()

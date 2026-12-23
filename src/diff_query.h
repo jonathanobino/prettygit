@@ -24,7 +24,8 @@ typedef enum {
 typedef struct {
     PgDiffMode mode;
     int no_highlight;
-    int include_untracked; /* unstaged mode only: list untracked as additions */
+    int include_untracked; /* unstaged mode only: list untracked as additions
+                              (on by default) */
     int watch;             /* opt-in filesystem live refresh */
     const char *const *revisions; /* borrowed argv strings */
     size_t revision_count;
@@ -55,7 +56,8 @@ char **pg_diff_build_numstat_argv(const PgDiffOptions *options,
 char **pg_diff_build_patch_argv(const PgDiffOptions *options,
                                 const char *path, const char *orig_path,
                                 size_t *argc_out);
-char **pg_diff_build_untracked_argv(size_t *argc_out);
+char **pg_diff_build_untracked_argv(const PgDiffOptions *options,
+                                    size_t *argc_out);
 void pg_diff_free_argv(char **argv, size_t argc);
 
 /* Fetch file metadata (name-status merged with numstat counts).
