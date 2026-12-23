@@ -4,7 +4,7 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
-## Unreleased — v1.2 Hierarchical file tree
+## v1.2.0 — Hierarchical file tree
 
 - Replace the flat per-directory grouping in the diff file list (and
   the inspector diffs reusing it) with a hierarchical file tree:
