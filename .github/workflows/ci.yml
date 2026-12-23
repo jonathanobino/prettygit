@@ -3,7 +3,9 @@ name: CI
 on:
   push:
     branches: ["**"]
+    paths: ["src/**", "tests/**", "Makefile", ".github/workflows/**"]
   pull_request:
+    paths: ["src/**", "tests/**", "Makefile", ".github/workflows/**"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
