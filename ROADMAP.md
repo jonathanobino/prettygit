@@ -178,7 +178,19 @@ Acceptance criteria:
 - [x] Keep the existing budgets and read-only guarantees: the tree is derived only from already-loaded file metadata, rendering stays viewport-only with no extra Git queries or polling, file selection still loads only the selected patch, and terminal restoration is unchanged.
 - [x] Test deep sibling directories and single-child chains, collapsing and expanding an intermediate node by keyboard and mouse, search into a collapsed subtree, refresh preserving node state, narrow widths and resize, root-level files and renames.
 
-## v1.3 — Auto updater
+## v1.3 — Persistent configuration
+
+Let users set startup defaults in a config file instead of repeating command-line options on every run.
+
+Acceptance criteria:
+- [ ] Read the config from `$XDG_CONFIG_HOME/prettygit/config` when `XDG_CONFIG_HOME` is set, following the XDG rules (ignore empty or relative values), otherwise from `~/.config/prettygit/config`. A missing file simply means the built-in defaults.
+- [ ] Decide and document the file format (ini, TOML or JSON), weighing compatibility, readability and lightness. Keep the parser small, bounded and within the approved stack, with no new runtime dependency without explicit approval.
+- [ ] Read the config only once at startup, with no polling or file watching during the session. Command-line options take precedence over the config file, which takes precedence over built-in defaults; document the precedence for every key.
+- [ ] Cover the existing startup preferences (such as theme, watch mode, day grouping, graph and syntax highlighting); decide the exact initial key set during implementation. A malformed file or value must be reported clearly and fall back to defaults for the affected keys, without crashing or silently applying wrong values.
+- [ ] Never write the config automatically: preferences changed with in-app toggles during a session are not persisted, and `.gitconfig` is never modified. PrettyGit treats the file as read-only input.
+- [ ] Document the format, an example config and every key in the README and help. Test `XDG_CONFIG_HOME` set, unset, empty and relative, a missing file, malformed content, command-line-over-config precedence, edits during a session being ignored, and that no config file or `.gitconfig` is created or modified.
+
+## v1.4 — Auto updater
 
 Let PrettyGit tell users when a newer release is available and update itself on request.
 
@@ -190,7 +202,7 @@ Acceptance criteria:
 - [ ] Stay within the approved stack with no new runtime dependency without explicit approval; if a system HTTPS helper is used, fall back to notify-only plus manual instructions when it is unavailable. Document the endpoint, check frequency and opt-out in help and the README.
 - [ ] Test against a local fixture server: newer, equal and older versions, checksum mismatch, corrupt or truncated archive, timeout and offline, unwritable prefix, development build and disabled checks. Verify the previous binary still runs after a failed update, on macOS and Linux.
 
-## v1.4 — Themes
+## v1.5 — Themes
 
 Let users pick a built-in color theme instead of only following the terminal palette.
 
@@ -201,7 +213,7 @@ Acceptance criteria:
 - [ ] Degrade gracefully on terminals without truecolor or rewritable palette entries: fall back to the closest ANSI colors or the existing reduced-color behavior, keeping readable contrast in every view.
 - [ ] Test all three themes across log, status, diff in both layouts and the inspector, including resize, search highlighting and reduced-color terminals. Verify terminal restoration is unchanged.
 
-## v1.5 — Continuous diff scrolling
+## v1.6 — Continuous diff scrolling
 
 Let scrolling flow from one file's patch into the next, in both directions, without stopping at file boundaries.
 
@@ -212,7 +224,7 @@ Acceptance criteria:
 - [ ] Load only the requested file's patch when crossing, within existing memory and cache budgets. Cancel or discard stale loads when crossing continues or reverses quickly, and do not preload every patch or grow the cache without bound on repeated back-and-forth scrolling.
 - [ ] Test keyboard line/page scrolling, wheel/trackpad bursts, direction reversals mid-crossing, several consecutive short, empty and binary files, both layouts, standalone diff and inspector, plus resize and layout toggles. Compare redraw latency for sustained cross-file scrolling against within-file scrolling, and document the behavior in help and the README if keyboard semantics change.
 
-## v1.6 — Navigation and diff scrolling
+## v1.7 — Navigation and diff scrolling
 
 Make it easier to keep track of the current selection and read long patches.
 
@@ -224,7 +236,7 @@ Acceptance criteria:
 - [ ] Show a one-row horizontal scrollbar (dim ─ track, bold ─ thumb) only when the widest diff line exceeds the text viewport. Keep Left/Right scrolling available.
 - [ ] Test position indicators and scrollbar visibility across resize, sidebar toggles and both diff layouts. Preserve footer space for errors, prompts and status messages.
 
-## v1.7 — Cross-file diff search
+## v1.8 — Cross-file diff search
 
 Find individual matches across the current comparison in both standalone diffs and the commit inspector.
 
@@ -235,7 +247,7 @@ Acceptance criteria:
 - [ ] Show the current match and total in the footer (e.g. `3/27`). Indicate when the search is still running and the count is partial.
 - [ ] Document search scope and shortcuts in help and the README. Test cross-file navigation, repeated matches on one line, cancellation, no results and match visibility in both diff layouts.
 
-## v1.8 — Log customization
+## v1.9 — Log customization
 
 Let users choose how much history fits on screen and how refs and commit types appear.
 
