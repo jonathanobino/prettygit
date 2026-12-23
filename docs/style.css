@@ -41,7 +41,7 @@ nav, footer { display: flex; align-items: center; gap: 34px; min-height: 82px; f
 .github, .actions a { color: var(--ink); background: var(--surface); padding: 8px 16px; border: 1px solid var(--line); border-radius: 9px }
 .github:hover, .actions a:hover { border-color: var(--mint) }
 .split { display: grid; grid-template-columns: 40% 54%; gap: 6%; align-items: center; padding: clamp(76px, 7.8vw, 124px) 0 }
-.label { color: var(--mint); font: 600 13px var(--mono); text-transform: uppercase; letter-spacing: .11em; display: flex; align-items: center; gap: 12px }
+.label { color: var(--mint); font: 600 13px var(--mono); text-transform: uppercase; letter-spacing: .11em; display: flex; flex-wrap: wrap; align-items: center; gap: 12px }
 h1, h2 { margin: 0; letter-spacing: -.055em; line-height: 1.08 }
 h1 { margin-top: 24px; font-size: min(4.7vw, 66px); font-weight: 720 }
 h1 span, .workflow a, #performance a, #install p code { color: var(--mint) }
@@ -52,6 +52,11 @@ p, small { color: var(--text) }
 .actions .primary { color: #04221c; background: #59edbf; box-shadow: 0 4px 26px #59edbf20 }
 .primary:hover { background: #82ffda }
 .intro small { display: block; font: 13px var(--mono); margin-top: 21px }
+.stats { display: grid; grid-template-columns: repeat(3, auto); gap: 20px; width: fit-content; margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line) }
+.stats span { display: grid; gap: 2px }
+.stats strong { font: 600 20px var(--mono); color: var(--ink) }
+.stats small { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .08em }
+.stats:hover strong { color: var(--mint) }
 .intro b { margin: 0 4px }
 .hero .split { padding-block: clamp(36px, 5vh, 68px) }
 figure { width: min(100%, clamp(440px, 100vh - 260px, 640px)); margin: 0 auto }
@@ -148,7 +153,7 @@ code { font-family: var(--mono) }
 #install, #uninstall { overflow-wrap: anywhere }
 #uninstall { border-top: 1px solid var(--line); padding-block: 48px }
 #uninstall h2 { font-size: 32px }
-footer { border-top: 1px solid var(--line) }
+footer { border-top: 1px solid var(--line); flex-wrap: wrap }
 footer .brand { font-size: 19px }
 [hidden] { display: none }
 @media (max-width: 1150px) {
@@ -166,6 +171,7 @@ footer .brand { font-size: 19px }
   .hero .split { gap: 32px }
   .intro { text-align: center }
   .intro .label, .actions { justify-content: center }
+  .stats { margin-inline: auto }
   h1 { font-size: min(9vw, 70px) }
   .intro p { margin: 20px auto 26px; max-width: 480px }
   #install p:first-child { margin-top: 0 }
