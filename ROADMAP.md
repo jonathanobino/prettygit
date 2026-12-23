@@ -142,7 +142,7 @@ Acceptance criteria:
 
 ## v1.0 — First stable release
 
-Released in v1.0.0; current patch v1.0.1.
+Released in v1.0.0; latest release is v1.1.0.
 
 Acceptance criteria:
 - [x] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
@@ -155,6 +155,8 @@ Acceptance criteria:
 ## v1.1 — Live refresh
 
 Keep the active view up to date as local files and Git state change.
+
+Released in v1.1.0.
 
 Acceptance criteria:
 - [x] Add opt-in watch mode for log, status and diff. Coalesce local worktree, index and ref notifications. Refresh only the affected active view without polling or fetching.
