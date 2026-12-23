@@ -162,7 +162,19 @@ Acceptance criteria:
 - [x] Keep manual refresh (`r`) available even when filesystem notifications are unavailable. Document the fallback and how to enable watch mode.
 - [x] Test bursts of changes, unrelated events, unavailable notifications and cleanup on exit on macOS and Linux.
 
-## v1.2 — Themes
+## v1.2 — Auto updater
+
+Let PrettyGit tell users when a newer release is available and update itself on request.
+
+Acceptance criteria:
+- [ ] Check asynchronously for a newer GitHub release, reusing the existing native archives and `SHA256SUMS`, without blocking startup or input. Bound the timeout and response size, and fail silently when offline, rate-limited or the endpoint is unreachable. Skip checks for development builds and never offer an older or equal version as an update.
+- [ ] Notify the user in the UI when a newer version is available. Installing always requires explicit confirmation; never replace the executable silently. Allow disabling checks through a documented setting and checking manually on demand.
+- [ ] On confirmation, download the archive for the current platform, verify its SHA-256 checksum against `SHA256SUMS` before installing, and install atomically (temporary file plus rename) preserving executable permissions. On any failure keep the previous binary working and show an actionable error; if the install directory is not writable, explain that and point to the manual install instructions.
+- [ ] Never modify the inspected repository: updating touches only PrettyGit's own executable. Normal use requires no network, so every view keeps working offline or with checks disabled.
+- [ ] Stay within the approved stack with no new runtime dependency without explicit approval; if a system HTTPS helper is used, fall back to notify-only plus manual instructions when it is unavailable. Document the endpoint, check frequency and opt-out in help and the README.
+- [ ] Test against a local fixture server: newer, equal and older versions, checksum mismatch, corrupt or truncated archive, timeout and offline, unwritable prefix, development build and disabled checks. Verify the previous binary still runs after a failed update, on macOS and Linux.
+
+## v1.3 — Themes
 
 Let users pick a built-in color theme instead of only following the terminal palette.
 
@@ -173,7 +185,7 @@ Acceptance criteria:
 - [ ] Degrade gracefully on terminals without truecolor or rewritable palette entries: fall back to the closest ANSI colors or the existing reduced-color behavior, keeping readable contrast in every view.
 - [ ] Test all three themes across log, status, diff in both layouts and the inspector, including resize, search highlighting and reduced-color terminals. Verify terminal restoration is unchanged.
 
-## v1.3 — Continuous diff scrolling
+## v1.4 — Continuous diff scrolling
 
 Let scrolling flow from one file's patch into the next, in both directions, without stopping at file boundaries.
 
@@ -184,7 +196,7 @@ Acceptance criteria:
 - [ ] Load only the requested file's patch when crossing, within existing memory and cache budgets. Cancel or discard stale loads when crossing continues or reverses quickly, and do not preload every patch or grow the cache without bound on repeated back-and-forth scrolling.
 - [ ] Test keyboard line/page scrolling, wheel/trackpad bursts, direction reversals mid-crossing, several consecutive short, empty and binary files, both layouts, standalone diff and inspector, plus resize and layout toggles. Compare redraw latency for sustained cross-file scrolling against within-file scrolling, and document the behavior in help and the README if keyboard semantics change.
 
-## v1.4 — Navigation and diff scrolling
+## v1.5 — Navigation and diff scrolling
 
 Make it easier to keep track of the current selection and read long patches.
 
@@ -196,7 +208,7 @@ Acceptance criteria:
 - [ ] Show a one-row horizontal scrollbar (dim ─ track, bold ─ thumb) only when the widest diff line exceeds the text viewport. Keep Left/Right scrolling available.
 - [ ] Test position indicators and scrollbar visibility across resize, sidebar toggles and both diff layouts. Preserve footer space for errors, prompts and status messages.
 
-## v1.5 — Cross-file diff search
+## v1.6 — Cross-file diff search
 
 Find individual matches across the current comparison in both standalone diffs and the commit inspector.
 
@@ -207,7 +219,7 @@ Acceptance criteria:
 - [ ] Show the current match and total in the footer (e.g. `3/27`). Indicate when the search is still running and the count is partial.
 - [ ] Document search scope and shortcuts in help and the README. Test cross-file navigation, repeated matches on one line, cancellation, no results and match visibility in both diff layouts.
 
-## v1.6 — Log customization
+## v1.7 — Log customization
 
 Let users choose how much history fits on screen and how refs and commit types appear.
 
@@ -230,3 +242,13 @@ Acceptance criteria:
 - [ ] Bound streamed input and expose only actions supported by the stream. Require explicit repository and query context for repository-aware navigation or refresh. Never infer Git arguments from formatted text.
 - [ ] Never silently install global Git configuration, intercept machine-readable Git output, or recurse into PrettyGit when invoking Git internally.
 - [ ] Test piped input, input limits, missing context and explicit refresh with revision ranges and pathspecs. Verify that quitting restores the terminal.
+
+### Runtime watch toggle (`w`)
+
+Deferred from v1.1; `--watch` remains CLI-only for now.
+
+Acceptance criteria:
+- [ ] Toggle live refresh at runtime in log, status and diff with visible state (toast/footer).
+- [ ] Refresh the active view when enabling watch to close any missed-events race.
+- [ ] Test repeated start/stop lifecycle under sanitizers.
+- [ ] Keep manual `r` refresh unaffected.
