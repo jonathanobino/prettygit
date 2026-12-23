@@ -248,7 +248,7 @@ static void build_inspector_diff_options(App *app)
     free(app->diff_options.preview_path);
     free((void *)app->inspector_revisions);
     app->inspector_revisions = NULL;
-    pg_diff_options_init(&app->diff_options);
+    pg_diff_options_init_with_config(&app->diff_options, app->config);
     app->diff_options.no_highlight = keep_no_highlight;
     app->diff_options.mode = PG_DIFF_COMMIT;
     slots = calloc(count, sizeof(char *));
@@ -654,17 +654,18 @@ int pg_app_run(const PgAppConfig *config)
     pg_diff_worker_init(&app.worker);
     app.diff_search_cursor = -1;
     app.diff_cursor_row = -1;
+    app.config = config ? config->config : NULL;
     app.watch = config ? (PgWatch *)config->watch : NULL;
     app.watch_requested = config ? config->watch_requested : 0;
     if (config && config->log_options) {
         app.options = *config->log_options;
     } else {
-        pg_log_options_init(&app.options);
+        pg_log_options_init_with_config(&app.options, app.config);
     }
     if (config && config->diff_options) {
         app.diff_options = *config->diff_options;
     } else {
-        pg_diff_options_init(&app.diff_options);
+        pg_diff_options_init_with_config(&app.diff_options, app.config);
     }
     app.base_diff_options = app.diff_options;
     app.diff_highlight = !app.diff_options.no_highlight;

@@ -1,6 +1,7 @@
 #ifndef PRETTYGIT_APP_H
 #define PRETTYGIT_APP_H
 
+#include "config.h"
 #include "diff_model.h"
 #include "diff_query.h"
 #include "inspect_query.h"
@@ -19,6 +20,7 @@ typedef enum {
  * The initial view's data should be preloaded by the caller when non-NULL;
  * the other view loads lazily on first switch. */
 typedef struct {
+    const PgConfig *config; /* borrowed startup config, may be NULL */
     const PgLogOptions *log_options;
     const PgDiffOptions *diff_options;
     PgView initial_view;

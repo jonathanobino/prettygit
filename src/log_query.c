@@ -22,9 +22,18 @@
 
 void pg_log_options_init(PgLogOptions *options)
 {
+    pg_log_options_init_with_config(options, NULL);
+}
+
+void pg_log_options_init_with_config(PgLogOptions *options,
+                                     const PgConfig *config)
+{
     memset(options, 0, sizeof(*options));
     options->max_count = -1;
-    options->group_by_day = 1;
+    options->group_by_day =
+        config && config->group_by_day_set ? config->group_by_day : 1;
+    options->graph = config && config->graph_set ? config->graph : 0;
+    options->watch = config && config->watch_set ? config->watch : 0;
 }
 
 void pg_log_options_free(PgLogOptions *options)
@@ -64,6 +73,14 @@ static int parse_count_value(const char *text, long long *out)
 int pg_log_parse_options(int argc, char **argv, int start_index,
                          PgLogOptions *options, char **error_out)
 {
+    return pg_log_parse_options_with_config(argc, argv, start_index, options,
+                                            error_out, NULL);
+}
+
+int pg_log_parse_options_with_config(int argc, char **argv, int start_index,
+                                     PgLogOptions *options, char **error_out,
+                                     const PgConfig *config)
+{
     const char **revisions = NULL;
     const char **pathspecs = NULL;
     size_t capacity = argc > start_index ? (size_t)(argc - start_index) : 1;
@@ -73,7 +90,7 @@ int pg_log_parse_options(int argc, char **argv, int start_index,
     if (error_out) {
         *error_out = NULL;
     }
-    pg_log_options_init(options);
+    pg_log_options_init_with_config(options, config);
     revisions = calloc(capacity, sizeof(char *));
     pathspecs = calloc(capacity, sizeof(char *));
     if (!revisions || !pathspecs) {
@@ -108,6 +125,8 @@ int pg_log_parse_options(int argc, char **argv, int start_index,
             return 1;
         } else if (strcmp(arg, "--graph") == 0) {
             options->graph = 1;
+        } else if (strcmp(arg, "--no-graph") == 0) {
+            options->graph = 0;
         } else if (strcmp(arg, "--all") == 0) {
             options->all_flag = 1;
         } else if (strcmp(arg, "--no-merges") == 0) {
@@ -120,6 +139,8 @@ int pg_log_parse_options(int argc, char **argv, int start_index,
             options->group_by_day = 0;
         } else if (strcmp(arg, "--watch") == 0) {
             options->watch = 1;
+        } else if (strcmp(arg, "--no-watch") == 0) {
+            options->watch = 0;
         } else if (strcmp(arg, "--max-count") == 0 ||
                    strcmp(arg, "-n") == 0) {
             if (i + 1 >= argc ||

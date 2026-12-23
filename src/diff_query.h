@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdatomic.h>
 
+#include "config.h"
 #include "diff_model.h"
 
 #define PG_DIFF_MAX_METADATA_BYTES (16u * 1024u * 1024u)
@@ -40,7 +41,15 @@ typedef struct {
  * ownership to the caller. */
 int pg_diff_parse_options(int argc, char **argv, int start_index,
                           PgDiffOptions *options, char **error_out);
+/* Same as pg_diff_parse_options, applying valid config values below argv.
+ * config may be NULL for the built-in defaults. */
+int pg_diff_parse_options_with_config(int argc, char **argv, int start_index,
+                                      PgDiffOptions *options,
+                                      char **error_out,
+                                      const PgConfig *config);
 void pg_diff_options_init(PgDiffOptions *options);
+void pg_diff_options_init_with_config(PgDiffOptions *options,
+                                      const PgConfig *config);
 void pg_diff_options_free(PgDiffOptions *options);
 
 /* Construct preview-mode options owning a copy of path. */

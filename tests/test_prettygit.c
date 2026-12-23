@@ -1803,7 +1803,16 @@ static void test_diff_options_and_argv(void)
         error = NULL;
         storage[0] = (char *)"diff";
         storage[1] = (char *)"--untracked";
-        CHECK(pg_diff_parse_options(2, storage, 1, &bad, &error) == -1);
+        CHECK(pg_diff_parse_options(2, storage, 1, &bad, &error) == 0);
+        CHECK(bad.include_untracked == 1);
+        pg_diff_options_free(&bad);
+        free(error);
+        error = NULL;
+        storage[0] = (char *)"diff";
+        storage[1] = (char *)"--untracked";
+        storage[2] = (char *)"--staged";
+        CHECK(pg_diff_parse_options(3, storage, 1, &bad, &error) == -1);
+        CHECK(error != NULL && strstr(error, "--untracked only applies") != NULL);
         free(error);
     }
 }
@@ -2854,6 +2863,125 @@ static void test_config_loader(void)
     }
 }
 
+static void test_config_precedence(void)
+{
+    PgConfig config;
+    PgLogOptions log;
+    PgDiffOptions diff;
+    char *error = NULL;
+    static char *args[8];
+
+    pg_config_init(&config);
+    config.graph = 1;
+    config.graph_set = 1;
+    config.group_by_day = 0;
+    config.group_by_day_set = 1;
+    config.watch = 1;
+    config.watch_set = 1;
+    config.highlight = 0;
+    config.highlight_set = 1;
+    config.untracked = 0;
+    config.untracked_set = 1;
+
+    /* Config alone. */
+    args[0] = (char *)"log";
+    CHECK(pg_log_parse_options_with_config(1, args, 1, &log, &error,
+                                           &config) == 0);
+    CHECK(log.graph == 1 && log.group_by_day == 0 && log.watch == 1);
+    pg_log_options_free(&log);
+
+    /* Config false + explicit enabling CLI flag. */
+    args[0] = (char *)"log";
+    args[1] = (char *)"--group-by-day";
+    args[2] = (char *)"--graph";
+    CHECK(pg_log_parse_options_with_config(3, args, 1, &log, &error,
+                                           &config) == 0);
+    CHECK(log.graph == 1 && log.group_by_day == 1);
+    pg_log_options_free(&log);
+
+    /* Config true + explicit disabling CLI flags. */
+    pg_config_init(&config);
+    config.graph = 1;
+    config.graph_set = 1;
+    config.group_by_day = 1;
+    config.group_by_day_set = 1;
+    config.watch = 1;
+    config.watch_set = 1;
+    args[0] = (char *)"log";
+    args[1] = (char *)"--no-graph";
+    args[2] = (char *)"--no-group-by-day";
+    args[3] = (char *)"--no-watch";
+    CHECK(pg_log_parse_options_with_config(4, args, 1, &log, &error,
+                                           &config) == 0);
+    CHECK(log.graph == 0 && log.group_by_day == 0 && log.watch == 0);
+    pg_log_options_free(&log);
+
+    /* Config graph false + explicit --graph. */
+    pg_config_init(&config);
+    config.graph = 0;
+    config.graph_set = 1;
+    args[0] = (char *)"log";
+    args[1] = (char *)"--graph";
+    CHECK(pg_log_parse_options_with_config(2, args, 1, &log, &error,
+                                           &config) == 0);
+    CHECK(log.graph == 1);
+    pg_log_options_free(&log);
+
+    /* Diff config defaults and complementary overrides. */
+    pg_config_init(&config);
+    config.highlight = 0;
+    config.highlight_set = 1;
+    config.untracked = 0;
+    config.untracked_set = 1;
+    config.watch = 1;
+    config.watch_set = 1;
+
+    args[0] = (char *)"diff";
+    CHECK(pg_diff_parse_options_with_config(1, args, 1, &diff, &error,
+                                            &config) == 0);
+    CHECK(diff.no_highlight == 1 && diff.include_untracked == 0 &&
+          diff.watch == 1);
+    pg_diff_options_free(&diff);
+
+    args[0] = (char *)"diff";
+    args[1] = (char *)"--highlight";
+    args[2] = (char *)"--untracked";
+    args[3] = (char *)"--no-watch";
+    CHECK(pg_diff_parse_options_with_config(4, args, 1, &diff, &error,
+                                            &config) == 0);
+    CHECK(diff.no_highlight == 0 && diff.include_untracked == 1 &&
+          diff.watch == 0);
+    pg_diff_options_free(&diff);
+
+    pg_config_init(&config);
+    config.highlight = 1;
+    config.highlight_set = 1;
+    config.untracked = 1;
+    config.untracked_set = 1;
+    config.watch = 0;
+    config.watch_set = 1;
+    args[0] = (char *)"diff";
+    args[1] = (char *)"--no-highlight";
+    args[2] = (char *)"--no-untracked";
+    args[3] = (char *)"--watch";
+    CHECK(pg_diff_parse_options_with_config(4, args, 1, &diff, &error,
+                                            &config) == 0);
+    CHECK(diff.no_highlight == 1 && diff.include_untracked == 0 &&
+          diff.watch == 1);
+    pg_diff_options_free(&diff);
+    /* Config untracked false alone must not trigger the CLI conflict rule. */
+    pg_config_init(&config);
+    config.untracked = 0;
+    config.untracked_set = 1;
+    args[0] = (char *)"diff";
+    args[1] = (char *)"--staged";
+    CHECK(pg_diff_parse_options_with_config(2, args, 1, &diff, &error,
+                                            &config) == 0);
+    CHECK(diff.mode == PG_DIFF_STAGED && diff.include_untracked == 0);
+    pg_diff_options_free(&diff);
+    free(error);
+}
+
 int main(void)
 {
     setlocale(LC_ALL, "");
@@ -2892,6 +3020,7 @@ int main(void)
     test_config_path();
     test_config_parser();
     test_config_loader();
+    test_config_precedence();
 
     if (failures != 0) {
         fprintf(stderr, "%d of %d checks FAILED\n", failures, checks);

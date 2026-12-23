@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "app.h"
+#include "config.h"
 #include "log_query.h"
 #include "status_query.h"
 #include "version.h"
@@ -20,7 +21,7 @@ static void print_usage(FILE *stream)
             "\n"
             "Usage:\n"
             "  prettygit [log] [options] [revision...] [-- pathspec...]\n"
-            "  prettygit status [--watch]\n"
+            "  prettygit status [--watch|--no-watch]\n"
             "  prettygit diff [options] [revision...] [-- pathspec...]\n"
             "  prettygit show [revision]\n"
             "\n"
@@ -30,6 +31,7 @@ static void print_usage(FILE *stream)
             "Log options:\n"
             "  --all              History across all refs (the default scope)\n"
             "  --graph            Show the commit graph\n"
+            "  --no-graph         Hide the commit graph\n"
             "  -n <count>         At most <count> commits (also -n<count>,\n"
             "                     --max-count <count>, --max-count=<count>)\n"
             "  --no-merges        Exclude merge commits\n"
@@ -40,7 +42,10 @@ static void print_usage(FILE *stream)
             "                     (toggle with 'd')\n"
             "Diff options:\n"
             "  --staged, --cached Staged changes (with at most one revision)\n"
+            "  --highlight        Enable syntax highlighting in diffs\n"
             "  --no-highlight     Disable syntax highlighting in diffs\n"
+            "  --untracked        List untracked files as additions in the\n"
+            "                     unstaged diff (on by default)\n"
             "  --no-untracked     Exclude untracked files from the unstaged\n"
             "                     diff (listed as additions by default)\n"
             "  --watch            Auto-refresh log, status or diff (~0.5 s\n"
@@ -48,6 +53,7 @@ static void print_usage(FILE *stream)
             "                     default, no fetch. Falls back to manual r\n"
             "                     with a warning when notifications are\n"
             "                     unavailable.\n"
+            "  --no-watch         Disable watch mode (overrides config)\n"
             "\n"
             "  -h, --help         Show this help\n"
             "\n"
@@ -108,10 +114,11 @@ int main(int argc, char **argv)
     int parse_result;
     int start_index = 1;
     int want_status = 0;
-    int status_watch = 0;
+    int status_watch_flag = -1;
     int want_diff = 0;
     int want_show = 0;
     int app_result;
+    PgConfig persisted;
 
     setlocale(LC_ALL, "");
 
@@ -147,11 +154,16 @@ int main(int argc, char **argv)
                 return 0;
             }
             if (strcmp(argv[i], "--watch") == 0) {
-                status_watch = 1;
+                status_watch_flag = 1;
+                continue;
+            }
+            if (strcmp(argv[i], "--no-watch") == 0) {
+                status_watch_flag = 0;
                 continue;
             }
             fprintf(stderr,
-                    "prettygit status: takes no arguments other than --watch\n");
+                    "prettygit status: takes no arguments other than "
+                    "--watch/--no-watch\n");
             fprintf(stderr,
                     "Try 'prettygit --help' for the supported commands.\n");
             return 2;
@@ -169,13 +181,19 @@ int main(int argc, char **argv)
      * the log view: `prettygit --graph` behaves like `prettygit log --graph`.
      * Unsupported options are rejected by the log option parser. */
 
+    pg_config_init(&persisted);
+    pg_config_load(&persisted);
+
     if (want_status) {
         PgAppConfig config;
         PgStatus initial_status;
         PgWatch *watch = NULL;
+        int status_watch =
+            status_watch_flag >= 0 ? status_watch_flag : persisted.watch;
 
-        pg_log_options_init(&options);
+        pg_log_options_init_with_config(&options, &persisted);
         if (!require_terminal()) {
+            pg_config_free(&persisted);
             return 1;
         }
         if (status_watch) {
@@ -186,18 +204,22 @@ int main(int argc, char **argv)
                     error ? error : "git status failed");
             pg_watch_destroy(watch);
             free(error);
+            pg_config_free(&persisted);
             return 1;
         }
         memset(&config, 0, sizeof(config));
+        config.config = &persisted;
         config.log_options = &options;
         config.initial_view = PG_VIEW_STATUS;
         config.initial_status = &initial_status;
+        config.initial_notice = persisted.warning;
         config.watch = watch;
         config.watch_requested = status_watch;
         config.watch_error =
             status_watch && !watch ? "out of memory" : NULL;
         app_result = pg_app_run(&config);
         pg_status_free(&initial_status); /* zeroed on transfer */
+        pg_config_free(&persisted);
         return app_result;
     }
 
@@ -208,11 +230,12 @@ int main(int argc, char **argv)
         PgAppConfig config;
         PgWatch *watch = NULL;
 
-        parse_result = pg_diff_parse_options(argc, argv, 2,
-                                             &diff_options, &error);
+        parse_result = pg_diff_parse_options_with_config(
+            argc, argv, 2, &diff_options, &error, &persisted);
         if (parse_result == 1) {
             pg_diff_options_free(&diff_options);
             print_usage(stdout);
+            pg_config_free(&persisted);
             return 0;
         }
         if (parse_result != 0) {
@@ -221,12 +244,14 @@ int main(int argc, char **argv)
             fprintf(stderr,
                     "Try 'prettygit --help' for the supported options.\n");
             free(error);
+            pg_config_free(&persisted);
             return 2;
         }
-        pg_log_options_init(&log_options);
+        pg_log_options_init_with_config(&log_options, &persisted);
         if (!require_terminal()) {
             pg_diff_options_free(&diff_options);
             pg_log_options_free(&log_options);
+            pg_config_free(&persisted);
             return 1;
         }
         if (diff_options.watch) {
@@ -239,13 +264,16 @@ int main(int argc, char **argv)
             free(error);
             pg_diff_options_free(&diff_options);
             pg_log_options_free(&log_options);
+            pg_config_free(&persisted);
             return 1;
         }
         memset(&config, 0, sizeof(config));
+        config.config = &persisted;
         config.log_options = &log_options;
         config.diff_options = &diff_options;
         config.initial_view = PG_VIEW_DIFF;
         config.initial_diff_meta = &initial_meta;
+        config.initial_notice = persisted.warning;
         config.watch = watch;
         config.watch_requested = diff_options.watch;
         config.watch_error =
@@ -254,6 +282,7 @@ int main(int argc, char **argv)
         pg_diff_meta_free(&initial_meta); /* zeroed on transfer */
         pg_diff_options_free(&diff_options);
         pg_log_options_free(&log_options);
+        pg_config_free(&persisted);
         return app_result;
     }
 
@@ -266,6 +295,7 @@ int main(int argc, char **argv)
 
         if (argc == 3 && is_help_arg(argv[2])) {
             print_usage(stdout);
+            pg_config_free(&persisted);
             return 0;
         }
         {
@@ -278,6 +308,7 @@ int main(int argc, char **argv)
                             "(commit inspection does not auto-refresh)\n");
                     fprintf(stderr,
                             "Try 'prettygit --help' for usage.\n");
+                    pg_config_free(&persisted);
                     return 2;
                 }
             }
@@ -286,16 +317,21 @@ int main(int argc, char **argv)
             fprintf(stderr,
                     "prettygit show: takes at most one revision\n");
             fprintf(stderr, "Try 'prettygit --help' for usage.\n");
+            pg_config_free(&persisted);
             return 2;
         }
         if (argc == 3) {
             revision = argv[2];
         }
-        pg_log_options_init(&log_options);
-        pg_diff_options_init(&diff_options);
+        pg_log_options_init_with_config(&log_options, &persisted);
+        pg_diff_options_init_with_config(&diff_options, &persisted);
+        /* Watch is ignored for commit inspection. */
+        log_options.watch = 0;
+        diff_options.watch = 0;
         if (!require_terminal()) {
             pg_diff_options_free(&diff_options);
             pg_log_options_free(&log_options);
+            pg_config_free(&persisted);
             return 1;
         }
         if (pg_commit_info_fetch(revision, &info, &error) != 0) {
@@ -304,25 +340,30 @@ int main(int argc, char **argv)
             free(error);
             pg_diff_options_free(&diff_options);
             pg_log_options_free(&log_options);
+            pg_config_free(&persisted);
             return 1;
         }
         memset(&config, 0, sizeof(config));
+        config.config = &persisted;
         config.log_options = &log_options;
         config.diff_options = &diff_options;
         config.initial_view = PG_VIEW_INSPECTOR;
         config.initial_inspector = &info;
+        config.initial_notice = persisted.warning;
         app_result = pg_app_run(&config);
         pg_commit_info_free(&info); /* zeroed on transfer */
         pg_diff_options_free(&diff_options);
         pg_log_options_free(&log_options);
+        pg_config_free(&persisted);
         return app_result;
     }
 
-    parse_result = pg_log_parse_options(argc, argv, start_index, &options,
-                                        &error);
+    parse_result = pg_log_parse_options_with_config(
+        argc, argv, start_index, &options, &error, &persisted);
     if (parse_result == 1) {
         pg_log_options_free(&options);
         print_usage(stdout);
+        pg_config_free(&persisted);
         return 0;
     }
     if (parse_result != 0) {
@@ -330,11 +371,13 @@ int main(int argc, char **argv)
                 error ? error : "invalid options");
         fprintf(stderr, "Try 'prettygit --help' for the supported options.\n");
         free(error);
+        pg_config_free(&persisted);
         return 2;
     }
 
     if (!require_terminal()) {
         pg_log_options_free(&options);
+        pg_config_free(&persisted);
         return 1;
     }
 
@@ -349,12 +392,27 @@ int main(int argc, char **argv)
                 /* Useful empty state instead of a bare failure. */
                 PgPage empty_page;
                 PgAppConfig config;
+                char *combined = NULL;
                 pg_page_init(&empty_page);
+                if (persisted.warning && error) {
+                    size_t needed = strlen(persisted.warning) +
+                                    strlen(error) + 3;
+                    combined = malloc(needed);
+                    if (combined) {
+                        snprintf(combined, needed, "%s; %s",
+                                 persisted.warning, error);
+                    }
+                }
                 memset(&config, 0, sizeof(config));
+                config.config = &persisted;
                 config.log_options = &options;
                 config.initial_view = PG_VIEW_LOG;
                 config.empty_repository = 1;
-                config.initial_notice = error;
+                config.initial_notice = combined
+                                            ? combined
+                                            : (persisted.warning
+                                                   ? persisted.warning
+                                                   : error);
                 config.initial_log_page = &empty_page;
                 config.watch = watch;
                 config.watch_requested = options.watch;
@@ -362,8 +420,10 @@ int main(int argc, char **argv)
                     options.watch && !watch ? "out of memory" : NULL;
                 app_result = pg_app_run(&config);
                 pg_page_free(&empty_page);
+                free(combined);
                 free(error);
                 pg_log_options_free(&options);
+                pg_config_free(&persisted);
                 return app_result;
             }
             fprintf(stderr, "prettygit: %s\n",
@@ -371,14 +431,17 @@ int main(int argc, char **argv)
             pg_watch_destroy(watch);
             free(error);
             pg_log_options_free(&options);
+            pg_config_free(&persisted);
             return 1;
         }
         {
             PgAppConfig config;
             memset(&config, 0, sizeof(config));
+            config.config = &persisted;
             config.log_options = &options;
             config.initial_view = PG_VIEW_LOG;
             config.initial_log_page = &initial_page;
+            config.initial_notice = persisted.warning;
             config.watch = watch;
             config.watch_requested = options.watch;
             config.watch_error =
@@ -388,5 +451,6 @@ int main(int argc, char **argv)
     }
     pg_page_free(&initial_page); /* zeroed when ownership transferred */
     pg_log_options_free(&options);
+    pg_config_free(&persisted);
     return app_result;
 }

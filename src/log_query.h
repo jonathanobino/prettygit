@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 
+#include "config.h"
 #include "log_model.h"
 
 /* Initial page size and the bounded retained window (pages x commits). */
@@ -34,7 +35,14 @@ typedef struct {
  * harmless); only success transfers ownership to the caller. */
 int pg_log_parse_options(int argc, char **argv, int start_index,
                          PgLogOptions *options, char **error_out);
+/* Same as pg_log_parse_options, applying valid config values below argv.
+ * config may be NULL for the built-in defaults. */
+int pg_log_parse_options_with_config(int argc, char **argv, int start_index,
+                                     PgLogOptions *options, char **error_out,
+                                     const PgConfig *config);
 void pg_log_options_init(PgLogOptions *options);
+void pg_log_options_init_with_config(PgLogOptions *options,
+                                     const PgConfig *config);
 void pg_log_options_free(PgLogOptions *options);
 
 /* Commits to request for the page at `offset`. Returns 1 and sets

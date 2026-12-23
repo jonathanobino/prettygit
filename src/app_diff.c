@@ -1328,7 +1328,7 @@ int open_diff_for_status_entry(App *app, const PgStatusEntry *entry)
     pg_diff_worker_cancel(&app->worker);
     keep_no_highlight = app->diff_options.no_highlight;
     free(app->diff_options.preview_path);
-    pg_diff_options_init(&app->diff_options);
+    pg_diff_options_init_with_config(&app->diff_options, app->config);
     app->diff_options.no_highlight = keep_no_highlight;
 
     app->diff_options.mode = entry->group == PG_STATUS_GROUP_STAGED

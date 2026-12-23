@@ -49,6 +49,7 @@ typedef struct {
 } PgDiffListRow;
 
 typedef struct {
+    const PgConfig *config; /* borrowed from PgAppConfig */
     PgLogOptions options; /* shallow copy; arrays borrowed from caller */
     int empty_repository;
     PgView view;

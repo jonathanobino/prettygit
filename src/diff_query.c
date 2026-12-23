@@ -24,9 +24,19 @@
 
 void pg_diff_options_init(PgDiffOptions *options)
 {
+    pg_diff_options_init_with_config(options, NULL);
+}
+
+void pg_diff_options_init_with_config(PgDiffOptions *options,
+                                      const PgConfig *config)
+{
     memset(options, 0, sizeof(*options));
     options->mode = PG_DIFF_UNSTAGED;
-    options->include_untracked = 1;
+    options->include_untracked =
+        config && config->untracked_set ? config->untracked : 1;
+    options->no_highlight =
+        config && config->highlight_set ? !config->highlight : 0;
+    options->watch = config && config->watch_set ? config->watch : 0;
 }
 
 void pg_diff_options_free(PgDiffOptions *options)
@@ -86,19 +96,28 @@ static char *format_alloc(const char *format, ...)
 int pg_diff_parse_options(int argc, char **argv, int start_index,
                           PgDiffOptions *options, char **error_out)
 {
+    return pg_diff_parse_options_with_config(argc, argv, start_index, options,
+                                             error_out, NULL);
+}
+
+int pg_diff_parse_options_with_config(int argc, char **argv, int start_index,
+                                      PgDiffOptions *options,
+                                      char **error_out,
+                                      const PgConfig *config)
+{
     const char **revisions;
     const char **pathspecs;
     size_t capacity =
         argc > start_index ? (size_t)(argc - start_index) : 1;
     int pathspec_mode = 0;
     int staged_flag = 0;
-    int no_untracked_flag = 0;
+    const char *untracked_option = NULL;
     int i;
 
     if (error_out) {
         *error_out = NULL;
     }
-    pg_diff_options_init(options);
+    pg_diff_options_init_with_config(options, config);
     revisions = calloc(capacity, sizeof(char *));
     pathspecs = calloc(capacity, sizeof(char *));
     if (!revisions || !pathspecs) {
@@ -133,13 +152,20 @@ int pg_diff_parse_options(int argc, char **argv, int start_index,
         } else if (strcmp(arg, "--staged") == 0 ||
                    strcmp(arg, "--cached") == 0) {
             staged_flag = 1;
+        } else if (strcmp(arg, "--highlight") == 0) {
+            options->no_highlight = 0;
         } else if (strcmp(arg, "--no-highlight") == 0) {
             options->no_highlight = 1;
+        } else if (strcmp(arg, "--untracked") == 0) {
+            options->include_untracked = 1;
+            untracked_option = "--untracked";
         } else if (strcmp(arg, "--no-untracked") == 0) {
             options->include_untracked = 0;
-            no_untracked_flag = 1;
+            untracked_option = "--no-untracked";
         } else if (strcmp(arg, "--watch") == 0) {
             options->watch = 1;
+        } else if (strcmp(arg, "--no-watch") == 0) {
+            options->watch = 0;
         } else if (arg[0] == '-' && arg[1] != '\0') {
             pg_set_error(error_out, "unsupported option: %s", arg);
             pg_diff_options_free(options);
@@ -165,10 +191,11 @@ int pg_diff_parse_options(int argc, char **argv, int start_index,
         pg_diff_options_free(options);
         return -1;
     }
-    if (no_untracked_flag &&
+    if (untracked_option &&
         (staged_flag || options->revision_count > 0)) {
         pg_set_error(error_out,
-                  "--no-untracked only applies to the unstaged diff");
+                     "%s only applies to the unstaged diff",
+                     untracked_option);
         pg_diff_options_free(options);
         return -1;
     }
