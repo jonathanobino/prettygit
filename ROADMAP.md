@@ -164,7 +164,19 @@ Acceptance criteria:
 - [x] Keep manual refresh (`r`) available even when filesystem notifications are unavailable. Document the fallback and how to enable watch mode.
 - [x] Test bursts of changes, unrelated events, unavailable notifications and cleanup on exit on macOS and Linux.
 
-## v1.2 — Auto updater
+## v1.2 — Hierarchical file tree
+
+Replace the flat per-directory grouping in the diff file list (and the inspector diffs reusing it) with a hierarchical file tree, so deep paths and sibling directories sharing a long prefix stop repeating one truncated header per leaf directory.
+
+Acceptance criteria:
+- [ ] Build the tree from the changed file paths: intermediate nodes for shared path prefixes, files nested under their directories, and the repository `Root` for root-level files. Compress single-child chains that contain no direct files into a single node, so a shared prefix is shown once instead of once per leaf directory at every depth.
+- [ ] Every directory node can be collapsed and expanded independently, with keyboard and mouse parity. A collapsed node shows its subtree file count and addition/deletion totals and hides the whole subtree; expanding reveals its child directories and files, indented by depth.
+- [ ] Preserve selection, search, refresh, scrolling and rename display across collapse and expansion: search expands the ancestors of a match and jumps to it, and refresh preserves the expanded/collapsed state of nodes that still exist.
+- [ ] Keep node labels distinguishable at narrow sidebar widths: the final path component stays visible (eliding the middle of long compressed labels instead of truncating the suffix), the file count stays visible, and indentation is bounded so deep nesting cannot push file names off-screen. Short labels render unchanged.
+- [ ] Keep the existing budgets and read-only guarantees: the tree is derived only from already-loaded file metadata, rendering stays viewport-only with no extra Git queries or polling, file selection still loads only the selected patch, and terminal restoration is unchanged.
+- [ ] Test deep sibling directories and single-child chains, collapsing and expanding an intermediate node by keyboard and mouse, search into a collapsed subtree, refresh preserving node state, narrow widths and resize, root-level files and renames.
+
+## v1.3 — Auto updater
 
 Let PrettyGit tell users when a newer release is available and update itself on request.
 
@@ -176,7 +188,7 @@ Acceptance criteria:
 - [ ] Stay within the approved stack with no new runtime dependency without explicit approval; if a system HTTPS helper is used, fall back to notify-only plus manual instructions when it is unavailable. Document the endpoint, check frequency and opt-out in help and the README.
 - [ ] Test against a local fixture server: newer, equal and older versions, checksum mismatch, corrupt or truncated archive, timeout and offline, unwritable prefix, development build and disabled checks. Verify the previous binary still runs after a failed update, on macOS and Linux.
 
-## v1.3 — Themes
+## v1.4 — Themes
 
 Let users pick a built-in color theme instead of only following the terminal palette.
 
@@ -187,7 +199,7 @@ Acceptance criteria:
 - [ ] Degrade gracefully on terminals without truecolor or rewritable palette entries: fall back to the closest ANSI colors or the existing reduced-color behavior, keeping readable contrast in every view.
 - [ ] Test all three themes across log, status, diff in both layouts and the inspector, including resize, search highlighting and reduced-color terminals. Verify terminal restoration is unchanged.
 
-## v1.4 — Continuous diff scrolling
+## v1.5 — Continuous diff scrolling
 
 Let scrolling flow from one file's patch into the next, in both directions, without stopping at file boundaries.
 
@@ -198,7 +210,7 @@ Acceptance criteria:
 - [ ] Load only the requested file's patch when crossing, within existing memory and cache budgets. Cancel or discard stale loads when crossing continues or reverses quickly, and do not preload every patch or grow the cache without bound on repeated back-and-forth scrolling.
 - [ ] Test keyboard line/page scrolling, wheel/trackpad bursts, direction reversals mid-crossing, several consecutive short, empty and binary files, both layouts, standalone diff and inspector, plus resize and layout toggles. Compare redraw latency for sustained cross-file scrolling against within-file scrolling, and document the behavior in help and the README if keyboard semantics change.
 
-## v1.5 — Navigation and diff scrolling
+## v1.6 — Navigation and diff scrolling
 
 Make it easier to keep track of the current selection and read long patches.
 
@@ -210,7 +222,7 @@ Acceptance criteria:
 - [ ] Show a one-row horizontal scrollbar (dim ─ track, bold ─ thumb) only when the widest diff line exceeds the text viewport. Keep Left/Right scrolling available.
 - [ ] Test position indicators and scrollbar visibility across resize, sidebar toggles and both diff layouts. Preserve footer space for errors, prompts and status messages.
 
-## v1.6 — Cross-file diff search
+## v1.7 — Cross-file diff search
 
 Find individual matches across the current comparison in both standalone diffs and the commit inspector.
 
@@ -221,7 +233,7 @@ Acceptance criteria:
 - [ ] Show the current match and total in the footer (e.g. `3/27`). Indicate when the search is still running and the count is partial.
 - [ ] Document search scope and shortcuts in help and the README. Test cross-file navigation, repeated matches on one line, cancellation, no results and match visibility in both diff layouts.
 
-## v1.7 — Log customization
+## v1.8 — Log customization
 
 Let users choose how much history fits on screen and how refs and commit types appear.
 
