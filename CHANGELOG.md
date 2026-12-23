@@ -4,6 +4,18 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## Unreleased — v1.2.1 Hierarchical file tree fixes
+
+- Fix post-release review findings in the v1.2 file tree: sort diff
+  metadata unconditionally so a user `diff.orderFile` cannot make the
+  tree builder skip files; expand a collapsed `Root` when a search or
+  landing selects a nested file; keep nodes collapsed and the
+  file-list viewport unchanged across refreshes; keep `o` collapse
+  parked on its header when no fallback file remains visible; and
+  preserve distinguishing label tails and group counts at narrow
+  sidebar widths.
+- Document the v1.2.1 candidate measurements in [BENCHMARKS.md](BENCHMARKS.md).
+
 ## v1.2.0 — Hierarchical file tree
 
 - Replace the flat per-directory grouping in the diff file list (and
