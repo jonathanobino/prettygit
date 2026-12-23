@@ -3,6 +3,7 @@
 #define _DEFAULT_SOURCE 1
 #define _DARWIN_C_SOURCE 1
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -2140,36 +2141,102 @@ static void test_watch_pruning_decisions(void)
           PG_WATCH_NONE);
 }
 
+static void remove_tree(const char *path)
+{
+    struct stat st;
+    DIR *dir;
+    struct dirent *entry;
+
+    if (lstat(path, &st) != 0) {
+        return;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        unlink(path);
+        return;
+    }
+    dir = opendir(path);
+    if (dir) {
+        while ((entry = readdir(dir)) != NULL) {
+            char child[PATH_MAX];
+            int length;
+
+            if (strcmp(entry->d_name, ".") == 0 ||
+                strcmp(entry->d_name, "..") == 0) {
+                continue;
+            }
+            length = snprintf(child, sizeof(child), "%s/%s", path,
+                              entry->d_name);
+            if (length > 0 && (size_t)length < sizeof(child)) {
+                remove_tree(child);
+            }
+        }
+        closedir(dir);
+    }
+    rmdir(path);
+}
+
 static void test_watch_open_cleanup(void)
 {
     const char *saved = getenv("PRETTYGIT_TEST_WATCH_UNAVAILABLE");
     char *saved_copy = saved ? strdup(saved) : NULL;
+    char cwd[PATH_MAX];
+    char temp_template[] = "/tmp/pg-watch-XXXXXX";
+    char *temp_dir = NULL;
     PgWatch *watch;
+    int cwd_ok;
     int i;
 
     unsetenv("PRETTYGIT_TEST_WATCH_UNAVAILABLE");
-    for (i = 0; i < 2; i++) {
-        int fd;
+    cwd_ok = getcwd(cwd, sizeof(cwd)) != NULL;
+    CHECK(cwd_ok);
+    if (cwd_ok) {
+        temp_dir = mkdtemp(temp_template);
+        CHECK(temp_dir != NULL);
+    }
+    if (temp_dir) {
+        int chdir_ok = chdir(temp_dir) == 0;
 
-        watch = pg_watch_open();
-        CHECK(watch != NULL);
-        if (!watch) {
-            continue;
-        }
-        fd = pg_watch_fd(watch);
+        CHECK(chdir_ok);
+        if (chdir_ok) {
+            char *init_argv[] = {"git", "init", "-q", ".", NULL};
+            PgGitResult init_result;
+            int init_status = pg_git_run(init_argv, 4096, 4096, &init_result);
+
+            CHECK(init_status == PG_GIT_OK);
+            CHECK(init_result.exit_code_valid && init_result.exit_code == 0);
+            pg_git_result_free(&init_result);
+
+            for (i = 0; i < 2; i++) {
+                int fd;
+
+                watch = pg_watch_open();
+                CHECK(watch != NULL);
+                if (!watch) {
+                    continue;
+                }
+                fd = pg_watch_fd(watch);
 #if defined(__APPLE__) || defined(__linux__)
-        CHECK(fd >= 0);
-        if (fd >= 0) {
-            CHECK((pg_watch_drain(watch) & ~PG_WATCH_ALL) == 0);
-        }
+                if (fd < 0) {
+                    fprintf(stderr, "pg_watch_open failed: %s\n",
+                            pg_watch_last_error(watch)
+                                ? pg_watch_last_error(watch)
+                                : "(no error)");
+                }
+                CHECK(fd >= 0);
+                if (fd >= 0) {
+                    CHECK((pg_watch_drain(watch) & ~PG_WATCH_ALL) == 0);
+                }
 #else
-        CHECK(fd < 0);
-        CHECK(pg_watch_last_error(watch) != NULL);
+                CHECK(fd < 0);
+                CHECK(pg_watch_last_error(watch) != NULL);
 #endif
-        pg_watch_destroy(watch);
-        if (fd >= 0) {
-            errno = 0;
-            CHECK(fcntl(fd, F_GETFD) == -1 && errno == EBADF);
+                pg_watch_destroy(watch);
+                if (fd >= 0) {
+                    errno = 0;
+                    CHECK(fcntl(fd, F_GETFD) == -1 && errno == EBADF);
+                }
+            }
+            CHECK(chdir(cwd) == 0);
         }
     }
 
@@ -2191,6 +2258,9 @@ static void test_watch_open_cleanup(void)
         unsetenv("PRETTYGIT_TEST_WATCH_UNAVAILABLE");
     }
     free(saved_copy);
+    if (temp_dir) {
+        remove_tree(temp_dir);
+    }
 }
 
 static PgInputEvent feed_one(const char *text)
