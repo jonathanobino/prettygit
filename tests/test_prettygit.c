@@ -18,6 +18,7 @@
 
 #include "event_input.h"
 #include "git_process.h"
+#include "app_internal.h"
 #include "log_graph.h"
 #include "log_model.h"
 #include "diff_model.h"
@@ -1230,6 +1231,199 @@ static void test_diff_name_status(void)
     }
 }
 
+static void load_tree_fixture(App *app, const char *const *paths,
+                              const long long *adds, size_t count)
+{
+    PgDiffMeta meta;
+    size_t i;
+
+    pg_diff_meta_free(&app->diff_meta);
+    pg_diff_meta_init(&meta);
+    meta.files = calloc(count, sizeof(*meta.files));
+    CHECK(meta.files != NULL);
+    if (!meta.files) {
+        return;
+    }
+    meta.cap = count;
+    for (i = 0; i < count; i++) {
+        PgDiffFileEntry *entry = &meta.files[i];
+
+        entry->code = 'M';
+        entry->path = strdup(paths[i]);
+        CHECK(entry->path != NULL);
+        entry->has_counts = 1;
+        entry->adds = adds[i];
+        meta.count++;
+    }
+    CHECK(reserve_diff_rows(app, &meta));
+    app->diff_meta = meta;
+    diff_rebuild_rows(app);
+}
+
+static int tree_label_equals(const PgDiffListRow *row, const char *expected)
+{
+    const char *label;
+    size_t label_len;
+
+    if (!row->is_header) {
+        return 0;
+    }
+    if (row->dir_len == 0) {
+        label = "Root";
+        label_len = 4;
+    } else if (row->label_off > row->dir_len) {
+        return 0;
+    } else {
+        label = row->dir + row->label_off;
+        label_len = row->dir_len - row->label_off;
+    }
+    return strlen(expected) == label_len &&
+           memcmp(label, expected, label_len) == 0;
+}
+
+static void test_diff_file_tree(void)
+{
+    App app;
+    size_t i;
+#define TREE_FEATURE \
+    "apps/lending/src/service/screens/beneficial-owners-identification-experience"
+
+    memset(&app, 0, sizeof(app));
+
+    /* Compressed top node at depth 0, with short child directory labels. */
+    {
+        static const char *paths[] = {
+            TREE_FEATURE "/api/one.ts",
+            TREE_FEATURE "/api/two.ts",
+            TREE_FEATURE "/hooks/use.ts",
+            TREE_FEATURE "/queries/get.ts"
+        };
+        static const long long adds[] = {2, 3, 1, 4};
+
+        load_tree_fixture(&app, paths, adds, 4);
+        CHECK(app.diff_show_headers == 1);
+        CHECK(app.diff_row_count == 8);
+        if (app.diff_row_count == 8) {
+            const PgDiffListRow *rows = app.diff_rows;
+
+            CHECK(rows[0].is_header && rows[0].depth == 0);
+            CHECK(tree_label_equals(&rows[0], TREE_FEATURE));
+            CHECK(rows[0].dir_len == strlen(TREE_FEATURE));
+            CHECK(rows[0].label_off == 0);
+            CHECK(rows[0].group_count == 4);
+            CHECK(rows[0].group_adds == 10 && rows[0].group_dels == 0);
+            CHECK(rows[1].is_header && rows[1].depth == 1);
+            CHECK(tree_label_equals(&rows[1], "api"));
+            CHECK(rows[1].label_off == strlen(TREE_FEATURE) + 1);
+            CHECK(rows[1].group_count == 2 && rows[1].group_adds == 5);
+            CHECK(!rows[2].is_header && rows[2].depth == 2 &&
+                  rows[2].entry_index == 0);
+            CHECK(!rows[3].is_header && rows[3].depth == 2 &&
+                  rows[3].entry_index == 1);
+            CHECK(rows[4].is_header && rows[4].depth == 1);
+            CHECK(tree_label_equals(&rows[4], "hooks"));
+            CHECK(rows[4].group_count == 1 && rows[4].group_adds == 1);
+            CHECK(!rows[5].is_header && rows[5].depth == 2 &&
+                  rows[5].entry_index == 2);
+            CHECK(rows[6].is_header && rows[6].depth == 1);
+            CHECK(tree_label_equals(&rows[6], "queries"));
+            CHECK(rows[6].group_count == 1 && rows[6].group_adds == 4);
+            CHECK(!rows[7].is_header && rows[7].depth == 2 &&
+                  rows[7].entry_index == 3);
+        }
+
+        diff_toggle_directory(&app, app.diff_rows[0].dir,
+                              app.diff_rows[0].dir_len);
+        CHECK(app.diff_row_count == 1);
+        if (app.diff_row_count == 1) {
+            CHECK(app.diff_rows[0].is_header);
+            CHECK(app.diff_rows[0].depth == 0);
+            CHECK(tree_label_equals(&app.diff_rows[0], TREE_FEATURE));
+            CHECK(app.diff_rows[0].group_count == 4);
+            CHECK(app.diff_rows[0].group_adds == 10);
+            CHECK(app.diff_rows[0].group_dels == 0);
+        }
+        diff_toggle_directory(&app, TREE_FEATURE, strlen(TREE_FEATURE));
+        CHECK(app.diff_row_count == 8);
+        if (app.diff_row_count == 8) {
+            CHECK(app.diff_rows[1].is_header &&
+                  tree_label_equals(&app.diff_rows[1], "api"));
+        }
+    }
+
+    /* Root header, intermediate direct file, and a compressed subtree. */
+    {
+        static const char *paths[] = {
+            "apps/lending/src/direct.ts",
+            TREE_FEATURE "/api/one.ts",
+            TREE_FEATURE "/api/two.ts",
+            TREE_FEATURE "/hooks/use.ts",
+            TREE_FEATURE "/queries/get.ts",
+            "root.txt"
+        };
+        static const long long adds[] = {5, 2, 3, 1, 4, 1};
+
+        load_tree_fixture(&app, paths, adds, 6);
+        CHECK(app.diff_row_count == 12);
+        if (app.diff_row_count == 12) {
+            const PgDiffListRow *rows = app.diff_rows;
+
+            CHECK(rows[0].is_header && rows[0].depth == 0);
+            CHECK(tree_label_equals(&rows[0], "Root"));
+            CHECK(rows[0].dir_len == 0);
+            CHECK(rows[0].group_count == 6 && rows[0].group_adds == 16);
+            CHECK(rows[1].is_header && rows[1].depth == 1);
+            CHECK(tree_label_equals(&rows[1], "apps/lending/src"));
+            CHECK(rows[1].label_off == 0);
+            CHECK(rows[1].group_count == 5 && rows[1].group_adds == 15);
+            CHECK(!rows[2].is_header && rows[2].depth == 2 &&
+                  rows[2].entry_index == 0);
+            CHECK(rows[3].is_header && rows[3].depth == 2);
+            CHECK(tree_label_equals(&rows[3],
+                  "service/screens/beneficial-owners-identification-experience"));
+            CHECK(rows[3].label_off == strlen("apps/lending/src") + 1);
+            CHECK(rows[3].group_count == 4 && rows[3].group_adds == 10);
+            CHECK(rows[4].is_header && rows[4].depth == 3);
+            CHECK(tree_label_equals(&rows[4], "api"));
+            CHECK(!rows[5].is_header && rows[5].depth == 4);
+            CHECK(rows[7].is_header && rows[7].depth == 3 &&
+                  tree_label_equals(&rows[7], "hooks"));
+            CHECK(rows[9].is_header && rows[9].depth == 3 &&
+                  tree_label_equals(&rows[9], "queries"));
+            CHECK(!rows[11].is_header && rows[11].depth == 1 &&
+                  rows[11].entry_index == 5);
+        }
+    }
+
+    /* One immediate-parent run emits plain file rows without headers. */
+    {
+        static const char *paths[] = {"sub/one.ts", "sub/two.ts"};
+        static const long long adds[] = {1, 2};
+
+        load_tree_fixture(&app, paths, adds, 2);
+        CHECK(app.diff_show_headers == 0);
+        CHECK(app.diff_row_count == 2);
+        if (app.diff_row_count == 2) {
+            CHECK(!app.diff_rows[0].is_header);
+            CHECK(app.diff_rows[0].depth == 0);
+            CHECK(app.diff_rows[0].entry_index == 0);
+            CHECK(app.diff_rows[0].dir_len == 3);
+            CHECK(memcmp(app.diff_rows[0].dir, "sub", 3) == 0);
+            CHECK(!app.diff_rows[1].is_header &&
+                  app.diff_rows[1].depth == 0 &&
+                  app.diff_rows[1].entry_index == 1);
+        }
+    }
+
+    for (i = 0; i < app.diff_collapsed_count; i++) {
+        free(app.diff_collapsed_dirs[i]);
+    }
+    free(app.diff_collapsed_dirs);
+    free(app.diff_rows);
+    pg_diff_meta_free(&app.diff_meta);
+#undef TREE_FEATURE
+}
+
 static void test_diff_layout(void)
 {
     PgDiffLayout layout = {0};
@@ -2388,6 +2582,7 @@ int main(void)
     test_status_malformed();
     test_status_large_and_argv();
     test_diff_name_status();
+    test_diff_file_tree();
     test_diff_layout();
     test_inline_changes();
     test_diff_patch_parse();

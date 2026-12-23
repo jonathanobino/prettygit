@@ -9,6 +9,7 @@
 #include "highlight.h"
 #include "text_util.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -310,13 +311,16 @@ static void diff_dir_set_collapsed(App *app, const char *dir, size_t len,
 }
 
 /* Reserve all entries and headers before swapping models. Expanding a
- * group then requires no allocation for rows. */
+ * node then requires no allocation for rows. A compressed tree over
+ * count entries has at most 2*count+1 nodes including Root, so
+ * 3*count+1 bounds the total rows. */
 int reserve_diff_rows(App *app, const PgDiffMeta *fresh)
 {
     PgDiffListRow *rows;
     size_t needed;
     size_t runs = 0;
     long long adds = 0, dels = 0;
+    int show_headers;
     size_t i;
 
     {
@@ -337,10 +341,18 @@ int reserve_diff_rows(App *app, const PgDiffMeta *fresh)
         }
     }
 
-    if (fresh->count > SIZE_MAX / sizeof(*rows) - runs) {
+    show_headers = runs > 1;
+    if (show_headers) {
+        if (fresh->count > (SIZE_MAX - 1) / 3) {
+            return 0;
+        }
+        needed = fresh->count * 3 + 1;
+    } else {
+        needed = fresh->count;
+    }
+    if (needed > SIZE_MAX / sizeof(*rows)) {
         return 0;
     }
-    needed = fresh->count + runs;
     if (needed > app->diff_row_cap) {
         rows = realloc(app->diff_rows, needed * sizeof(*rows));
         if (!rows) {
@@ -351,63 +363,275 @@ int reserve_diff_rows(App *app, const PgDiffMeta *fresh)
     }
     app->diff_total_adds = adds;
     app->diff_total_dels = dels;
-    app->diff_show_headers = runs > 1;
+    app->diff_show_headers = show_headers;
     return 1;
+}
+
+typedef struct {
+    size_t files;
+    long long adds;
+    long long dels;
+} DiffTreeAgg;
+
+static void diff_agg_add(DiffTreeAgg *total, const DiffTreeAgg *part)
+{
+    if (part->adds > 0 && part->adds <= LLONG_MAX - total->adds) {
+        total->adds += part->adds;
+    }
+    if (part->dels > 0 && part->dels <= LLONG_MAX - total->dels) {
+        total->dels += part->dels;
+    }
+    total->files += part->files;
+}
+
+/* Never write past the reserved row capacity. */
+static void diff_row_push(App *app, const PgDiffListRow *row)
+{
+    if (app->diff_row_count < app->diff_row_cap) {
+        app->diff_rows[app->diff_row_count++] = *row;
+    }
+}
+
+static DiffTreeAgg diff_emit_file_row(App *app, size_t entry, int depth)
+{
+    const PgDiffFileEntry *file = &app->diff_meta.files[entry];
+    size_t dir_len;
+    const char *dir = diff_entry_parent(file, &dir_len);
+    PgDiffListRow row;
+    DiffTreeAgg agg = {1, 0, 0};
+
+    memset(&row, 0, sizeof(row));
+    row.entry_index = entry;
+    row.dir = dir;
+    row.dir_len = dir_len;
+    row.depth = depth;
+    diff_row_push(app, &row);
+    accumulate_diff_counts(file, &agg.adds, &agg.dels);
+    return agg;
+}
+
+/* End of the contiguous subdirectory group starting at start. */
+static size_t diff_child_group_end(const App *app, size_t start, size_t end,
+                                   size_t comp_end)
+{
+    const char *first = app->diff_meta.files[start].path;
+    size_t j = start + 1;
+
+    while (j < end) {
+        const char *q = app->diff_meta.files[j].path;
+        size_t q_len = strlen(q);
+
+        if (q_len <= comp_end || q[comp_end] != '/' ||
+            memcmp(q, first, comp_end + 1) != 0) {
+            break;
+        }
+        j++;
+    }
+    return j;
+}
+
+/* Extend a node prefix while the candidate has no direct files and
+ * exactly one child directory group. Entries are sorted, so the first
+ * and last paths sharing the next component prefix means every entry
+ * in the range shares it. */
+static size_t diff_compress_node(const App *app, size_t start, size_t end,
+                                 size_t node_len)
+{
+    const char *first = app->diff_meta.files[start].path;
+    const char *last = app->diff_meta.files[end - 1].path;
+    size_t first_len = strlen(first);
+    size_t last_len = strlen(last);
+
+    while (node_len < first_len && first[node_len] == '/') {
+        const char *next_slash = strchr(first + node_len + 1, '/');
+        size_t next_len;
+
+        if (!next_slash) {
+            break; /* The first entry is a direct file of this node. */
+        }
+        next_len = (size_t)(next_slash - first);
+        if (last_len <= next_len || last[next_len] != '/' ||
+            memcmp(last + node_len, first + node_len,
+                   next_len - node_len) != 0) {
+            break; /* Another child directory or direct file diverges. */
+        }
+        node_len = next_len;
+    }
+    return node_len;
+}
+
+static DiffTreeAgg diff_emit_directory(App *app, size_t start, size_t end,
+                                       size_t prefix_len, size_t label_off,
+                                       int depth);
+
+static DiffTreeAgg diff_emit_children(App *app, size_t start, size_t end,
+                                      size_t parent_len, int depth)
+{
+    DiffTreeAgg total = {0, 0, 0};
+    size_t i = start;
+
+    while (i < end) {
+        const char *path = app->diff_meta.files[i].path;
+        const char *slash;
+        size_t path_len = strlen(path);
+
+        if (parent_len >= path_len || path[parent_len] != '/') {
+            i++;
+            continue;
+        }
+        slash = strchr(path + parent_len + 1, '/');
+        if (!slash) {
+            DiffTreeAgg file = diff_emit_file_row(app, i, depth);
+            diff_agg_add(&total, &file);
+            i++;
+        } else {
+            size_t comp_end = (size_t)(slash - path);
+            size_t j = diff_child_group_end(app, i, end, comp_end);
+            size_t node_len = diff_compress_node(app, i, j, comp_end);
+            DiffTreeAgg sub = diff_emit_directory(app, i, j, node_len,
+                                                  parent_len + 1, depth);
+            diff_agg_add(&total, &sub);
+            i = j;
+        }
+    }
+    return total;
+}
+
+static DiffTreeAgg diff_emit_directory(App *app, size_t start, size_t end,
+                                       size_t prefix_len, size_t label_off,
+                                       int depth)
+{
+    const char *prefix = app->diff_meta.files[start].path;
+    PgDiffListRow row;
+    DiffTreeAgg agg = {0, 0, 0};
+    size_t header_pos;
+
+    memset(&row, 0, sizeof(row));
+    row.is_header = 1;
+    row.entry_index = start;
+    row.dir = prefix;
+    row.dir_len = prefix_len;
+    row.label_off = label_off;
+    row.depth = depth;
+    if (diff_dir_is_collapsed(app, prefix, prefix_len)) {
+        size_t k;
+
+        agg.files = end - start;
+        for (k = start; k < end; k++) {
+            accumulate_diff_counts(&app->diff_meta.files[k],
+                                   &agg.adds, &agg.dels);
+        }
+        row.group_count = agg.files;
+        row.group_adds = agg.adds;
+        row.group_dels = agg.dels;
+        diff_row_push(app, &row);
+        return agg;
+    }
+    header_pos = app->diff_row_count;
+    diff_row_push(app, &row);
+    agg = diff_emit_children(app, start, end, prefix_len, depth + 1);
+    if (header_pos < app->diff_row_count) {
+        app->diff_rows[header_pos].group_count = agg.files;
+        app->diff_rows[header_pos].group_adds = agg.adds;
+        app->diff_rows[header_pos].group_dels = agg.dels;
+    }
+    return agg;
+}
+
+static DiffTreeAgg diff_emit_virtual_children(App *app, int depth)
+{
+    DiffTreeAgg total = {0, 0, 0};
+    size_t count = app->diff_meta.count;
+    size_t i = 0;
+
+    while (i < count) {
+        const char *path = app->diff_meta.files[i].path;
+        const char *slash = strchr(path, '/');
+
+        if (!slash) {
+            DiffTreeAgg file = diff_emit_file_row(app, i, depth);
+
+            diff_agg_add(&total, &file);
+            i++;
+        } else {
+            size_t comp_end = (size_t)(slash - path);
+            size_t j = diff_child_group_end(app, i, count, comp_end);
+            size_t node_len = diff_compress_node(app, i, j, comp_end);
+            DiffTreeAgg sub =
+                diff_emit_directory(app, i, j, node_len, 0, depth);
+
+            diff_agg_add(&total, &sub);
+            i = j;
+        }
+    }
+    return total;
 }
 
 void diff_rebuild_rows(App *app)
 {
-    size_t i = 0;
+    size_t count = app->diff_meta.count;
+    size_t i;
+    int has_root_files = 0;
 
     app->diff_row_count = 0;
-    while (i < app->diff_meta.count) {
-        size_t len;
-        const char *dir = diff_entry_parent(&app->diff_meta.files[i], &len);
-        size_t j = i + 1;
-        size_t k;
-        int collapsed = app->diff_show_headers &&
-                        diff_dir_is_collapsed(app, dir, len);
-
-        while (j < app->diff_meta.count) {
-            size_t other_len;
-            const char *other =
-                diff_entry_parent(&app->diff_meta.files[j], &other_len);
-
-            if (other_len != len || memcmp(other, dir, len) != 0) {
-                break;
-            }
-            j++;
-        }
-        if (app->diff_show_headers) {
+    if (!app->diff_show_headers) {
+        for (i = 0; i < count; i++) {
+            size_t len;
+            const char *dir =
+                diff_entry_parent(&app->diff_meta.files[i], &len);
             PgDiffListRow row;
 
             memset(&row, 0, sizeof(row));
-            row.is_header = 1;
             row.entry_index = i;
             row.dir = dir;
             row.dir_len = len;
-            row.group_count = j - i;
-            if (collapsed) {
-                for (k = i; k < j; k++) {
-                    accumulate_diff_counts(&app->diff_meta.files[k],
-                                           &row.group_adds, &row.group_dels);
-                }
-            }
-            app->diff_rows[app->diff_row_count++] = row;
+            row.group_count = count;
+            diff_row_push(app, &row);
         }
-        if (!collapsed) {
-            for (k = i; k < j; k++) {
-                PgDiffListRow row;
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        if (strchr(app->diff_meta.files[i].path, '/') == NULL) {
+            has_root_files = 1;
+            break;
+        }
+    }
+    if (!has_root_files) {
+        (void)diff_emit_virtual_children(app, 0);
+        return;
+    }
+    {
+        PgDiffListRow root;
+        DiffTreeAgg agg = {0, 0, 0};
+        size_t root_pos;
 
-                memset(&row, 0, sizeof(row));
-                row.entry_index = k;
-                row.dir = dir;
-                row.dir_len = len;
-                row.group_count = j - i;
-                app->diff_rows[app->diff_row_count++] = row;
+        memset(&root, 0, sizeof(root));
+        root.is_header = 1;
+        root.entry_index = 0;
+        root.dir = app->diff_meta.files[0].path; /* empty prefix identity */
+        root.dir_len = 0;
+        root.label_off = 0;
+        root.depth = 0;
+        if (diff_dir_is_collapsed(app, root.dir, 0)) {
+            for (i = 0; i < count; i++) {
+                accumulate_diff_counts(&app->diff_meta.files[i],
+                                       &agg.adds, &agg.dels);
             }
+            agg.files = count;
+            root.group_count = agg.files;
+            root.group_adds = agg.adds;
+            root.group_dels = agg.dels;
+            diff_row_push(app, &root);
+            return;
         }
-        i = j;
+        root_pos = app->diff_row_count;
+        diff_row_push(app, &root);
+        agg = diff_emit_virtual_children(app, 1);
+        if (root_pos < app->diff_row_count) {
+            app->diff_rows[root_pos].group_count = agg.files;
+            app->diff_rows[root_pos].group_adds = agg.adds;
+            app->diff_rows[root_pos].group_dels = agg.dels;
+        }
     }
 }
 
@@ -427,18 +651,25 @@ long long diff_row_for_entry(App *app, size_t entry)
 static int diff_expand_entry_group(App *app, size_t entry)
 {
     size_t len;
+    size_t pos;
     const char *dir;
+    int changed = 0;
 
     if (entry >= app->diff_meta.count) {
         return 0;
     }
     dir = diff_entry_parent(&app->diff_meta.files[entry], &len);
-    if (!diff_dir_is_collapsed(app, dir, len)) {
-        return 0;
+    for (pos = 0; pos <= len; pos++) {
+        if ((pos == len || dir[pos] == '/') &&
+            diff_dir_is_collapsed(app, dir, pos)) {
+            diff_dir_set_collapsed(app, dir, pos, 0);
+            changed = 1;
+        }
     }
-    diff_dir_set_collapsed(app, dir, len, 0);
-    diff_rebuild_rows(app);
-    return 1;
+    if (changed) {
+        diff_rebuild_rows(app);
+    }
+    return changed;
 }
 
 void clamp_diff_scrolls(App *app)

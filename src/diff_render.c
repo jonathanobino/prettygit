@@ -685,6 +685,104 @@ static void draw_file_name(int y, int x, int budget, const PgDiffFileEntry *file
     draw_search_segment(y, x, end - x, name, base | A_BOLD, query, current);
 }
 
+#define DIFF_TREE_INDENT_STEP 2
+#define DIFF_TREE_INDENT_MAX 8
+
+static int diff_tree_indent(int depth)
+{
+    int limit = DIFF_TREE_INDENT_MAX / DIFF_TREE_INDENT_STEP;
+
+    if (depth <= 0) {
+        return 0;
+    }
+    if (depth >= limit) {
+        return DIFF_TREE_INDENT_MAX;
+    }
+    return depth * DIFF_TREE_INDENT_STEP;
+}
+
+/* Draw one header label within avail cells, eliding leading components
+ * ("…/trailing/components") and clipping the final component's tail only
+ * when it alone exceeds the budget. */
+static int draw_tree_label(int y, int x, int avail, const char *label,
+                           size_t label_len, attr_t attr)
+{
+    char *copy;
+    size_t width;
+
+    if (avail <= 0 || label_len == 0) {
+        return x;
+    }
+    copy = malloc(label_len + 1);
+    if (!copy) {
+        return x;
+    }
+    memcpy(copy, label, label_len);
+    copy[label_len] = '\0';
+    width = pg_text_width(copy);
+    if (width <= (size_t)avail) {
+        x = draw_segment(y, x, avail, copy, attr);
+    } else {
+        const char *last_slash = strrchr(copy, '/');
+        const char *final = last_slash ? last_slash + 1 : copy;
+        size_t final_width = pg_text_width(final);
+        size_t final_off = (size_t)(final - copy);
+
+        if (final_width + 2 <= (size_t)avail) {
+            size_t best = final_off;
+            size_t best_width = final_width;
+            const char *start = final;
+
+            /* Measure components right-to-left for the longest trailing
+             * suffix that fits after the "…/" elision marker. */
+            while (start > copy && start[-1] == '/') {
+                char *slash = (char *)start - 1;
+                const char *comp = slash;
+                char saved;
+                size_t comp_width;
+
+                while (comp > copy && comp[-1] != '/') {
+                    comp--;
+                }
+                saved = *slash;
+                *slash = '\0';
+                comp_width = pg_text_width(comp);
+                *slash = saved;
+                if (best_width + 1 + comp_width + 2 > (size_t)avail) {
+                    break;
+                }
+                best_width += 1 + comp_width;
+                best = (size_t)(comp - copy);
+                start = comp;
+            }
+            while (pg_text_width(copy + best) + 2 > (size_t)avail) {
+                const char *next = strchr(copy + best, '/');
+
+                if (!next || next[1] == '\0') {
+                    break;
+                }
+                best = (size_t)(next + 1 - copy);
+            }
+            if (pg_text_width(copy + best) + 2 <= (size_t)avail) {
+                int label_end = x + avail;
+
+                x = draw_segment(y, x, label_end - x, "\xE2\x80\xA6/", attr);
+                if (x < label_end) {
+                    x = draw_segment(y, x, label_end - x, copy + best, attr);
+                }
+            } else {
+                x = draw_segment(y, x, avail, final, attr);
+            }
+        } else {
+            /* Even the final component alone leaves no room beside the
+             * elision marker: keep it and clip its tail safely. */
+            x = draw_segment(y, x, avail, final, attr);
+        }
+    }
+    free(copy);
+    return x;
+}
+
 static void draw_diff_file_list(const App *app, int area_w)
 {
     int visible = content_height();
@@ -733,16 +831,39 @@ static void draw_diff_file_list(const App *app, int area_w)
         }
         if (item->is_header) {
             int closed = diff_dir_is_collapsed(app, item->dir, item->dir_len);
-            char *title = dup_printf("%s %.*s (%zu)", closed ? "▸" : "▾",
-                                     item->dir_len ? (int)item->dir_len : 4,
-                                     item->dir_len ? item->dir : "Root",
-                                     item->group_count);
-            end = draw_segment(y, 0, width, title ? title : "?", base | A_BOLD);
+            int indent = diff_tree_indent(item->depth);
+            const char *label;
+            size_t label_len;
+            char suffix[48];
+            int suffix_w;
+
+            if (indent >= width) {
+                continue;
+            }
+            x = draw_segment(y, indent, width - indent,
+                             closed ? "▸" : "▾", base | A_BOLD);
+            if (item->dir_len == 0) {
+                label = "Root";
+                label_len = 4;
+            } else {
+                size_t off = item->label_off <= item->dir_len
+                                 ? item->label_off : 0;
+
+                label = item->dir + off;
+                label_len = item->dir_len - off;
+            }
+            snprintf(suffix, sizeof(suffix), " (%zu)", item->group_count);
+            suffix_w = (int)strlen(suffix);
+            x = draw_tree_label(y, x, width - x - suffix_w, label, label_len,
+                                base | A_BOLD);
+            if (x < width) {
+                x = draw_segment(y, x, width - x, suffix, base | A_BOLD);
+            }
+            end = x;
             if (closed && end + counts <= width) {
                 draw_counts(app, y, width, del_width, item->group_adds,
                             item->group_dels, base);
             }
-            free(title);
             continue;
         }
 
@@ -754,6 +875,7 @@ static void draw_diff_file_list(const App *app, int area_w)
         int show = file->has_counts && (file->binary_counts ||
                    file->adds > 0 || file->dels > 0);
 
+        x = diff_tree_indent(item->depth);
         if (width >= 3) {
             if (cursor || selected) {
                 draw_segment(y, 0, 1, "▎", cursor

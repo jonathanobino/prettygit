@@ -32,13 +32,18 @@ typedef struct {
 } DiffMatch;
 
 /* One row of the diff file list: a directory header or a file entry.
- * dir/dir_len point into the first entry path of the run (owned by
- * diff_meta); entry_index is valid when !is_header. */
+ * dir/dir_len point into diff_meta paths. For a header they are the
+ * node's full prefix (identity for collapse); label bytes are
+ * dir[label_off..dir_len]. For a file they are its immediate parent.
+ * entry_index is valid when !is_header; group counts and totals are
+ * valid when is_header. */
 typedef struct {
     int is_header;
     size_t entry_index;
     const char *dir;
     size_t dir_len;
+    size_t label_off;
+    int depth;
     size_t group_count;
     long long group_adds, group_dels;
 } PgDiffListRow;

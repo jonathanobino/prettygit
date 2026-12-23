@@ -1219,9 +1219,9 @@ def test_diff(root):
               "file-list title shows total added/deleted lines")
         check(b"[Files]" in session.output,
               "footer initially shows the file-list focus")
-        check(b"Root (6)" in session.output and b"sub (1)" in session.output
+        check(b"Root (7)" in session.output and b"sub (1)" in session.output
               and b"nested.txt" in session.output and b"sub/" not in session.output,
-              "group headers replace repeated directory prefixes")
+              "tree headers replace repeated directory prefixes")
         check(b"+0" not in session.output and b"-0" not in session.output,
               "file list hides zero counts")
         check("▎".encode() in session.output and "│".encode() in session.output,
@@ -2044,6 +2044,9 @@ def test_scrollbars(root):
               "file-list scrollbar appears when files exceed the viewport")
         session.output = b""
         sb_press(session, 24, 7)  # file-list track below the thumb
+        # Toggle the tree twice so the full rows repaint: ncurses diffs only
+        # changed cells, and the indented row shares its ".txt" cells.
+        session.send("tt")
         check(session.read_until("nested.txt"),
               "file-list scrollbar track click pages the list")
         rc = session.quit()
@@ -2300,6 +2303,66 @@ def test_diff_dir_collapse(root):
               "Enter on the collapsed header reopens it")
         rc = session.quit()
         check(rc == 0, "dir-collapse session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_diff_file_tree(root):
+    repo = os.path.join(root, "file-tree-repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    feature = os.path.join(
+        "apps", "lending", "src", "service", "screens",
+        "beneficial-owners-identification-experience")
+    files = [
+        ("root.txt", "root line\n"),
+        (os.path.join(feature, "api", "one.ts"),
+         "const one = 1;\nconst oneB = 2;\n"),
+        (os.path.join(feature, "api", "two.ts"),
+         "const two = 2;\nconst twoB = 3;\nconst twoC = 4;\n"),
+        (os.path.join(feature, "hooks", "use.ts"),
+         "export const hook = 4;\n"),
+        (os.path.join(feature, "queries", "get.ts"),
+         "query one\nquery two\nquery three\nquery four\nquery five\n"),
+    ]
+    for rel, content in files:
+        path = os.path.join(repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write(content)
+    git(repo, "add", "-N", ".")
+
+    session = PtySession(["diff"], repo, cols=100, lines=24)
+    try:
+        check(session.read_until("Files (5)"), "file-tree diff loads")
+        check(session.read_until("Root (5)"),
+              "root header totals the whole changed tree")
+        check(session.read_until("api (2)") and
+              session.read_until("hooks (1)") and
+              session.read_until("queries (1)"),
+              "compressed deep node keeps child labels distinguishable")
+        check(session.read_until("two.ts"),
+              "deep file is visible before collapsing")
+        check(b"+12" in session.output,
+              "file-tree title keeps total added counts")
+        session.drain(0.4)
+        session.output = b""
+        # SGR rows (1-based): 1 branch, 2 Files, 3 Root, 4 compressed node.
+        session.send("\x1b[<0;5;4M")
+        session.send("\x1b[<0;5;4m")
+        session.drain(0.6)
+        text = session.output.decode("utf-8", "replace")
+        check("two.ts" not in text and "one.ts" not in text and
+              "use.ts" not in text and "get.ts" not in text,
+              "clicking the shared compressed node hides its subtree")
+        check("▸" in text,
+              "collapsed compressed node shows the collapsed marker")
+        session.output = b""
+        session.send("/two.ts\r")
+        check(session.read_until("const two = 2;", plain=True),
+              "search expands hidden ancestors and opens the file")
+        rc = session.quit()
+        check(rc == 0, "file-tree session exits cleanly")
     finally:
         session.close()
 
@@ -3141,6 +3204,7 @@ def main():
             test_diff_gutters(root)
             test_focus_selection(root)
             test_diff_dir_collapse(root)
+            test_diff_file_tree(root)
             test_search_highlights(root)
             test_search(repo)
             test_refresh_and_readonly(repo)

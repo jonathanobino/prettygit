@@ -260,6 +260,65 @@ python3 benchmarks/bench.py ./prettygit
 python3 benchmarks/hunks.py ./prettygit
 ```
 
+## v1.2 Hierarchical file tree
+
+Measured 2026-12-23 on Apple M1, macOS 14.8.3 (23.6.0), arm64 with
+Apple Clang 16.0.0, `-std=c17 -O2 -g` (`make release`, stripped), GNU
+Make 3.81 and Git 2.39.5. The candidate was the uncommitted v1.2
+working tree on `feature/v1.2-hierarchical-file-tree` (binary 227,720
+bytes) measured with the standard suite (`bench.py`/`hunks.py`); as in
+v1.1, `history.py --candidate` takes a git ref and cannot measure a
+dirty tree, so do not compare these numbers directly with the
+published `history.py` tables. The `v1.1.0` baseline was built from
+its tag in a temporary directory and measured back-to-back in the
+same session; small latency deltas are within run-to-run variation.
+
+| Measure | v1.1.0 | v1.2 candidate | Change |
+| --- | ---: | ---: | ---: |
+| Binary (bytes) | 211,176 | 227,720 | +16,544 |
+| Log first frame, median (ms) | 67.6 | 69.2 | +1.6 |
+| Log RSS (MiB) | 2.45 | 2.50 | +0.05 |
+| Idle CPU, 2 s (%) | 0.00 | 0.00 | 0.00 |
+| Log `j` (ms) | 1.4 | 1.4 | 0.0 |
+| Log `r` incl. Git (ms) | 71.1 | 70.8 | -0.3 |
+| Status first frame / RSS | 11.7 ms / 2.17 MiB | 11.4 ms / 2.23 MiB | -0.3 ms / +0.06 MiB |
+| Diff first frame hl / no-hl (ms) | 25.2 / 24.2 | 24.2 / 24.0 | -1.0 / -0.2 |
+| Unified PageUp / RSS | 1.98 ms / 3.22 MiB | 1.51 ms / 3.23 MiB | -0.47 ms / +0.01 MiB |
+| Side-by-side PageUp / RSS | 2.75 ms / 3.58 MiB | 2.53 ms / 3.56 MiB | -0.22 ms / -0.02 MiB |
+| Inspector first frame / RSS | 25.4 ms / 2.08 MiB | 24.8 ms / 2.14 MiB | -0.6 ms / +0.06 MiB |
+
+All SPEC §10 targets pass on the candidate: binary 0.217 MiB (< 1),
+every median startup < 100 ms, log RSS 2.50 MiB (< 10), diff RSS
+≤ 3.56 MiB (< 30), redraw ≤ 2.53 ms (< 16), idle CPU 0.00%.
+`make sanitize` passed during development with 823 ASan/UBSan unit
+checks and 53 quick integration checks and no findings; after a final
+one-line review fix to the row-reservation failure path, the unit
+suite (823 checks) and the targeted diff integration tests (73
+checks) were rerun with no failures. The full integration suite
+passed 513 checks before that fix.
+
+Accepted deviations and limits:
+
+- **Binary growth pays for the tree.** The stripped binary grew by
+  16,544 bytes (+7.8%) for the tree builder and node rendering, to
+  0.217 MiB — still far below the 1 MiB target.
+- **First-frame tails are noisy** in both builds (candidate max
+  363.8 ms, baseline max 215.3 ms over 7 log runs); medians are
+  unaffected.
+- **The standard fixtures do not exercise a many-file deep diff.**
+  The diff scenarios use a single changed file, so tree rebuild and
+  redraw cost on large deep changesets are not measured here; they
+  are covered functionally by the unit and integration tests.
+- Measurements are macOS/arm64 only, as above.
+
+Reproduce with:
+
+```sh
+make release
+python3 benchmarks/bench.py ./prettygit
+python3 benchmarks/hunks.py ./prettygit
+```
+
 ## Milestone comparison
 
 [Full tables with median, P95 and IQR](benchmarks/history-v0.9.md) ·
