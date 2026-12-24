@@ -2662,7 +2662,7 @@ static void test_config_path(void)
     CHECK(pg_config_resolve_path("rel", "rel-home", path, sizeof(path)) == 0);
     CHECK(pg_config_resolve_path(NULL, "", path, sizeof(path)) == 0);
     CHECK(pg_config_resolve_path(NULL, "home", path, sizeof(path)) == 0);
-    CHECK(pg_config_resolve_path("/tmp/xdg", "/home/u", path, 8) == 0);
+    CHECK(pg_config_resolve_path("/tmp/xdg", "/home/u", path, 8) == -1);
     CHECK_STREQ(path, "");
 }
 
@@ -2767,6 +2767,36 @@ static void test_config_parser(void)
     }
     pg_config_free(&config);
 
+    /* Valid UTF-8 key text is preserved; invalid bytes become '?'. */
+    pg_config_init(&config);
+    {
+        const char invalid_key[] = "[log]\nfoo\xff" "bar = true\n";
+        pg_config_parse_text(&config, invalid_key, sizeof(invalid_key) - 1);
+        CHECK(config.warning != NULL);
+        if (config.warning) {
+            CHECK(strstr(config.warning, "foo?bar") != NULL);
+            CHECK(memchr(config.warning, 0xff,
+                         strlen(config.warning)) == NULL);
+        }
+    }
+    pg_config_free(&config);
+    pg_config_init(&config);
+    {
+        const char invalid_tail[] = "[log]\nbad\xc3" " = true\n";
+        pg_config_parse_text(&config, invalid_tail, sizeof(invalid_tail) - 1);
+        CHECK(config.warning != NULL &&
+              strstr(config.warning, "bad?") != NULL);
+    }
+    pg_config_free(&config);
+    pg_config_init(&config);
+    {
+        const char valid_key[] = "[log]\ncaf\xc3\xa9 = true\n";
+        pg_config_parse_text(&config, valid_key, sizeof(valid_key) - 1);
+        CHECK(config.warning != NULL &&
+              strstr(config.warning, "caf\xc3\xa9") != NULL);
+    }
+    pg_config_free(&config);
+
     /* Warnings stay bounded when many lines are malformed. */
     {
         char *many = malloc(200 * 9);
@@ -2860,6 +2890,58 @@ static void test_config_loader(void)
             pg_config_free(&config);
             rmdir(temp_dir);
         }
+    }
+
+    /* ENOTDIR is reported, unlike a missing file. */
+    fd = mkstemp(temp_template);
+    CHECK(fd >= 0);
+    if (fd >= 0) {
+        char not_dir_path[sizeof(temp_template) + 16];
+
+        close(fd);
+        snprintf(not_dir_path, sizeof(not_dir_path), "%s/config",
+                 temp_template);
+        pg_config_init(&config);
+        pg_config_load_file(&config, not_dir_path);
+        CHECK(config.warning != NULL &&
+              strstr(config.warning, "directory") != NULL);
+        CHECK(config.group_by_day == 1 && config.graph_set == 0);
+        pg_config_free(&config);
+        unlink(temp_template);
+    }
+
+    /* An overlong resolved path warns instead of failing silently. */
+    {
+        const char *saved = getenv("XDG_CONFIG_HOME");
+        char *saved_copy = saved ? strdup(saved) : NULL;
+        char *long_xdg = malloc(5000);
+
+        CHECK(long_xdg != NULL);
+        if (long_xdg) {
+            memset(long_xdg, 'x', 4999);
+            long_xdg[0] = '/';
+            long_xdg[4999] = '\0';
+            CHECK(setenv("XDG_CONFIG_HOME", long_xdg, 1) == 0);
+            pg_config_init(&config);
+            pg_config_load(&config);
+            CHECK(config.warning != NULL &&
+                  strstr(config.warning, "too long") != NULL);
+            CHECK(config.watch_set == 0 && config.graph_set == 0 &&
+                  config.group_by_day_set == 0 &&
+                  config.highlight_set == 0 &&
+                  config.untracked_set == 0);
+            CHECK(config.watch == 0 && config.graph == 0 &&
+                  config.group_by_day == 1 && config.highlight == 1 &&
+                  config.untracked == 1);
+            pg_config_free(&config);
+            if (saved_copy) {
+                CHECK(setenv("XDG_CONFIG_HOME", saved_copy, 1) == 0);
+            } else {
+                unsetenv("XDG_CONFIG_HOME");
+            }
+            free(long_xdg);
+        }
+        free(saved_copy);
     }
 }
 

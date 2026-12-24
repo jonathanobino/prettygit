@@ -596,6 +596,30 @@ static char *watch_unavailable_message(const char *reason)
                       reason);
 }
 
+/* Replace the footer with a watch warning while preserving any existing
+ * notice (config warning or empty-repository explanation), e.g.
+ * "Live refresh unavailable: ...; config: line ...". Takes ownership of
+ * watch_message (which may be NULL on allocation failure). */
+static void set_watch_error_owned(App *app, char *watch_message)
+{
+    char *combined;
+
+    if (!watch_message) {
+        return;
+    }
+    if (!app->status_message) {
+        set_status_error_owned(app, watch_message);
+        return;
+    }
+    combined = dup_printf("%s; %s", watch_message, app->status_message);
+    if (combined) {
+        set_status_error_owned(app, combined);
+        free(watch_message);
+    } else {
+        set_status_error_owned(app, watch_message);
+    }
+}
+
 static void warn_watch_if_disabled(App *app)
 {
     if (!app->watch || app->watch_warned) {
@@ -604,7 +628,7 @@ static void warn_watch_if_disabled(App *app)
     if (pg_watch_fd(app->watch) >= 0) {
         return;
     }
-    set_status_error_owned(
+    set_watch_error_owned(
         app, watch_unavailable_message(pg_watch_last_error(app->watch)));
     app->watch_warned = 1;
 }
@@ -736,7 +760,8 @@ int pg_app_run(const PgAppConfig *config)
         app.diff_top_offset = 3;
     }
     if (config && config->initial_notice) {
-        set_status_owned(&app, strdup(config->initial_notice), 1);
+        set_status_owned(&app, strdup(config->initial_notice),
+                         config->initial_notice_is_error);
     }
     recompute_log_matches(&app);
 
@@ -764,7 +789,7 @@ int pg_app_run(const PgAppConfig *config)
         if (pg_watch_fd(app.watch) >= 0) {
             show_toast_owned(&app, strdup("Live refresh enabled"));
         } else {
-            set_status_error_owned(
+            set_watch_error_owned(
                 &app,
                 watch_unavailable_message(pg_watch_last_error(app.watch)));
             app.watch_warned = 1;
@@ -775,7 +800,7 @@ int pg_app_run(const PgAppConfig *config)
                 ? config->watch_error
                 : "filesystem notifications unavailable";
 
-        set_status_error_owned(&app, watch_unavailable_message(reason));
+        set_watch_error_owned(&app, watch_unavailable_message(reason));
         app.watch_warned = 1;
     }
     if (app.view != PG_VIEW_INSPECTOR) {
@@ -930,7 +955,7 @@ int pg_app_run(const PgAppConfig *config)
                     if (app.watch &&
                         pg_watch_last_error(app.watch) != NULL) {
                         if (!app.watch_warned) {
-                            set_status_error_owned(
+                            set_watch_error_owned(
                                 &app,
                                 watch_unavailable_message(
                                     pg_watch_last_error(app.watch)));

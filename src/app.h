@@ -26,6 +26,7 @@ typedef struct {
     PgView initial_view;
     int empty_repository;
     const char *initial_notice;
+    int initial_notice_is_error; /* error styling; config warnings are 0 */
     PgPage *initial_log_page;
     PgStatus *initial_status;
     PgDiffMeta *initial_diff_meta;

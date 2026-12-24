@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,23 +91,90 @@ static void config_warn_append(PgConfig *config, const char *message)
     config->warning = next;
 }
 
-/* Replace control characters so file text cannot emit terminal escapes or
- * break the single-line in-app footer notice. */
+/* Minimal UTF-8 validator: returns the sequence length (1-4) when the
+ * bytes at s form a valid scalar value, or 0 for invalid/truncated/overlong
+ * sequences. (text_util's decoder is private and NUL-terminated oriented.) */
+static int valid_utf8_length(const unsigned char *s, size_t remaining)
+{
+    unsigned char lead;
+    uint32_t cp;
+    uint32_t minimum;
+    int length;
+    int i;
+
+    if (remaining == 0) {
+        return 0;
+    }
+    lead = s[0];
+    if (lead < 0x80) {
+        return 1;
+    }
+    if ((lead & 0xE0) == 0xC0) {
+        length = 2;
+        cp = lead & 0x1F;
+        minimum = 0x80;
+    } else if ((lead & 0xF0) == 0xE0) {
+        length = 3;
+        cp = lead & 0x0F;
+        minimum = 0x800;
+    } else if ((lead & 0xF8) == 0xF0) {
+        length = 4;
+        cp = lead & 0x07;
+        minimum = 0x10000;
+    } else {
+        return 0;
+    }
+    if (remaining < (size_t)length) {
+        return 0;
+    }
+    for (i = 1; i < length; i++) {
+        if ((s[i] & 0xC0) != 0x80) {
+            return 0;
+        }
+        cp = (cp << 6) | (uint32_t)(s[i] & 0x3F);
+    }
+    if (cp < minimum || cp > 0x10FFFF ||
+        (cp >= 0xD800 && cp <= 0xDFFF)) {
+        return 0;
+    }
+    return length;
+}
+
+/* Replace control bytes and invalid/truncated/overlong UTF-8 sequences so
+ * file text cannot emit terminal escapes or broken glyphs in warnings.
+ * Valid UTF-8 sequences are preserved. */
 static void sanitize_copy(const char *source, size_t length, char *out,
                           size_t capacity)
 {
-    size_t i;
+    const unsigned char *bytes = (const unsigned char *)source;
+    size_t i = 0;
     size_t j = 0;
+    size_t limit;
 
     if (!out || capacity == 0) {
         return;
     }
-    if (length > capacity - 1) {
-        length = capacity - 1;
-    }
-    for (i = 0; i < length; i++) {
-        unsigned char byte = (unsigned char)source[i];
-        out[j++] = (byte < 0x20 || byte == 0x7f) ? '?' : (char)byte;
+    limit = capacity - 1;
+    while (i < length && j < limit) {
+        int seq = valid_utf8_length(bytes + i, length - i);
+
+        if (seq == 0) {
+            out[j++] = '?';
+            i++;
+            continue;
+        }
+        if ((size_t)seq > limit - j) {
+            out[j++] = '?';
+            break;
+        }
+        if (seq == 1 && (bytes[i] < 0x20 || bytes[i] == 0x7f)) {
+            out[j++] = '?';
+            i++;
+            continue;
+        }
+        memcpy(out + j, bytes + i, (size_t)seq);
+        j += (size_t)seq;
+        i += (size_t)seq;
     }
     out[j] = '\0';
 }
@@ -434,7 +502,7 @@ void pg_config_load_file(PgConfig *config, const char *path)
     }
     fd = open(path, O_RDONLY);
     if (fd < 0) {
-        if (errno != ENOENT && errno != ENOTDIR) {
+        if (errno != ENOENT) {
             warn_path_error(config, path, strerror(errno));
         }
         return;
@@ -529,7 +597,7 @@ int pg_config_resolve_path(const char *xdg_config_home, const char *home,
     }
     if (written < 0 || (size_t)written >= buffer_size) {
         buffer[0] = '\0';
-        return 0;
+        return -1;
     }
     return 1;
 }
@@ -537,12 +605,20 @@ int pg_config_resolve_path(const char *xdg_config_home, const char *home,
 void pg_config_load(PgConfig *config)
 {
     char path[4096];
+    int resolved;
 
     if (!config) {
         return;
     }
-    if (!pg_config_resolve_path(getenv("XDG_CONFIG_HOME"), getenv("HOME"),
-                                path, sizeof(path))) {
+    resolved = pg_config_resolve_path(getenv("XDG_CONFIG_HOME"),
+                                      getenv("HOME"), path, sizeof(path));
+    if (resolved == 0) {
+        return;
+    }
+    if (resolved < 0) {
+        config_warn_append(config,
+                           "config: configuration path too long; using "
+                           "defaults");
         return;
     }
     pg_config_load_file(config, path);

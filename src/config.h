@@ -25,7 +25,9 @@ void pg_config_init(PgConfig *config);
 void pg_config_free(PgConfig *config);
 
 /* Resolve the config path from XDG_CONFIG_HOME/HOME values. Returns 1 and
- * writes an absolute path to buffer when usable, 0 otherwise (no path). */
+ * writes an absolute path to buffer when usable, 0 when no usable base
+ * exists (silent defaults), or -1 when the path does not fit the buffer
+ * (callers report a warning and keep defaults). */
 int pg_config_resolve_path(const char *xdg_config_home, const char *home,
                            char *buffer, size_t buffer_size);
 

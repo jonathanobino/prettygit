@@ -3751,6 +3751,33 @@ def test_config(root):
         session.close()
 
 
+def test_config_watch_notice(root):
+    repo = make_repo(os.path.join(root, "config-watch-notice-repo"))
+    home, xdg = config_env(root, "watch-notice")
+    write_config(xdg, "[general]\nwatch = true\n[log]\ngraph = maybe\n")
+    env = {
+        "HOME": home,
+        "XDG_CONFIG_HOME": xdg,
+        "PRETTYGIT_TEST_WATCH_UNAVAILABLE": "1",
+    }
+    session = PtySession(["log"], repo, cols=220, lines=24, env_extra=env)
+    try:
+        check(session.read_until("Live refresh unavailable", plain=True),
+              "unavailable watch warning is shown")
+        check(session.read_until("press r to refresh", plain=True),
+              "unavailable watch warning keeps manual refresh hint")
+        check(session.read_until("config: line 4", plain=True),
+              "config warning is preserved beside the watch warning")
+        check(session.read_until("invalid value for [log] graph", plain=True),
+              "combined notice keeps the config warning detail")
+        check(session.proc.poll() is None,
+              "combined watch/config notice keeps the UI interactive")
+        rc = session.quit()
+        check(rc == 0, "combined watch/config notice session exits cleanly")
+    finally:
+        session.close()
+
+
 def main():
     if not os.path.exists(BIN):
         print("binary not found: %s" % BIN)
@@ -3772,6 +3799,7 @@ def main():
             test_footer(repo)
             test_day_grouping(repo)
             test_config(root)
+            test_config_watch_notice(root)
             test_branch_header(root)
             test_status(root)
             test_status_upstream_and_states(root)

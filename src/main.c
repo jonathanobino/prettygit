@@ -435,6 +435,7 @@ int main(int argc, char **argv)
                                             : (persisted.warning
                                                    ? persisted.warning
                                                    : error);
+                config.initial_notice_is_error = 1;
                 config.initial_log_page = &empty_page;
                 config.watch = watch;
                 config.watch_requested = options.watch;
