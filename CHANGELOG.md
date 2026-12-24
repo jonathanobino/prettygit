@@ -4,7 +4,7 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
-## Unreleased
+## v1.3.0 — Persistent configuration
 
 - Add persistent configuration read once at startup from an INI file at
   `$XDG_CONFIG_HOME/prettygit/config` (or

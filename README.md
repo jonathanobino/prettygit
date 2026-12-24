@@ -15,11 +15,11 @@ Written in C · Read-only by design · macOS & Linux
 
 ![PrettyGit navigating commit history and reviewing a diff](docs/screenshots/prettygit-demo.gif)
 
-| **~2.3 MiB** | **~33 ms** | **~35 ms** |
+| **~2.3 MiB** | **~34 ms** | **~40 ms** |
 | :-: | :-: | :-: |
 | Log memory | Log startup | Diff startup |
 
-Benchmarked on macOS arm64, v1.2.0. [Full comparison](#performance)
+Benchmarked on macOS arm64, v1.3.0. [Full comparison](#performance)
 
 </div>
 
@@ -38,17 +38,17 @@ Benchmarked on macOS arm64, v1.2.0. [Full comparison](#performance)
 
 Medians from 20 runs on macOS arm64 (620-commit repo, 1,000-hunk diff;
 startup to expected content in a pseudo-terminal, native-viewer RSS
-only). Timing caveats: [BENCHMARKS.md](BENCHMARKS.md#v12-hierarchical-file-tree).
+only). Timing caveats: [BENCHMARKS.md](BENCHMARKS.md#v13-persistent-configuration).
 
-| Measure | PrettyGit 1.2.0 | Hunk 0.23.0 | Lazygit 0.68.0 |
+| Measure | PrettyGit 1.3.0 | Hunk 0.23.0 | Lazygit 0.68.0 |
 | --- | ---: | ---: | ---: |
-| Log startup | 32.79 ms | 209.18 ms | 1242.90 ms |
-| Log RSS | 2.28 MiB | 113.70 MiB | 26.34 MiB |
-| Move one commit | 0.97 ms | 23.02 ms | 3.93 ms |
-| Confirm search | 6.31 ms | 19.41 ms | 7.70 ms |
-| Unified diff startup | 34.88 ms | 1025.18 ms | 1130.64 ms |
-| Split diff startup | 36.09 ms | 1015.61 ms | N/A |
-| Show commit subject | 31.27 ms | 1053.54 ms | 1212.28 ms |
+| Log startup | 34.05 ms | 209.18 ms | 1242.90 ms |
+| Log RSS | 2.27 MiB | 113.70 MiB | 26.34 MiB |
+| Move one commit | 1.03 ms | 23.02 ms | 3.93 ms |
+| Confirm search | 4.70 ms | 19.41 ms | 7.70 ms |
+| Unified diff startup | 40.49 ms | 1025.18 ms | 1130.64 ms |
+| Split diff startup | 42.50 ms | 1015.61 ms | N/A |
+| Show commit subject | 31.24 ms | 1053.54 ms | 1212.28 ms |
 
 ## Install
 
