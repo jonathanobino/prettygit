@@ -12,8 +12,8 @@ startup popups and update checks.
 
 [Raw samples](benchmarks/lazygit-v0.68.0.json) · [Comparison script](benchmarks/compare.py)
 
-The benchmark table on the site shows PrettyGit 1.2.0 medians from the
-[v1.2 history-suite run](#v12-hierarchical-file-tree); the full cross-tool
+The benchmark table on the site shows PrettyGit 1.3.0 medians from the
+[v1.3 history-suite run](#v13-persistent-configuration); the full cross-tool
 table below remains the published run against PrettyGit 0.8.0.
 
 | Measure | PrettyGit median | P95 | IQR | Hunk median | P95 | IQR | Lazygit median | P95 | IQR |
