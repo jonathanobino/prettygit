@@ -22,6 +22,8 @@ typedef struct {
     int first_parent;
     int group_by_day; /* display-only; never passed to Git */
     int watch;        /* opt-in filesystem live refresh */
+    /* Last --config path, borrowed from argv (never freed; main-only). */
+    const char *config_path;
     long long max_count; /* -1 when unset, otherwise >= 0 */
     const char *const *revisions;
     size_t revision_count;

@@ -3478,6 +3478,29 @@ def test_config_smoke(root):
     finally:
         session.close()
 
+    explicit = os.path.join(root, "config-smoke-explicit.ini")
+    with open(explicit, "w", encoding="utf-8", newline="") as handle:
+        handle.write("[log]\ngraph = false\ngroup_by_day = false\n")
+    write_config(xdg, "[log]\ngraph = true\n")
+    session = PtySession(["log", "--config", explicit], repo, env_extra=env)
+    try:
+        check(session.read_until("add src/code.txt"),
+              "smoke explicit config log loads")
+        session.drain(0.5)
+        check(DATE_RE.search(session.output) is None,
+              "smoke explicit config hides day headers")
+        rc = session.quit()
+        check(rc == 0, "smoke explicit config session exits cleanly")
+    finally:
+        session.close()
+
+    missing_explicit = os.path.join(root, "config-smoke-missing.ini")
+    result = plain_run(["log", "--config", missing_explicit], repo,
+                       env_extra=env)
+    check(result.returncode != 0 and
+          missing_explicit.encode() in result.stderr,
+          "smoke missing explicit config fails immediately")
+
 
 def test_config(root):
     repo = make_repo(os.path.join(root, "config-repo"))
@@ -3778,6 +3801,157 @@ def test_config_watch_notice(root):
         session.close()
 
 
+def test_config_explicit(root):
+    repo = make_repo(os.path.join(root, "config-explicit-repo"))
+    newest_date = local_date(1700000000 + 18900)
+    home, xdg = config_env(root, "explicit")
+    # The default XDG config conflicts with the explicit file; the explicit
+    # file replaces it entirely rather than merging.
+    write_config(xdg, "[log]\ngraph = true\n")
+    env = {"HOME": home, "XDG_CONFIG_HOME": xdg}
+    explicit = os.path.join(root, "config-explicit.ini")
+    os.makedirs(os.path.dirname(explicit), exist_ok=True)
+
+    def write_explicit(text):
+        with open(explicit, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        return explicit
+
+    write_explicit("[log]\ngraph = false\ngroup_by_day = false\n")
+    session = PtySession(["log", "--config", explicit], repo, env_extra=env)
+    try:
+        check(session.read_until("add src/code.txt"),
+              "explicit config log loads")
+        session.drain(0.6)
+        check(DATE_RE.search(session.output) is None,
+              "explicit config group_by_day=false hides day headers")
+        check(b"*" not in session.output and
+              "\u25cf".encode() not in session.output,
+              "explicit config replaces XDG config (graph=false wins)")
+        rc = session.quit()
+        check(rc == 0, "explicit config session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["log", "--config=" + explicit], repo,
+                         env_extra=env)
+    try:
+        check(session.read_until("add src/code.txt"),
+              "--config=FILE log loads")
+        session.drain(0.5)
+        check(DATE_RE.search(session.output) is None,
+              "--config=FILE applies the explicit config")
+        rc = session.quit()
+        check(rc == 0, "--config=FILE session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["log", "--config", explicit, "--group-by-day"],
+                         repo, env_extra=env)
+    try:
+        check(session.read_until(newest_date),
+              "CLI --group-by-day overrides explicit config false")
+        rc = session.quit()
+        check(rc == 0, "explicit config CLI override exits cleanly")
+    finally:
+        session.close()
+
+    missing = os.path.join(root, "config-explicit-missing.ini")
+    result = plain_run(["log", "--config", missing], repo, env_extra=env)
+    check(result.returncode != 0 and result.stdout == b"" and
+          missing.encode() in result.stderr and
+          b"prettygit:" in result.stderr,
+          "missing explicit config exits nonzero with path on stderr")
+    for args in (["status", "--config", missing],
+                 ["diff", "--config", missing],
+                 ["show", "HEAD", "--config", missing]):
+        result = plain_run(args, repo, env_extra=env)
+        check(result.returncode != 0 and result.stdout == b"" and
+              missing.encode() in result.stderr,
+              "%s rejects missing explicit config before the TUI" % args[0])
+
+    result = plain_run(["log", "--config"], repo, env_extra=env)
+    check(result.returncode == 2 and b"--config" in result.stderr and
+          result.stdout == b"",
+          "--config without value is a parse error")
+    result = plain_run(["log", "--config="], repo, env_extra=env)
+    check(result.returncode == 2 and b"--config" in result.stderr and
+          result.stdout == b"",
+          "--config= empty is a parse error")
+
+    for args in (["log", "--config", missing, "--help"],
+                 ["diff", "--config", missing, "--help"],
+                 ["status", "--config", missing, "--help"],
+                 ["show", "--config", missing, "--help"]):
+        result = plain_run(args, repo, env_extra=env)
+        check(result.returncode == 0 and result.stderr == b"" and
+              b"Usage:" in result.stdout and
+              b"cannot read config file" not in result.stderr,
+              "%s help wins over missing explicit config" % " ".join(args))
+
+    result = plain_run(["log", "--config", missing, "--bogus"], repo,
+                       env_extra=env)
+    check(result.returncode == 2 and
+          b"unsupported option" in result.stderr and
+          b"cannot read config file" not in result.stderr,
+          "unknown option wins over missing explicit config")
+
+    write_explicit("[log]\ngroup_by_day = maybe\n")
+    session = PtySession(["log", "--config", explicit], repo,
+                         cols=200, lines=24, env_extra=env)
+    try:
+        check(session.read_until("config: line 2", plain=True),
+              "malformed explicit config is reported in-app")
+        check(session.read_until(newest_date),
+              "malformed explicit config keeps default grouping")
+        check(session.proc.poll() is None,
+              "malformed explicit config still starts the UI")
+        rc = session.quit()
+        check(rc == 0, "malformed explicit config session exits cleanly")
+    finally:
+        session.close()
+
+    write_explicit("[general]\nwatch = false\n")
+    session = PtySession(["status", "--config", explicit], repo,
+                         env_extra=env)
+    try:
+        check(session.read_until("Branch main"),
+              "status --config FILE starts")
+        rc = session.quit()
+        check(rc == 0, "status --config session exits cleanly")
+    finally:
+        session.close()
+
+    diff_repo = make_diff_repo(os.path.join(root, "config-explicit-diff-repo"))
+    write_explicit("[diff]\nuntracked = false\n")
+    session = PtySession(["diff", "--config", explicit], diff_repo,
+                         env_extra=env)
+    try:
+        check(session.read_until("Files (7)"),
+              "diff --config FILE applies explicit config")
+        session.drain(0.4)
+        check(b"untracked.txt" not in session.output,
+              "diff explicit untracked=false hides untracked files")
+        rc = session.quit()
+        check(rc == 0, "diff --config session exits cleanly")
+    finally:
+        session.close()
+
+    write_explicit("[general]\nwatch = true\n")
+    session = PtySession(["show", "HEAD", "--config", explicit], repo,
+                         cols=100, lines=24, env_extra=env)
+    try:
+        check(session.read_until("add src/code.txt"),
+              "show HEAD --config FILE starts with config not a revision")
+        session.drain(0.4)
+        check(b"Live refresh" not in session.output,
+              "show --config still ignores watch from config")
+        rc = session.quit()
+        check(rc == 0, "show --config session exits cleanly")
+    finally:
+        session.close()
+
+
 def main():
     if not os.path.exists(BIN):
         print("binary not found: %s" % BIN)
@@ -3799,6 +3973,7 @@ def main():
             test_footer(repo)
             test_day_grouping(repo)
             test_config(root)
+            test_config_explicit(root)
             test_config_watch_notice(root)
             test_branch_header(root)
             test_status(root)

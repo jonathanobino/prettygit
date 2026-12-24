@@ -490,43 +490,84 @@ static void warn_path_error(PgConfig *config, const char *path,
     config_warn_append(config, message);
 }
 
-void pg_config_load_file(PgConfig *config, const char *path)
+static int config_io_error(char **error_out, const char *path,
+                           const char *detail)
+{
+    char clean_path[256];
+    char message[600];
+
+    if (error_out) {
+        sanitize_copy(path ? path : "?", path ? strlen(path) : 1,
+                      clean_path, sizeof(clean_path));
+        snprintf(message, sizeof(message),
+                 "cannot read config file '%s': %s", clean_path, detail);
+        *error_out = strdup(message);
+    }
+    return -1;
+}
+
+static int config_load_file_internal(PgConfig *config, const char *path,
+                                     int explicit_mode, char **error_out)
 {
     int fd;
     struct stat info;
     char *buffer;
     size_t size = 0;
 
+    if (error_out) {
+        *error_out = NULL;
+    }
     if (!config || !path || path[0] == '\0') {
-        return;
+        if (explicit_mode) {
+            return config_io_error(error_out, path ? path : "", "empty path");
+        }
+        return 0;
     }
     fd = open(path, O_RDONLY);
     if (fd < 0) {
-        if (errno != ENOENT) {
-            warn_path_error(config, path, strerror(errno));
+        if (!explicit_mode && errno == ENOENT) {
+            return 0;
         }
-        return;
+        if (explicit_mode) {
+            return config_io_error(error_out, path, strerror(errno));
+        }
+        warn_path_error(config, path, strerror(errno));
+        return 0;
     }
     if (fstat(fd, &info) != 0) {
+        if (explicit_mode) {
+            int saved_errno = errno;
+            close(fd);
+            return config_io_error(error_out, path, strerror(saved_errno));
+        }
         warn_path_error(config, path, strerror(errno));
         close(fd);
-        return;
+        return 0;
     }
     if (S_ISDIR(info.st_mode)) {
-        warn_path_error(config, path, "is a directory");
         close(fd);
-        return;
+        if (explicit_mode) {
+            return config_io_error(error_out, path, "is a directory");
+        }
+        warn_path_error(config, path, "is a directory");
+        return 0;
     }
     if (!S_ISREG(info.st_mode)) {
-        warn_path_error(config, path, "not a regular file");
         close(fd);
-        return;
+        if (explicit_mode) {
+            return config_io_error(error_out, path, "not a regular file");
+        }
+        warn_path_error(config, path, "not a regular file");
+        return 0;
     }
     buffer = malloc(PG_CONFIG_MAX_BYTES + 1);
     if (!buffer) {
-        warn_path_error(config, path, "out of memory");
         close(fd);
-        return;
+        if (explicit_mode) {
+            return config_io_error(error_out, path, "out of memory");
+        }
+        warn_path_error(config, path, "out of memory");
+        return 0;
     }
     for (;;) {
         ssize_t got;
@@ -540,10 +581,17 @@ void pg_config_load_file(PgConfig *config, const char *path)
             if (errno == EINTR) {
                 continue;
             }
-            warn_path_error(config, path, strerror(errno));
-            free(buffer);
-            close(fd);
-            return;
+            {
+                int saved_errno = errno;
+                free(buffer);
+                close(fd);
+                if (explicit_mode) {
+                    return config_io_error(error_out, path,
+                                           strerror(saved_errno));
+                }
+                warn_path_error(config, path, strerror(saved_errno));
+                return 0;
+            }
         }
         if (got == 0) {
             break;
@@ -557,11 +605,23 @@ void pg_config_load_file(PgConfig *config, const char *path)
                  PG_CONFIG_MAX_BYTES);
         warn_path_error(config, path, limit);
         free(buffer);
-        return;
+        return 0;
     }
     buffer[size] = '\0';
     pg_config_parse_text(config, buffer, size);
     free(buffer);
+    return 0;
+}
+
+void pg_config_load_file(PgConfig *config, const char *path)
+{
+    (void)config_load_file_internal(config, path, 0, NULL);
+}
+
+int pg_config_load_explicit(PgConfig *config, const char *path,
+                            char **error_out)
+{
+    return config_load_file_internal(config, path, 1, error_out);
 }
 
 int pg_config_resolve_path(const char *xdg_config_home, const char *home,

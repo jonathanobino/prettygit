@@ -21,9 +21,9 @@ static void print_usage(FILE *stream)
             "\n"
             "Usage:\n"
             "  prettygit [log] [options] [revision...] [-- pathspec...]\n"
-            "  prettygit status [--watch|--no-watch]\n"
+            "  prettygit status [--config FILE] [--watch|--no-watch]\n"
             "  prettygit diff [options] [revision...] [-- pathspec...]\n"
-            "  prettygit show [revision]\n"
+            "  prettygit show [--config FILE] [revision]\n"
             "\n"
             "With no revision, history across all refs is shown newest-first\n"
             "(graph off, at most 500 commits initially; more load on demand).\n"
@@ -69,14 +69,17 @@ static void print_usage(FILE *stream)
             "  --version          Print the version\n"
             "\n"
             "Configuration:\n"
-            "  Read once at startup from $XDG_CONFIG_HOME/prettygit/config\n"
-            "  when XDG_CONFIG_HOME is non-empty and absolute, otherwise from\n"
-            "  ~/.config/prettygit/config. INI format with sections [general],\n"
-            "  [log] and [diff]; keys watch, graph, group_by_day, highlight,\n"
-            "  untracked; values are lowercase true or false. Command-line\n"
-            "  options override the config file, which overrides built-in\n"
-            "  defaults. Unknown keys/sections and bad values warn and are\n"
-            "  ignored; the file is never written and in-app toggles are\n"
+            "  Read once at startup from --config FILE when given, otherwise\n"
+            "  from $XDG_CONFIG_HOME/prettygit/config when XDG_CONFIG_HOME is\n"
+            "  non-empty and absolute, otherwise from ~/.config/prettygit/\n"
+            "  config. --config FILE and --config=FILE are accepted by all\n"
+            "  commands and replace the default path entirely. An unreadable\n"
+            "  explicit FILE is a fatal startup error. INI format with sections\n"
+            "  [general], [log] and [diff]; keys watch, graph, group_by_day,\n"
+            "  highlight, untracked; values are lowercase true or false.\n"
+            "  Command-line options override the config file, which overrides\n"
+            "  built-in defaults. Unknown keys/sections and bad values warn and\n"
+            "  are ignored; the file is never written and in-app toggles are\n"
             "  session-only. --help/--version are unaffected.\n"
             "  Example:\n"
             "    [general]\n"
@@ -108,6 +111,57 @@ static int is_help_arg(const char *arg)
     return strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0;
 }
 
+/* Extract --config FILE / --config=FILE for the manual status/show loops.
+ * Advances *index past a separate value. Returns 1 when matched, -1 when
+ * missing/empty, 0 otherwise. *path_out borrows from argv. */
+static int read_config_option(int argc, char **argv, int *index,
+                              const char **path_out)
+{
+    const char *arg = argv[*index];
+
+    if (strcmp(arg, "--config") == 0) {
+        if (*index + 1 >= argc || !argv[*index + 1] ||
+            argv[*index + 1][0] == '\0') {
+            return -1;
+        }
+        *path_out = argv[++(*index)];
+        return 1;
+    }
+    if (strncmp(arg, "--config=", 9) == 0) {
+        if (arg[9] == '\0') {
+            return -1;
+        }
+        *path_out = arg + 9;
+        return 1;
+    }
+    return 0;
+}
+
+/* Load the persistent config once, after parsing/help validation. An
+ * explicit path replaces the XDG/HOME default entirely; I/O failure is
+ * fatal and reported before the TUI. Returns 0 on success (content warnings
+ * stay in config->warning) or -1 after printing the error and freeing
+ * config. */
+static int load_persistent_config(PgConfig *config,
+                                  const char *explicit_path)
+{
+    char *error = NULL;
+
+    pg_config_init(config);
+    if (explicit_path) {
+        if (pg_config_load_explicit(config, explicit_path, &error) != 0) {
+            fprintf(stderr, "prettygit: %s\n",
+                    error ? error : "cannot read config file");
+            free(error);
+            pg_config_free(config);
+            return -1;
+        }
+        return 0;
+    }
+    pg_config_load(config);
+    return 0;
+}
+
 static int require_terminal(void)
 {
     const char *term;
@@ -137,6 +191,7 @@ int main(int argc, char **argv)
     int start_index = 1;
     int want_status = 0;
     int status_watch_flag = -1;
+    const char *status_config_path = NULL;
     int want_diff = 0;
     int want_show = 0;
     int app_result;
@@ -183,9 +238,25 @@ int main(int argc, char **argv)
                 status_watch_flag = 0;
                 continue;
             }
+            {
+                int config_result = read_config_option(
+                    argc, argv, &i, &status_config_path);
+                if (config_result < 0) {
+                    fprintf(stderr,
+                            "prettygit status: option --config needs a "
+                            "non-empty file path\n");
+                    fprintf(stderr,
+                            "Try 'prettygit --help' for the supported "
+                            "commands.\n");
+                    return 2;
+                }
+                if (config_result > 0) {
+                    continue;
+                }
+            }
             fprintf(stderr,
                     "prettygit status: takes no arguments other than "
-                    "--watch/--no-watch\n");
+                    "--watch/--no-watch/--config FILE\n");
             fprintf(stderr,
                     "Try 'prettygit --help' for the supported commands.\n");
             return 2;
@@ -203,16 +274,17 @@ int main(int argc, char **argv)
      * the log view: `prettygit --graph` behaves like `prettygit log --graph`.
      * Unsupported options are rejected by the log option parser. */
 
-    pg_config_init(&persisted);
-    pg_config_load(&persisted);
-
     if (want_status) {
         PgAppConfig config;
         PgStatus initial_status;
         PgWatch *watch = NULL;
-        int status_watch =
-            status_watch_flag >= 0 ? status_watch_flag : persisted.watch;
+        int status_watch;
 
+        if (load_persistent_config(&persisted, status_config_path) != 0) {
+            return 1;
+        }
+        status_watch =
+            status_watch_flag >= 0 ? status_watch_flag : persisted.watch;
         pg_log_options_init_with_config(&options, &persisted);
         if (!require_terminal()) {
             pg_config_free(&persisted);
@@ -251,7 +323,28 @@ int main(int argc, char **argv)
         PgDiffMeta initial_meta;
         PgAppConfig config;
         PgWatch *watch = NULL;
+        const char *config_path;
 
+        parse_result =
+            pg_diff_parse_options(argc, argv, 2, &diff_options, &error);
+        if (parse_result == 1) {
+            pg_diff_options_free(&diff_options);
+            print_usage(stdout);
+            return 0;
+        }
+        if (parse_result != 0) {
+            fprintf(stderr, "prettygit: %s\n",
+                    error ? error : "invalid options");
+            fprintf(stderr,
+                    "Try 'prettygit --help' for the supported options.\n");
+            free(error);
+            return 2;
+        }
+        config_path = diff_options.config_path;
+        pg_diff_options_free(&diff_options);
+        if (load_persistent_config(&persisted, config_path) != 0) {
+            return 1;
+        }
         parse_result = pg_diff_parse_options_with_config(
             argc, argv, 2, &diff_options, &error, &persisted);
         if (parse_result == 1) {
@@ -314,36 +407,48 @@ int main(int argc, char **argv)
         PgCommitInfo info;
         PgAppConfig config;
         const char *revision = "HEAD";
+        const char *config_path = NULL;
+        int have_revision = 0;
+        int i;
 
-        if (argc == 3 && is_help_arg(argv[2])) {
-            print_usage(stdout);
-            pg_config_free(&persisted);
-            return 0;
-        }
-        {
-            int i;
+        for (i = 2; i < argc; i++) {
+            int config_result;
 
-            for (i = 2; i < argc; i++) {
-                if (strcmp(argv[i], "--watch") == 0) {
-                    fprintf(stderr,
-                            "prettygit show: --watch is not supported "
-                            "(commit inspection does not auto-refresh)\n");
-                    fprintf(stderr,
-                            "Try 'prettygit --help' for usage.\n");
-                    pg_config_free(&persisted);
-                    return 2;
-                }
+            if (is_help_arg(argv[i])) {
+                print_usage(stdout);
+                return 0;
             }
+            config_result =
+                read_config_option(argc, argv, &i, &config_path);
+            if (config_result < 0) {
+                fprintf(stderr,
+                        "prettygit show: option --config needs a "
+                        "non-empty file path\n");
+                fprintf(stderr, "Try 'prettygit --help' for usage.\n");
+                return 2;
+            }
+            if (config_result > 0) {
+                continue;
+            }
+            if (strcmp(argv[i], "--watch") == 0) {
+                fprintf(stderr,
+                        "prettygit show: --watch is not supported "
+                        "(commit inspection does not auto-refresh)\n");
+                fprintf(stderr,
+                        "Try 'prettygit --help' for usage.\n");
+                return 2;
+            }
+            if (have_revision) {
+                fprintf(stderr,
+                        "prettygit show: takes at most one revision\n");
+                fprintf(stderr, "Try 'prettygit --help' for usage.\n");
+                return 2;
+            }
+            revision = argv[i];
+            have_revision = 1;
         }
-        if (argc > 3) {
-            fprintf(stderr,
-                    "prettygit show: takes at most one revision\n");
-            fprintf(stderr, "Try 'prettygit --help' for usage.\n");
-            pg_config_free(&persisted);
-            return 2;
-        }
-        if (argc == 3) {
-            revision = argv[2];
+        if (load_persistent_config(&persisted, config_path) != 0) {
+            return 1;
         }
         pg_log_options_init_with_config(&log_options, &persisted);
         pg_diff_options_init_with_config(&diff_options, &persisted);
@@ -380,6 +485,28 @@ int main(int argc, char **argv)
         return app_result;
     }
 
+    parse_result =
+        pg_log_parse_options(argc, argv, start_index, &options, &error);
+    if (parse_result == 1) {
+        pg_log_options_free(&options);
+        print_usage(stdout);
+        return 0;
+    }
+    if (parse_result != 0) {
+        fprintf(stderr, "prettygit: %s\n",
+                error ? error : "invalid options");
+        fprintf(stderr, "Try 'prettygit --help' for the supported options.\n");
+        free(error);
+        return 2;
+    }
+    {
+        const char *config_path = options.config_path;
+
+        pg_log_options_free(&options);
+        if (load_persistent_config(&persisted, config_path) != 0) {
+            return 1;
+        }
+    }
     parse_result = pg_log_parse_options_with_config(
         argc, argv, start_index, &options, &error, &persisted);
     if (parse_result == 1) {

@@ -44,6 +44,7 @@ Non-goals: staging, commits, checkout, fetch/pull/push, merge/rebase, conflict r
 | `prettygit diff main...HEAD` | Native Git three-dot diff semantics |
 | `prettygit diff A B` / `A..B` | Native Git two-endpoint diff semantics |
 | `prettygit show HEAD` | Inspect the given commit; rejects `--watch` |
+| `prettygit [command] --config FILE` / `--config=FILE` | Read exactly FILE instead of the default XDG/HOME config path |
 | `prettygit --help` / `--version` | Plain output; no TUI |
 
 `--watch` is CLI-only (no interactive toggle key), off by default, and
@@ -70,7 +71,13 @@ in-app toggles are session-only. Unknown sections/keys and malformed
 lines or values produce a warning and are ignored, falling back to
 defaults only for affected keys without crashing; `--help`, `--version`
 and subcommand help neither show config warnings nor depend on the
-file.
+file. `--config FILE` (or `--config=FILE`) is accepted by every command
+including the shorthand log invocation and `show`; it must be non-empty
+and is opened as an exact path, replacing the XDG/HOME default entirely
+(no merge). An unreadable explicit file fails immediately with a stderr
+error and nonzero exit before the UI, while malformed or oversize
+content still warns in-app and falls back per key; help and
+command-line parsing errors take precedence over reading the file.
 
 Support `--` pathspec separation for log and diff. Initially accept only explicitly implemented options and reject unsupported ones with a useful error rather than silently ignoring them. Document supported flags. Never pass arbitrary flags through to Git: options such as output-file, external diff or configuration overrides could defeat read-only behavior or parser assumptions.
 

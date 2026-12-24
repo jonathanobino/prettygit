@@ -107,6 +107,7 @@ prettygit log --first-parent HEAD
 prettygit log --group-by-day     # Date headers are on by default (toggle with 'd')
 prettygit log --no-group-by-day  # Start without date headers (toggle with 'd')
 prettygit log --no-graph         # Hide the commit graph
+prettygit log --config ./prettygit.ini # Explicit config file (replaces default)
 prettygit log --watch            # Opt-in live refresh from local changes
 prettygit --watch                # Same for the default log view
 prettygit log --no-watch         # Disable watch mode (overrides config)
@@ -186,12 +187,22 @@ explanation. See [USAGE.md](USAGE.md#status-view).
 Startup defaults can come from a small INI file, read once at startup
 (no polling or file watching during the session):
 
-- `$XDG_CONFIG_HOME/prettygit/config` when `XDG_CONFIG_HOME` is set to
+- `--config FILE` and `--config=FILE` are accepted by every command
+  (including shorthand `prettygit --config FILE` and `show`); the value
+  must be non-empty and is opened as an exact path (no `~` expansion).
+  The explicit file replaces the XDG/HOME default entirely (no merge).
+  An unreadable explicit file (missing, directory, read error) is an
+  immediate startup error on stderr with a nonzero exit before the TUI;
+  malformed content or an oversize (`>64 KiB`) file still starts the
+  session with an in-app warning and fallback for affected keys. Help and
+  command-line parse errors take precedence over reading the file.
+- Without `--config`, the path is
+  `$XDG_CONFIG_HOME/prettygit/config` when `XDG_CONFIG_HOME` is set to
   a non-empty absolute path; otherwise `~/.config/prettygit/config`.
-- A missing file means built-in defaults. PrettyGit never creates or
-  modifies the config file and never touches `.gitconfig`.
+- A missing default file means built-in defaults. PrettyGit never creates
+  or modifies the config file and never touches `.gitconfig`.
 - Precedence for every key: command-line options override the config
-  file, which overrides built-in defaults.
+  file (explicit or default), which overrides built-in defaults.
 - Format: sections `[general]`, `[log]` and `[diff]`; `key = value`
   lines with spaces/tabs around names and values trimmed; full-line
   comments start with `#` or `;`; blank lines are ignored; a UTF-8 BOM

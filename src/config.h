@@ -39,6 +39,14 @@ void pg_config_parse_text(PgConfig *config, const char *text, size_t length);
  * files add a warning and apply no values. */
 void pg_config_load_file(PgConfig *config, const char *path);
 
+/* Load an explicit --config FILE (no XDG/HOME fallback). Returns 0 on
+ * success, including malformed or oversize content (warned in
+ * config->warning with no values applied for oversize/invalid keys).
+ * Returns -1 on I/O failure (missing, directory, unreadable) with a newly
+ * allocated message in *error_out when non-NULL and no values applied. */
+int pg_config_load_explicit(PgConfig *config, const char *path,
+                            char **error_out);
+
 /* Resolve the path from the environment and load it. */
 void pg_config_load(PgConfig *config);
 

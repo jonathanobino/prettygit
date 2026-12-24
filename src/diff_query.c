@@ -166,6 +166,23 @@ int pg_diff_parse_options_with_config(int argc, char **argv, int start_index,
             options->watch = 1;
         } else if (strcmp(arg, "--no-watch") == 0) {
             options->watch = 0;
+        } else if (strcmp(arg, "--config") == 0) {
+            if (i + 1 >= argc || !argv[i + 1] ||
+                argv[i + 1][0] == '\0') {
+                pg_set_error(error_out,
+                             "option --config needs a non-empty file path");
+                pg_diff_options_free(options);
+                return -1;
+            }
+            options->config_path = argv[++i];
+        } else if (strncmp(arg, "--config=", 9) == 0) {
+            if (arg[9] == '\0') {
+                pg_set_error(error_out,
+                             "option --config needs a non-empty file path");
+                pg_diff_options_free(options);
+                return -1;
+            }
+            options->config_path = arg + 9;
         } else if (arg[0] == '-' && arg[1] != '\0') {
             pg_set_error(error_out, "unsupported option: %s", arg);
             pg_diff_options_free(options);

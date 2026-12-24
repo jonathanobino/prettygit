@@ -28,6 +28,8 @@ typedef struct {
     int include_untracked; /* unstaged mode only: list untracked as additions
                               (on by default) */
     int watch;             /* opt-in filesystem live refresh */
+    /* Last --config path, borrowed from argv (never freed; main-only). */
+    const char *config_path;
     const char *const *revisions; /* borrowed argv strings */
     size_t revision_count;
     const char *const *pathspecs; /* borrowed argv strings */

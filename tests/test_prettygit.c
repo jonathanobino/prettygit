@@ -3064,6 +3064,267 @@ static void test_config_precedence(void)
     free(error);
 }
 
+static void test_config_explicit_loader(void)
+{
+    PgConfig config;
+    char temp_template[] = "/tmp/pg-config-exp-XXXXXX";
+    char *temp_dir;
+    char *error = NULL;
+    int fd;
+
+    /* Missing explicit file is an I/O failure, not a silent default. */
+    pg_config_init(&config);
+    CHECK(pg_config_load_explicit(
+              &config, "/nonexistent/pg-config-explicit-missing",
+              &error) == -1);
+    CHECK(error != NULL &&
+          strstr(error, "/nonexistent/pg-config-explicit-missing") != NULL);
+    CHECK(config.warning == NULL && config.group_by_day == 1 &&
+          config.graph_set == 0 && config.watch_set == 0);
+    free(error);
+    error = NULL;
+    pg_config_free(&config);
+
+    /* Path bytes in explicit errors are sanitized like config warnings. */
+    pg_config_init(&config);
+    CHECK(pg_config_load_explicit(&config, "/tmp/pg-no\x01" "such",
+                                  &error) == -1);
+    CHECK(error != NULL && strstr(error, "pg-no?such") != NULL &&
+          memchr(error, 0x01, strlen(error)) == NULL);
+    free(error);
+    error = NULL;
+    pg_config_free(&config);
+
+    fd = mkstemp(temp_template);
+    CHECK(fd >= 0);
+    if (fd >= 0) {
+        const char *valid =
+            "[log]\ngraph = true\n[diff]\nuntracked = false\n";
+
+        CHECK(write(fd, valid, strlen(valid)) == (ssize_t)strlen(valid));
+        close(fd);
+        pg_config_init(&config);
+        CHECK(pg_config_load_explicit(&config, temp_template, &error) == 0);
+        CHECK(error == NULL && config.warning == NULL);
+        CHECK(config.graph == 1 && config.graph_set == 1);
+        CHECK(config.untracked == 0 && config.untracked_set == 1);
+        pg_config_free(&config);
+
+        /* Malformed content succeeds with a warning and keeps defaults. */
+        {
+            const char *malformed = "[log]\ngroup_by_day = maybe\n";
+            int wfd = open(temp_template, O_WRONLY | O_TRUNC);
+            CHECK(wfd >= 0);
+            if (wfd >= 0) {
+                CHECK(write(wfd, malformed, strlen(malformed)) ==
+                      (ssize_t)strlen(malformed));
+                close(wfd);
+            }
+        }
+        pg_config_init(&config);
+        CHECK(pg_config_load_explicit(&config, temp_template, &error) == 0);
+        CHECK(error == NULL && config.warning != NULL &&
+              strstr(config.warning, "line 2") != NULL &&
+              strstr(config.warning, "invalid value") != NULL);
+        CHECK(config.group_by_day == 1 && config.group_by_day_set == 0);
+        pg_config_free(&config);
+
+        /* Oversize explicit content warns but still lets the session run. */
+        {
+            const char *prefix = "[log]\ngraph = true\n";
+            char fill[1024];
+            size_t remaining = PG_CONFIG_MAX_BYTES + 1 - strlen(prefix);
+            int wfd = open(temp_template, O_WRONLY | O_TRUNC);
+
+            memset(fill, '#', sizeof(fill));
+            fill[sizeof(fill) - 1] = '\n';
+            CHECK(wfd >= 0);
+            if (wfd >= 0) {
+                CHECK(write(wfd, prefix, strlen(prefix)) ==
+                      (ssize_t)strlen(prefix));
+                while (remaining > 0) {
+                    size_t chunk =
+                        remaining < sizeof(fill) ? remaining : sizeof(fill);
+                    CHECK(write(wfd, fill, chunk) == (ssize_t)chunk);
+                    remaining -= chunk;
+                }
+                close(wfd);
+            }
+        }
+        pg_config_init(&config);
+        CHECK(pg_config_load_explicit(&config, temp_template, &error) == 0);
+        CHECK(error == NULL && config.warning != NULL &&
+              strstr(config.warning, "exceeds") != NULL);
+        CHECK(config.graph == 0 && config.graph_set == 0);
+        pg_config_free(&config);
+        unlink(temp_template);
+    }
+
+    /* An explicit directory is an I/O failure up front. */
+    {
+        char dir_template[] = "/tmp/pg-config-expdir-XXXXXX";
+
+        temp_dir = mkdtemp(dir_template);
+        CHECK(temp_dir != NULL);
+        if (temp_dir) {
+            pg_config_init(&config);
+            CHECK(pg_config_load_explicit(&config, temp_dir, &error) == -1);
+            CHECK(error != NULL &&
+                  strstr(error, "directory") != NULL &&
+                  strstr(error, temp_dir) != NULL);
+            CHECK(config.warning == NULL && config.group_by_day == 1 &&
+                  config.graph_set == 0);
+            free(error);
+            error = NULL;
+            pg_config_free(&config);
+            rmdir(temp_dir);
+        }
+    }
+}
+
+static void test_config_option_parsing(void)
+{
+    PgLogOptions log;
+    PgDiffOptions diff;
+    char *error = NULL;
+    static char *argv[8];
+    int i;
+
+    for (i = 0; i < 8; i++) {
+        argv[i] = NULL;
+    }
+
+    /* Log: separate and = forms; last one wins; works after a revision. */
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--config";
+    argv[2] = (char *)"first.cfg";
+    CHECK(pg_log_parse_options(3, argv, 1, &log, &error) == 0);
+    CHECK_STREQ(log.config_path, "first.cfg");
+    pg_log_options_free(&log);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--config=second.cfg";
+    CHECK(pg_log_parse_options(2, argv, 1, &log, &error) == 0);
+    CHECK_STREQ(log.config_path, "second.cfg");
+    pg_log_options_free(&log);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--config";
+    argv[2] = (char *)"first.cfg";
+    argv[3] = (char *)"--config=second.cfg";
+    CHECK(pg_log_parse_options(4, argv, 1, &log, &error) == 0);
+    CHECK_STREQ(log.config_path, "second.cfg");
+    pg_log_options_free(&log);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"HEAD";
+    argv[2] = (char *)"--config";
+    argv[3] = (char *)"after-rev.cfg";
+    CHECK(pg_log_parse_options(4, argv, 1, &log, &error) == 0);
+    CHECK(log.revision_count == 1);
+    CHECK_STREQ(log.revisions[0], "HEAD");
+    CHECK_STREQ(log.config_path, "after-rev.cfg");
+    pg_log_options_free(&log);
+    free(error);
+    error = NULL;
+
+    /* After -- the token is a pathspec, never --config. */
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--";
+    argv[2] = (char *)"--config";
+    argv[3] = (char *)"path.cfg";
+    CHECK(pg_log_parse_options(4, argv, 1, &log, &error) == 0);
+    CHECK(log.config_path == NULL);
+    CHECK(log.pathspec_count == 2);
+    CHECK_STREQ(log.pathspecs[0], "--config");
+    CHECK_STREQ(log.pathspecs[1], "path.cfg");
+    pg_log_options_free(&log);
+    free(error);
+    error = NULL;
+
+    /* Missing or empty values are parse errors. */
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--config";
+    CHECK(pg_log_parse_options(2, argv, 1, &log, &error) == -1);
+    CHECK(error != NULL && strstr(error, "--config") != NULL);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--config=";
+    CHECK(pg_log_parse_options(2, argv, 1, &log, &error) == -1);
+    CHECK(error != NULL && strstr(error, "--config") != NULL);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--config";
+    argv[2] = (char *)"";
+    CHECK(pg_log_parse_options(3, argv, 1, &log, &error) == -1);
+    CHECK(error != NULL && strstr(error, "--config") != NULL);
+    free(error);
+    error = NULL;
+
+    /* --help wins before any config loading. */
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--config";
+    argv[2] = (char *)"missing.cfg";
+    argv[3] = (char *)"--help";
+    CHECK(pg_log_parse_options(4, argv, 1, &log, &error) == 1);
+    free(error);
+    error = NULL;
+
+    /* Diff: same extraction and errors; after -- is a pathspec. */
+    argv[0] = (char *)"diff";
+    argv[1] = (char *)"--config=diff.cfg";
+    CHECK(pg_diff_parse_options(2, argv, 1, &diff, &error) == 0);
+    CHECK_STREQ(diff.config_path, "diff.cfg");
+    pg_diff_options_free(&diff);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"diff";
+    argv[1] = (char *)"HEAD";
+    argv[2] = (char *)"--config";
+    argv[3] = (char *)"diff-two.cfg";
+    CHECK(pg_diff_parse_options(4, argv, 1, &diff, &error) == 0);
+    CHECK(diff.revision_count == 1 && diff.config_path != NULL);
+    CHECK_STREQ(diff.config_path, "diff-two.cfg");
+    pg_diff_options_free(&diff);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"diff";
+    argv[1] = (char *)"--";
+    argv[2] = (char *)"--config";
+    argv[3] = (char *)"path.cfg";
+    CHECK(pg_diff_parse_options(4, argv, 1, &diff, &error) == 0);
+    CHECK(diff.config_path == NULL && diff.pathspec_count == 2);
+    CHECK_STREQ(diff.pathspecs[0], "--config");
+    pg_diff_options_free(&diff);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"diff";
+    argv[1] = (char *)"--config";
+    CHECK(pg_diff_parse_options(2, argv, 1, &diff, &error) == -1);
+    CHECK(error != NULL && strstr(error, "--config") != NULL);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"diff";
+    argv[1] = (char *)"--config=";
+    CHECK(pg_diff_parse_options(2, argv, 1, &diff, &error) == -1);
+    CHECK(error != NULL && strstr(error, "--config") != NULL);
+    free(error);
+}
+
 int main(void)
 {
     setlocale(LC_ALL, "");
@@ -3102,7 +3363,9 @@ int main(void)
     test_config_path();
     test_config_parser();
     test_config_loader();
+    test_config_explicit_loader();
     test_config_precedence();
+    test_config_option_parsing();
 
     if (failures != 0) {
         fprintf(stderr, "%d of %d checks FAILED\n", failures, checks);
