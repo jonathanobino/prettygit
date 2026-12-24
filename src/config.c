@@ -523,7 +523,9 @@ static int config_load_file_internal(PgConfig *config, const char *path,
         }
         return 0;
     }
-    fd = open(path, O_RDONLY);
+    /* O_NONBLOCK keeps a FIFO without a writer from blocking open();
+     * regular files ignore it and fstat then rejects non-regular files. */
+    fd = open(path, O_RDONLY | O_NONBLOCK);
     if (fd < 0) {
         if (!explicit_mode && errno == ENOENT) {
             return 0;

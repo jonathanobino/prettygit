@@ -3180,6 +3180,41 @@ static void test_config_explicit_loader(void)
             rmdir(temp_dir);
         }
     }
+
+    /* A FIFO must not block open(): explicit fails, default warns. */
+    {
+        char fifo_dir_template[] = "/tmp/pg-config-fifo-XXXXXX";
+        char fifo_path[64];
+
+        temp_dir = mkdtemp(fifo_dir_template);
+        CHECK(temp_dir != NULL);
+        if (temp_dir) {
+            snprintf(fifo_path, sizeof(fifo_path), "%s/config", temp_dir);
+            CHECK(mkfifo(fifo_path, 0600) == 0);
+
+            pg_config_init(&config);
+            CHECK(pg_config_load_explicit(&config, fifo_path, &error) == -1);
+            CHECK(error != NULL &&
+                  strstr(error, "not a regular file") != NULL &&
+                  strstr(error, fifo_path) != NULL);
+            CHECK(config.warning == NULL && config.group_by_day == 1 &&
+                  config.graph_set == 0 && config.watch_set == 0);
+            free(error);
+            error = NULL;
+            pg_config_free(&config);
+
+            pg_config_init(&config);
+            pg_config_load_file(&config, fifo_path);
+            CHECK(config.warning != NULL &&
+                  strstr(config.warning, "not a regular file") != NULL &&
+                  strstr(config.warning, fifo_path) != NULL);
+            CHECK(config.group_by_day == 1 && config.graph_set == 0);
+            pg_config_free(&config);
+
+            unlink(fifo_path);
+            rmdir(temp_dir);
+        }
+    }
 }
 
 static void test_config_option_parsing(void)

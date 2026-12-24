@@ -3951,6 +3951,71 @@ def test_config_explicit(root):
     finally:
         session.close()
 
+    # status/show parse errors for missing or empty --config values.
+    for args in (["status", "--config"], ["status", "--config="],
+                 ["show", "--config"], ["show", "--config="]):
+        result = plain_run(args, repo, env_extra=env)
+        check(result.returncode == 2 and result.stdout == b"" and
+              b"--config" in result.stderr and
+              b"non-empty file path" in result.stderr,
+              "%s is a parse error with no TUI" % " ".join(args))
+
+    # Repeated --config is last-wins; the earlier missing path is never read.
+    write_explicit("[general]\nwatch = false\n")
+    session = PtySession(
+        ["status", "--config", missing, "--config", explicit], repo,
+        env_extra=env)
+    try:
+        check(session.read_until("Branch main"),
+              "status last --config wins over earlier missing path")
+        rc = session.quit()
+        check(rc == 0, "status last-wins config session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(
+        ["show", "HEAD", "--config", missing, "--config", explicit], repo,
+        cols=100, lines=24, env_extra=env)
+    try:
+        check(session.read_until("add src/code.txt"),
+              "show last --config wins over earlier missing path")
+        rc = session.quit()
+        check(rc == 0, "show last-wins config session exits cleanly")
+    finally:
+        session.close()
+
+    # show --config FILE without a revision defaults to HEAD (the CLI has
+    # no "revision required" error; without a tty it fails before the UI).
+    result = plain_run(["show", "--config", explicit], repo, env_extra=env)
+    check(result.returncode != 0 and result.stdout == b"" and
+          b"requires an interactive terminal" in result.stderr,
+          "show --config without revision fails cleanly without a tty")
+    session = PtySession(["show", "--config", explicit], repo,
+                         cols=100, lines=24, env_extra=env)
+    try:
+        check(session.read_until("add src/code.txt"),
+              "show --config without revision opens HEAD inspector")
+        rc = session.quit()
+        check(rc == 0, "show default-HEAD config session exits cleanly")
+    finally:
+        session.close()
+
+    # Shorthand invocation with a leading --config option.
+    write_explicit("[log]\ngraph = true\ngroup_by_day = false\n")
+    session = PtySession(["--config", explicit], repo, env_extra=env)
+    try:
+        check(session.read_until("add src/code.txt"),
+              "shorthand --config log loads")
+        session.drain(0.6)
+        check(b"*" in session.output or "\u25cf".encode() in session.output,
+              "shorthand --config applies graph=true")
+        check(DATE_RE.search(session.output) is None,
+              "shorthand --config applies group_by_day=false")
+        rc = session.quit()
+        check(rc == 0, "shorthand --config session exits cleanly")
+    finally:
+        session.close()
+
 
 def main():
     if not os.path.exists(BIN):

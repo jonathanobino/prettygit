@@ -4,6 +4,23 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## Unreleased
+
+- Add persistent configuration read once at startup from an INI file at
+  `$XDG_CONFIG_HOME/prettygit/config` (or
+  `~/.config/prettygit/config`), with `[general]`, `[log]` and `[diff]`
+  sections and documented precedence below command-line options.
+- Add `--config FILE` / `--config=FILE` to read an exact config file
+  instead of the default path; an unreadable explicit file fails
+  immediately before the TUI, while malformed content warns in-app.
+- Add complementary CLI flags `--no-graph`, `--no-watch` (log, status,
+  diff), `--highlight` and `--untracked`.
+- In `show`, `--help` now takes precedence over `--watch` rejection and
+  revision-count errors in the same invocation (intentional: help wins
+  and exits 0).
+- Never block on non-regular explicit config files (for example FIFOs)
+  and report them as startup errors instead of hanging.
+
 ## v1.2.2 — Untracked files in unstaged diffs
 
 - Include untracked, non-ignored files as additions in the unstaged
