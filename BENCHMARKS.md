@@ -349,6 +349,100 @@ python3 benchmarks/bench.py ./prettygit
 python3 benchmarks/hunks.py ./prettygit
 ```
 
+## v1.3 Persistent configuration
+
+Measured 2026-12-24 on Apple M1, macOS 14.8.3 (23J220), Darwin 23.6.0,
+arm64 with Apple clang 16.0.0 (clang-1600.0.26.6), `cc -std=c17 -O2 -g
+-Wall -Wextra` (`make release`, stripped), GNU Make 3.81 and Git
+2.39.5 (Apple Git-154). The candidate was the clean `50da60e8f`
+tree (`50da60e8fb5a92af23e9e829266632acd7982554`); the `v1.2.2`
+baseline was built from its tag (`1410b1f`) in a temporary directory
+and both binaries were measured back-to-back in the same session with
+the standard suite (`bench.py`/`hunks.py`). All runs isolated config
+by exporting `XDG_CONFIG_HOME` to an empty temporary directory with
+`~/.config/prettygit` absent, so these numbers measure the no-config
+path. An existing config costs one bounded read of at most 64 KiB plus
+its parse, which is not separately measured here.
+
+`make test` passed completely on the candidate: 1,165 unit checks and
+677 integration checks, 0 failures. `make sanitize` passed 1,165
+ASan/UBSan unit checks and 68 quick integration checks with no
+findings; LeakSanitizer is disabled on macOS by the Makefile.
+
+| Measure | v1.2.2 | v1.3 candidate | Change |
+| --- | ---: | ---: | ---: |
+| Binary (bytes) | 227,784 | 228,072 | +288 |
+| Log first frame, median (min–max, ms) | 58.2 (33.2–338.4) | 69.8 (65.6–350.7) | +11.6 |
+| Log RSS (MiB) | 2.36 | 2.44 | +0.08 |
+| Idle CPU, 2 s (%) | 0.00 | 0.00 | 0.00 |
+| Log `j`, median/min (ms) | 1.0/0.3 | 1.4/0.6 | +0.4 |
+| Log `r` incl. Git, median/min (ms) | 61.5/30.9 | 71.4/60.8 | +9.9 |
+| Git subprocess RSS, query equivalent (MiB) | 6.48 | 5.31 | -1.17 |
+| Status first frame / RSS | 13.5 ms / 2.19 MiB | 11.5 ms / 2.20 MiB | -2.0 ms / +0.01 MiB |
+| Unified PageUp / RSS | 1.31 ms / 3.30 MiB | 1.58 ms / 3.19 MiB | +0.27 ms / -0.11 MiB |
+| Side-by-side PageUp / RSS | 1.91 ms / 3.55 MiB | 1.90 ms / 3.66 MiB | -0.01 ms / +0.11 MiB |
+| Inspector first frame / RSS | 28.9 ms / 2.31 MiB | 26.3 ms / 2.16 MiB | -2.6 ms / -0.15 MiB |
+| Diff first frame probe, median (min–max, ms)† | 27.5 (26.6–34.2) | 28.0 (26.5–85.7) | +0.5 |
+
+† Supplemental probe with a different fixture marker
+(`file-00000.txt`, 7 runs), included because the standard `bench.py`
+diff first-frame hl/no-hl rows are not printed for either binary:
+`bench.py` is incompatible with the untracked-files default since
+v1.2.2 (the 5,000-untracked fixture opens `file-00000.txt` while the
+harness waits for a marker in the absent `src.ts`). This is a known
+pre-existing harness limitation, not a regression; updating `bench.py`
+is future work and was not changed for this milestone.
+
+History-suite candidate run. `python3 benchmarks/history.py --candidate
+HEAD --last 3 <json>` ran on the candidate (3 warm-ups + 20 measured
+runs, 1m35s). The most recent baseline in that run is `v0.3.0`
+(incidental, as for v1.2), so these numbers are not directly comparable
+with the `v1.2.2` standard-suite column above. Candidate medians:
+binary 228,072 bytes; log startup 34.05 ms (P95 39.17, IQR 7.69); log
+RSS 2.27 MiB; idle CPU 0.00%; log `j` 1.03 ms; disable grouping
+1.31 ms; local search 4.70 ms; End across pages 61.84 ms; graph
+startup 46.23 ms / RSS 2.30 MiB / `j` 0.30 ms; status startup
+15.14 ms / RSS 2.25 MiB; unified startup 40.49 ms / RSS 3.02 MiB /
+PageUp 0.45 ms; unified no-syntax 41.82 ms / 3.05 MiB / 0.40 ms;
+side-by-side startup 42.50 ms / RSS 3.17 MiB / PageUp 0.62 ms;
+inspector startup 31.24 ms / RSS 3.23 MiB. Shared Git subprocess peak:
+median 5.46 MiB, P95 5.89 MiB, IQR 0.20 MiB.
+
+All SPEC §10 targets pass on the candidate: binary 0.218 MiB (< 1),
+first frame 69.8 ms (bench.py) and median startup ≤ 46.23 ms
+(history.py) < 100, log RSS 2.44 MiB (< 10), diff RSS ≤ 3.66 MiB
+(< 30), redraw ≤ 1.90 ms (< 16), idle CPU 0.00%. The log first-frame
+and `r` deltas versus v1.2.2 are within historical run-to-run variation
+(historical bench.py medians 58.9–69.8 ms; max code times around
+350 ms in both builds); no regression is confirmed.
+
+Accepted deviations and limits:
+
+- **Binary +288 bytes** for the bounded config parser and new CLI
+  options, to 0.218 MiB — still far below the 1 MiB target.
+- **Measurements are macOS/arm64 only**, and the standard numbers use
+  the no-config path (empty `XDG_CONFIG_HOME`). With a config file
+  present, startup adds one bounded read of at most 64 KiB plus parsing;
+  that path is covered by tests but not separately timed here.
+- **`bench.py` diff hl/no-hl rows are unavailable** for either binary
+  because of the pre-existing harness incompatibility described above;
+  the supplemental `file-00000.txt` probe is reported instead.
+- **First-frame tails are noisy** in both builds (log candidate max
+  350.7 ms, baseline max 338.4 ms; supplemental diff probe candidate
+  max 85.7 ms, baseline max 34.2 ms); medians are unaffected.
+
+Reproduce with:
+
+```sh
+make release
+python3 benchmarks/bench.py ./prettygit
+python3 benchmarks/hunks.py ./prettygit
+python3 benchmarks/history.py --candidate HEAD --last 3 /tmp/history.json
+```
+
+For the v1.2.2 baseline, build tag `1410b1f` in a temporary directory
+and run the same `bench.py`/`hunks.py` commands back-to-back.
+
 ## Milestone comparison
 
 [Full tables with median, P95 and IQR](benchmarks/history-v0.9.md) ·

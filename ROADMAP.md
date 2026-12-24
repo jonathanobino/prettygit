@@ -182,13 +182,15 @@ Acceptance criteria:
 
 Let users set startup defaults in a config file instead of repeating command-line options on every run.
 
+Released in v1.3.0.
+
 Acceptance criteria:
-- [ ] Read the config from `$XDG_CONFIG_HOME/prettygit/config` when `XDG_CONFIG_HOME` is set, following the XDG rules (ignore empty or relative values), otherwise from `~/.config/prettygit/config`. A missing file simply means the built-in defaults.
-- [ ] Decide and document the file format (ini, TOML or JSON), weighing compatibility, readability and lightness. Keep the parser small, bounded and within the approved stack, with no new runtime dependency without explicit approval.
-- [ ] Read the config only once at startup, with no polling or file watching during the session. Command-line options take precedence over the config file, which takes precedence over built-in defaults; document the precedence for every key.
-- [ ] Cover the existing startup preferences (such as theme, watch mode, day grouping, graph and syntax highlighting); decide the exact initial key set during implementation. A malformed file or value must be reported clearly and fall back to defaults for the affected keys, without crashing or silently applying wrong values.
-- [ ] Never write the config automatically: preferences changed with in-app toggles during a session are not persisted, and `.gitconfig` is never modified. PrettyGit treats the file as read-only input.
-- [ ] Document the format, an example config and every key in the README and help. Test `XDG_CONFIG_HOME` set, unset, empty and relative, a missing file, malformed content, command-line-over-config precedence, edits during a session being ignored, and that no config file or `.gitconfig` is created or modified.
+- [x] Read the config from `$XDG_CONFIG_HOME/prettygit/config` when `XDG_CONFIG_HOME` is set, following the XDG rules (ignore empty or relative values), otherwise from `~/.config/prettygit/config`. A missing file simply means the built-in defaults.
+- [x] Decide and document the file format (ini, TOML or JSON), weighing compatibility, readability and lightness. Keep the parser small, bounded and within the approved stack, with no new runtime dependency without explicit approval.
+- [x] Read the config only once at startup, with no polling or file watching during the session. Command-line options take precedence over the config file, which takes precedence over built-in defaults; document the precedence for every key.
+- [x] Cover the existing startup preferences (such as theme, watch mode, day grouping, graph and syntax highlighting); decide the exact initial key set during implementation. A malformed file or value must be reported clearly and fall back to defaults for the affected keys, without crashing or silently applying wrong values.
+- [x] Never write the config automatically: preferences changed with in-app toggles during a session are not persisted, and `.gitconfig` is never modified. PrettyGit treats the file as read-only input.
+- [x] Document the format, an example config and every key in the README and help. Test `XDG_CONFIG_HOME` set, unset, empty and relative, a missing file, malformed content, command-line-over-config precedence, edits during a session being ignored, and that no config file or `.gitconfig` is created or modified.
 
 ## v1.4 — Auto updater
 
