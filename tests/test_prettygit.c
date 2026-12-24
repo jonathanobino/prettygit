@@ -2851,6 +2851,7 @@ static void test_config_loader(void)
     }
 
     /* An oversize file warns and applies no values. */
+    strcpy(temp_template, "/tmp/pg-config-XXXXXX");
     fd = mkstemp(temp_template);
     CHECK(fd >= 0);
     if (fd >= 0) {
@@ -2893,6 +2894,7 @@ static void test_config_loader(void)
     }
 
     /* ENOTDIR is reported, unlike a missing file. */
+    strcpy(temp_template, "/tmp/pg-config-XXXXXX");
     fd = mkstemp(temp_template);
     CHECK(fd >= 0);
     if (fd >= 0) {
