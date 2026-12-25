@@ -2843,6 +2843,21 @@ def test_diff_tree_refresh_viewport(root):
     git(repo, "add", "-N", ".")
 
     session = PtySession(["diff"], repo, cols=100, lines=8)
+
+    def repaint_scrolled_list():
+        # Toggling the sidebar off and on makes ncurses repaint every file
+        # row instead of only changed cells. Ignore the hidden-sidebar frame:
+        # its header deliberately shows the selected file path, not the
+        # scrolled viewport redrawn when the sidebar returns.
+        session.output = b""
+        session.send("t")
+        session.read_until("1/12", plain=True)
+        session.drain(0.2)
+        session.output = b""
+        session.send("t")
+        session.drain(0.6)
+        return without_styles(session.output)
+
     try:
         check(session.read_until("Files (12)"), "refresh-viewport diff loads")
         check(session.read_until("line 00", plain=True),
@@ -2852,10 +2867,7 @@ def test_diff_tree_refresh_viewport(root):
         for _ in range(6):
             session.send("\x1b[<65;10;5M")  # wheel down over the file pane
         session.drain(0.6)
-        session.output = b""
-        session.send("tt")  # full repaint of the scrolled rows
-        session.drain(0.6)
-        plain = without_styles(session.output)
+        plain = repaint_scrolled_list()
         check(b"file00.txt" not in plain and b"file11.txt" in plain,
               "wheel scrolling moves the selected first row offscreen")
         session.output = b""
@@ -2865,10 +2877,7 @@ def test_diff_tree_refresh_viewport(root):
         session.drain(0.4)
         check(session.read_until("line 00", plain=True),
               "refreshed patch reloads without scrolling the list")
-        session.output = b""
-        session.send("tt")  # full repaint after refresh
-        session.drain(0.6)
-        plain = without_styles(session.output)
+        plain = repaint_scrolled_list()
         check(b"file00.txt" not in plain and b"file11.txt" in plain,
               "refresh keeps the scrolled viewport instead of snapping to selection")
         rc = session.quit()
