@@ -1132,31 +1132,67 @@ int pg_watch_path_matches_prefix(const char *path, const char *prefix)
     return pg_watch_path_within(path, prefix, NULL);
 }
 
+static int slice_equals_prefix(const char *path, size_t len,
+                               const char *prefix)
+{
+    size_t prefix_len = effective_length(prefix);
+
+    return prefix_len == len && memcmp(prefix, path, len) == 0;
+}
+
+/* Exact ancestor check at component boundaries. Unlike a single binary search
+ * for the lexicographic predecessor, neighboring prefixes such as
+ * "/repo/out-old" can sort between "/repo/out" and "/repo/out/x" because
+ * '-' sorts before '/'. Walk the path's component boundaries instead and
+ * look each ancestor up exactly. */
 int pg_watch_path_in_prefixes(const char *const *sorted_prefixes,
                               size_t count, const char *path)
 {
-    size_t low = 0;
-    size_t high = count;
+    size_t cut;
 
     if (!sorted_prefixes || count == 0 || !path || path[0] != '/') {
         return 0;
     }
-    /* Find the first prefix greater than path; its predecessor is the only
-     * possible containing prefix for prefix-free normalized directories. */
-    while (low < high) {
-        size_t middle = low + (high - low) / 2;
-        const char *prefix = sorted_prefixes[middle];
+    cut = effective_length(path);
+    while (cut > 0) {
+        size_t low = 0;
+        size_t high = count;
 
-        if (strcmp(prefix, path) <= 0) {
-            low = middle + 1;
-        } else {
-            high = middle;
+        while (low < high) {
+            size_t middle = low + (high - low) / 2;
+            const char *prefix = sorted_prefixes[middle];
+            size_t prefix_len = effective_length(prefix);
+            size_t common = cut < prefix_len ? cut : prefix_len;
+            int cmp = memcmp(path, prefix, common);
+
+            if (cmp == 0) {
+                cmp = cut < prefix_len ? -1 : (cut > prefix_len ? 1 : 0);
+            }
+            if (cmp == 0) {
+                if (slice_equals_prefix(path, cut, prefix)) {
+                    return 1;
+                }
+                break;
+            }
+            if (cmp < 0) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        if (cut == 1) {
+            break;
+        }
+        {
+            size_t slash = cut;
+
+            while (slash > 0 && path[slash - 1] != '/') {
+                slash--;
+            }
+            cut = slash <= 1 ? 1 : slash - 1;
         }
     }
-    if (low == 0) {
-        return 0;
-    }
-    return pg_watch_path_matches_prefix(path, sorted_prefixes[low - 1]);
+    return 0;
 }
 
 static int basename_is_gitignore(const char *path)

@@ -139,28 +139,12 @@ static int draw_diff_text(const App *app, int y, int x, int budget,
     return cur_x;
 }
 
-static int number_width(long long value)
-{
-    long long v = value;
-    int width = 1;
-
-    if (v < 0) {
-        v = -v;
-        width++;
-    }
-    while (v >= 10) {
-        v /= 10;
-        width++;
-    }
-    return width;
-}
-
 /* Gutter fields are formatted into a 32-byte buffer with "%*lld"; a long long
  * has at most 20 digits, so cap the widths there and keep every snprintf and
  * memset in bounds. */
 static int gutter_width(int width)
 {
-    return width > 20 ? 20 : width;
+    return pg_diff_gutter_width(width);
 }
 
 /* Advance the lexer over a line that is not being drawn. */
@@ -231,30 +215,20 @@ static void draw_missing_side(const PgTheme *theme, int y, int x, int width)
     }
 }
 
-static void draw_diff_unified(const App *app, int pane_x, int pane_w, int visible)
+static void draw_diff_unified(const App *app, int pane_x, int pane_w,
+                               int visible)
 {
     long long display = 0;
     int y = app->diff_top_offset;
     size_t i;
-    int old_width = 1;
-    int new_width = 1;
+    int old_width;
+    int new_width;
 
     if (!app->diff_patch_loaded) {
         return;
     }
-    for (i = 0; i < app->diff_patch.hunk_count; i++) {
-        const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
-        long long old_end = hunk->old_start + hunk->old_count;
-        long long new_end = hunk->new_start + hunk->new_count;
-        int ow = gutter_width(number_width(old_end > 0 ? old_end : 1));
-        int nw = gutter_width(number_width(new_end > 0 ? new_end : 1));
-        if (ow > old_width) {
-            old_width = ow;
-        }
-        if (nw > new_width) {
-            new_width = nw;
-        }
-    }
+    old_width = app->diff_patch.unified_old_width;
+    new_width = app->diff_patch.unified_new_width;
     for (i = 0; i < app->diff_patch.header_count && y < visible; i++) {
         if (is_standard_diff_header(app->diff_patch.header_lines[i])) {
             continue;
@@ -269,18 +243,33 @@ static void draw_diff_unified(const App *app, int pane_x, int pane_w, int visibl
     if (app->diff_patch.hunk_count == 0 && app->diff_patch.line_count > 0) {
         /* Untracked preview: lines without hunks, drawn as context. */
         PgLexState preview_state;
-        if (new_width < number_width(
+        size_t start = 0;
+        if (new_width < pg_diff_number_width(
                             app->diff_patch
                                 .lines[app->diff_patch.line_count - 1]
                                 .new_no)) {
-            new_width = gutter_width(number_width(
+            new_width = gutter_width(pg_diff_number_width(
                 app->diff_patch.lines[app->diff_patch.line_count - 1]
                     .new_no));
         }
+        if (app->diff_scroll > display) {
+            long long skip = app->diff_scroll - display;
+
+            start = skip >= (long long)app->diff_patch.line_count
+                        ? app->diff_patch.line_count : (size_t)skip;
+        }
         pg_highlight_init_state(&preview_state);
-        for (i = 0; i < app->diff_patch.line_count && y < visible; i++) {
+        if (start > 0 && app->diff_highlight &&
+            app->diff_lang != PG_LANG_PLAIN) {
+            pg_diff_unified_state_at(&app->diff_patch, 0,
+                                     app->diff_patch.line_count, start,
+                                     app->diff_lang, &preview_state);
+        }
+        display += (long long)start;
+        for (i = start; i < app->diff_patch.line_count && y < visible; i++) {
             const PgDiffLine *line = &app->diff_patch.lines[i];
             PgLexState before = preview_state;
+
             lex_advance_discard(app, line->text, &preview_state);
             if (display >= app->diff_scroll && y < visible) {
                 char old_field[32];
@@ -306,94 +295,144 @@ static void draw_diff_unified(const App *app, int pane_x, int pane_w, int visibl
             display++;
         }
     }
-    for (i = 0; i < app->diff_patch.hunk_count && y < visible; i++) {
-        const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
-        PgLexState state;
-        size_t j;
-        long long hunk_end_display =
-            display + 1 + (long long)hunk->line_count;
+    if (app->diff_patch.hunk_count > 0) {
+        long long hunk_base = display;
+        size_t hunk_start = 0;
 
-        if (display >= app->diff_scroll && y < visible) {
-            draw_hunk_header(&app->theme, y, pane_x, pane_w, hunk->header);
-            y++;
-        }
-        display++;
-        pg_highlight_init_state(&state);
-        if (hunk_end_display <= app->diff_scroll) {
-            display += (long long)hunk->line_count;
-            continue;
-        }
-        for (j = 0; j < hunk->line_count && y < visible; j++) {
-            const PgDiffLine *line =
-                &app->diff_patch.lines[hunk->first_line + j];
-            int in_view = display >= app->diff_scroll && y < visible;
-            PgLexState before = state;
+        if (app->diff_patch.layout_ready) {
+            size_t low = 0;
+            size_t high = app->diff_patch.hunk_count;
 
-            lex_advance_discard(app, line->text, &state);
-            if (in_view) {
-                char old_field[32];
-                char new_field[32];
-                char sign_text[2];
-                attr_t plain = 0;
-                attr_t text_plain = 0;
-                int bg = PG_DIFF_BG_NORMAL;
-                int x = pane_x;
-                int prefix;
-                int text_budget;
+            while (low < high) {
+                size_t middle = low + (high - low) / 2;
+                const PgDiffHunk *hunk = &app->diff_patch.hunks[middle];
+                long long end = hunk_base + hunk->unified_offset + 1 +
+                                (long long)hunk->line_count;
 
-                if (line->kind == '+') {
-                    plain = change_attr(&app->theme, 1);
-                } else if (line->kind == '-') {
-                    plain = change_attr(&app->theme, 0);
-                } else if (line->kind == '\\') {
-                    plain = (attr_t)A_DIM;
-                }
-                bg = diff_bg_for_kind(line->kind);
-                text_plain = diff_bg_plain_attr(&app->theme, bg, plain);
-                if (bg != PG_DIFF_BG_NORMAL) {
-                    fill_span(y, pane_x, pane_w, text_plain);
-                }
-                /* Gutter/sign below use `plain` (semantic fg on the
-                 * default background); text uses the tinted pair. */
-                if (line->old_no > 0) {
-                    snprintf(old_field, sizeof(old_field), "%*lld", old_width,
-                             line->old_no);
+                if (end <= app->diff_scroll) {
+                    low = middle + 1;
                 } else {
-                    memset(old_field, ' ', (size_t)old_width);
-                    old_field[old_width] = '\0';
+                    high = middle;
                 }
-                if (line->new_no > 0) {
-                    snprintf(new_field, sizeof(new_field), "%*lld", new_width,
-                             line->new_no);
-                } else {
-                    memset(new_field, ' ', (size_t)new_width);
-                    new_field[new_width] = '\0';
-                }
-                sign_text[0] = line->kind == ' ' ? ' ' : line->kind;
-                sign_text[1] = '\0';
-                prefix = old_width + 1 + new_width + 1 + 1;
-                text_budget = pane_w - prefix;
-                if (text_budget < 0) {
-                    text_budget = 0;
-                }
-                attr_t numbers = line->kind == ' ' ? A_DIM : plain;
-                x = draw_segment(y, x, pane_w - (x - pane_x), old_field,
-                                 numbers);
-                x = draw_segment(y, x, pane_w - (x - pane_x), " ", plain);
-                x = draw_segment(y, x, pane_w - (x - pane_x), new_field,
-                                 numbers);
-                x = draw_segment(y, x, pane_w - (x - pane_x), " ", plain);
-                x = draw_segment(y, x, pane_w - (x - pane_x), sign_text,
-                                 plain);
-                if (text_budget > 1) {
-                    x++;
-                    text_budget--;
-                }
-                draw_diff_text(app, y, x, text_budget, hunk, line, before,
-                               text_plain, bg);
+            }
+            hunk_start = low;
+            display = hunk_start < app->diff_patch.hunk_count
+                          ? hunk_base
+                                + app->diff_patch.hunks[hunk_start]
+                                      .unified_offset
+                          : hunk_base + app->diff_patch.unified_rows;
+        }
+        for (i = hunk_start; i < app->diff_patch.hunk_count && y < visible;
+             i++) {
+            const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
+            PgLexState state;
+            size_t j;
+            size_t skip_j = 0;
+            long long hunk_end_display =
+                display + 1 + (long long)hunk->line_count;
+            long long line_start_display = display + 1;
+
+            if (display >= app->diff_scroll && y < visible) {
+                draw_hunk_header(&app->theme, y, pane_x, pane_w,
+                                 hunk->header);
                 y++;
             }
             display++;
+            if (hunk_end_display <= app->diff_scroll) {
+                display += (long long)hunk->line_count;
+                continue;
+            }
+            if (app->diff_patch.layout_ready &&
+                app->diff_scroll > line_start_display) {
+                long long skip = app->diff_scroll - line_start_display;
+
+                if (skip > (long long)hunk->line_count) {
+                    skip = (long long)hunk->line_count;
+                }
+                skip_j = (size_t)skip;
+            }
+            pg_highlight_init_state(&state);
+            if (skip_j > 0 && app->diff_highlight &&
+                app->diff_lang != PG_LANG_PLAIN) {
+                pg_diff_unified_state_at(&app->diff_patch,
+                                         hunk->first_line,
+                                         hunk->line_count,
+                                         hunk->first_line + skip_j,
+                                         app->diff_lang, &state);
+            }
+            display += (long long)skip_j;
+            for (j = skip_j; j < hunk->line_count && y < visible; j++) {
+                const PgDiffLine *line =
+                    &app->diff_patch.lines[hunk->first_line + j];
+                int in_view = display >= app->diff_scroll && y < visible;
+                PgLexState before = state;
+
+                lex_advance_discard(app, line->text, &state);
+                if (in_view) {
+                    char old_field[32];
+                    char new_field[32];
+                    char sign_text[2];
+                    attr_t plain = 0;
+                    attr_t text_plain = 0;
+                    int bg = PG_DIFF_BG_NORMAL;
+                    int x = pane_x;
+                    int prefix;
+                    int text_budget;
+
+                    if (line->kind == '+') {
+                        plain = change_attr(&app->theme, 1);
+                    } else if (line->kind == '-') {
+                        plain = change_attr(&app->theme, 0);
+                    } else if (line->kind == '\\') {
+                        plain = (attr_t)A_DIM;
+                    }
+                    bg = diff_bg_for_kind(line->kind);
+                    text_plain = diff_bg_plain_attr(&app->theme, bg, plain);
+                    if (bg != PG_DIFF_BG_NORMAL) {
+                        fill_span(y, pane_x, pane_w, text_plain);
+                    }
+                    /* Gutter/sign below use `plain` (semantic fg on the
+                     * default background); text uses the tinted pair. */
+                    if (line->old_no > 0) {
+                        snprintf(old_field, sizeof(old_field), "%*lld",
+                                 old_width, line->old_no);
+                    } else {
+                        memset(old_field, ' ', (size_t)old_width);
+                        old_field[old_width] = '\0';
+                    }
+                    if (line->new_no > 0) {
+                        snprintf(new_field, sizeof(new_field), "%*lld",
+                                 new_width, line->new_no);
+                    } else {
+                        memset(new_field, ' ', (size_t)new_width);
+                        new_field[new_width] = '\0';
+                    }
+                    sign_text[0] = line->kind == ' ' ? ' ' : line->kind;
+                    sign_text[1] = '\0';
+                    prefix = old_width + 1 + new_width + 1 + 1;
+                    text_budget = pane_w - prefix;
+                    if (text_budget < 0) {
+                        text_budget = 0;
+                    }
+                    attr_t numbers = line->kind == ' ' ? A_DIM : plain;
+                    x = draw_segment(y, x, pane_w - (x - pane_x), old_field,
+                                     numbers);
+                    x = draw_segment(y, x, pane_w - (x - pane_x), " ", plain);
+                    x = draw_segment(y, x, pane_w - (x - pane_x), new_field,
+                                     numbers);
+                    x = draw_segment(y, x, pane_w - (x - pane_x), " ", plain);
+                    x = draw_segment(y, x, pane_w - (x - pane_x), sign_text,
+                                     plain);
+                    if (text_budget > 1) {
+                        x++;
+                        text_budget--;
+                    }
+                    draw_diff_text(app, y, x, text_budget, hunk, line, before,
+                                   text_plain, bg);
+                    y++;
+                }
+                display++;
+            }
         }
     }
     if (app->diff_patch.binary && app->diff_patch.line_count == 0) {
@@ -473,7 +512,7 @@ static void draw_diff_sbs(const App *app, int pane_x, int pane_w, int visible)
     int left_w;
     int right_x;
     int right_w;
-    int num_width = 1;
+    int num_width;
 
     if (!app->diff_patch_loaded || pane_w < 2) {
         return;
@@ -481,15 +520,22 @@ static void draw_diff_sbs(const App *app, int pane_x, int pane_w, int visible)
     left_w = (pane_w - 1) / 2;
     right_x = pane_x + left_w + 1;
     right_w = pane_w - left_w - 1;
-    for (i = 0; i < app->diff_patch.hunk_count; i++) {
-        const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
-        int ow = gutter_width(number_width(hunk->old_start + hunk->old_count));
-        int nw = gutter_width(number_width(hunk->new_start + hunk->new_count));
-        if (ow > num_width) {
-            num_width = ow;
-        }
-        if (nw > num_width) {
-            num_width = nw;
+    if (app->diff_patch.layout_ready) {
+        num_width = app->diff_patch.sbs_num_width;
+    } else {
+        num_width = 1;
+        for (i = 0; i < app->diff_patch.hunk_count; i++) {
+            const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
+            int ow = gutter_width(pg_diff_number_width(hunk->old_start +
+                                                       hunk->old_count));
+            int nw = gutter_width(pg_diff_number_width(hunk->new_start +
+                                                       hunk->new_count));
+            if (ow > num_width) {
+                num_width = ow;
+            }
+            if (nw > num_width) {
+                num_width = nw;
+            }
         }
     }
     for (i = 0; i < app->diff_patch.header_count && y < visible; i++) {
@@ -503,100 +549,152 @@ static void draw_diff_sbs(const App *app, int pane_x, int pane_w, int visible)
         }
         display++;
     }
-    for (i = 0; i < app->diff_patch.hunk_count && y < visible; i++) {
-        const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
-        PgLexState old_state;
-        PgLexState new_state;
-        size_t idx = hunk->first_line;
-        size_t end = hunk->first_line + hunk->line_count;
-        long long hunk_rows = (long long)pg_diff_sbs_rows(&app->diff_patch, hunk);
-        PgDiffLayout layout = {0};
-        int old_end = -1;
-        int new_end = -1;
+    {
+        long long hunk_base = display;
+        size_t hunk_start = 0;
 
-        pg_highlight_init_state(&old_state);
-        pg_highlight_init_state(&new_state);
-        if (display >= app->diff_scroll && y < visible) {
-            draw_hunk_header(&app->theme, y++, pane_x, pane_w, hunk->header);
+        if (app->diff_patch.layout_ready) {
+            size_t low = 0;
+            size_t high = app->diff_patch.hunk_count;
+
+            while (low < high) {
+                size_t middle = low + (high - low) / 2;
+                const PgDiffHunk *hunk = &app->diff_patch.hunks[middle];
+                long long end = hunk_base + hunk->sbs_offset + 1 +
+                                (long long)hunk->sbs_rows;
+
+                if (end <= app->diff_scroll) {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            hunk_start = low;
+            display = hunk_start < app->diff_patch.hunk_count
+                          ? hunk_base +
+                                app->diff_patch.hunks[hunk_start].sbs_offset
+                          : hunk_base + app->diff_patch.sbs_rows;
         }
-        display++;
-        if (display + hunk_rows <= app->diff_scroll) {
+        for (i = hunk_start; i < app->diff_patch.hunk_count && y < visible;
+             i++) {
+            const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
+            PgLexState old_state;
+            PgLexState new_state;
+            size_t idx;
+            size_t end = hunk->first_line + hunk->line_count;
+            long long hunk_rows = app->diff_patch.layout_ready
+                                      ? (long long)hunk->sbs_rows
+                                      : (long long)pg_diff_sbs_rows(
+                                            &app->diff_patch, hunk);
+            PgDiffLayout layout;
+            int old_end = -1;
+            int new_end = -1;
+
+            if (display >= app->diff_scroll && y < visible) {
+                draw_hunk_header(&app->theme, y++, pane_x, pane_w,
+                                 hunk->header);
+            }
+            display++;
+            if (display + hunk_rows <= app->diff_scroll) {
+                display += hunk_rows;
+                continue;
+            }
+            idx = hunk->first_line;
+            if (app->diff_scroll > display) {
+                pg_diff_sbs_state_for_row(&app->diff_patch, hunk,
+                                          app->diff_scroll - display, &idx,
+                                          &layout, &old_state, &new_state);
+            } else {
+                memset(&layout, 0, sizeof(layout));
+                pg_highlight_init_state(&old_state);
+                pg_highlight_init_state(&new_state);
+            }
+            for (; idx < end; idx++) {
+                const PgDiffLine *line = &app->diff_patch.lines[idx];
+                char kind = line->kind;
+                size_t row = pg_diff_layout_step(&layout, kind);
+                int screen_y = app->diff_top_offset +
+                               (int)(display + (long long)row -
+                                     app->diff_scroll);
+                int in_view =
+                    screen_y >= app->diff_top_offset && screen_y < visible;
+                int bg = diff_bg_for_kind(kind);
+
+                /* A later addition can still align with a visible deletion. */
+                if (screen_y >= visible) {
+                    long long limit = app->diff_scroll + visible -
+                                      app->diff_top_offset;
+                    if (display + (long long)layout.old_next >= limit &&
+                        display + (long long)layout.new_next >= limit) {
+                        break;
+                    }
+                    continue;
+                }
+                if (kind == PG_DIFF_LINE_MARKER) {
+                    if (in_view && old_end >= pane_x) {
+                        draw_search_segment(screen_y, old_end,
+                                            pane_x + left_w - old_end,
+                                            line->text, A_DIM,
+                                            app->confirmed_query,
+                                            current_match(app, 1, idx));
+                    }
+                    if (in_view && new_end >= right_x) {
+                        draw_search_segment(screen_y, new_end,
+                                            right_x + right_w - new_end,
+                                            line->text, A_DIM,
+                                            app->confirmed_query,
+                                            current_match(app, 1, idx));
+                    }
+                    continue;
+                }
+                old_end = new_end = -1;
+                /* A later paired line paints over the placeholder. */
+                if (in_view && kind == '-' && row >= layout.new_next) {
+                    draw_missing_side(&app->theme, screen_y, right_x, right_w);
+                } else if (in_view && kind == '+' && row >= layout.old_next) {
+                    draw_missing_side(&app->theme, screen_y, pane_x, left_w);
+                }
+                if (kind != PG_DIFF_LINE_ADD) {
+                    PgLexState before = old_state;
+                    lex_advance_discard(app, line->text, &old_state);
+                    if (in_view) {
+                        attr_t plain =
+                            kind == '-' ? change_attr(&app->theme, 0) : 0;
+                        if (kind == '-') {
+                            fill_span(screen_y, pane_x, left_w,
+                                      diff_bg_plain_attr(&app->theme, bg,
+                                                         plain));
+                        }
+                        old_end = draw_sbs_side(app, screen_y, pane_x, left_w,
+                                                line->old_no, num_width, kind,
+                                                hunk, line, before, plain, bg);
+                    }
+                }
+                if (kind != PG_DIFF_LINE_DELETE) {
+                    PgLexState before = new_state;
+                    lex_advance_discard(app, line->text, &new_state);
+                    if (in_view) {
+                        attr_t plain =
+                            kind == '+' ? change_attr(&app->theme, 1) : 0;
+                        if (kind == '+') {
+                            fill_span(screen_y, right_x, right_w,
+                                      diff_bg_plain_attr(&app->theme, bg,
+                                                         plain));
+                        }
+                        new_end =
+                            draw_sbs_side(app, screen_y, right_x, right_w,
+                                          line->new_no, num_width, kind, hunk,
+                                          line, before, plain, bg);
+                    }
+                }
+                if (in_view) {
+                    draw_segment(screen_y, pane_x + left_w, 1,
+                                 "\xE2\x94\x82", (attr_t)A_DIM);
+                }
+            }
             display += hunk_rows;
-            continue;
+            y = app->diff_top_offset + (int)(display - app->diff_scroll);
         }
-        for (; idx < end; idx++) {
-            const PgDiffLine *line = &app->diff_patch.lines[idx];
-            char kind = line->kind;
-            size_t row = pg_diff_layout_step(&layout, kind);
-            int screen_y = app->diff_top_offset +
-                           (int)(display + (long long)row - app->diff_scroll);
-            int in_view = screen_y >= app->diff_top_offset && screen_y < visible;
-            int bg = diff_bg_for_kind(kind);
-
-            /* A later addition can still align with a visible deletion. */
-            if (screen_y >= visible) {
-                long long limit = app->diff_scroll + visible - app->diff_top_offset;
-                if (display + (long long)layout.old_next >= limit &&
-                    display + (long long)layout.new_next >= limit) {
-                    break;
-                }
-                continue;
-            }
-            if (kind == PG_DIFF_LINE_MARKER) {
-                if (in_view && old_end >= pane_x) {
-                    draw_search_segment(screen_y, old_end, pane_x + left_w - old_end,
-                                 line->text, A_DIM, app->confirmed_query,
-                                 current_match(app, 1, idx));
-                }
-                if (in_view && new_end >= right_x) {
-                    draw_search_segment(screen_y, new_end, right_x + right_w - new_end,
-                                 line->text, A_DIM, app->confirmed_query,
-                                 current_match(app, 1, idx));
-                }
-                continue;
-            }
-            old_end = new_end = -1;
-            /* A later paired line paints over the placeholder. */
-            if (in_view && kind == '-' && row >= layout.new_next) {
-                draw_missing_side(&app->theme, screen_y, right_x, right_w);
-            } else if (in_view && kind == '+' && row >= layout.old_next) {
-                draw_missing_side(&app->theme, screen_y, pane_x, left_w);
-            }
-            if (kind != PG_DIFF_LINE_ADD) {
-                PgLexState before = old_state;
-                lex_advance_discard(app, line->text, &old_state);
-                if (in_view) {
-                    attr_t plain = kind == '-' ? change_attr(&app->theme, 0) : 0;
-                    if (kind == '-') {
-                        fill_span(screen_y, pane_x, left_w,
-                                  diff_bg_plain_attr(&app->theme, bg, plain));
-                    }
-                    old_end = draw_sbs_side(app, screen_y, pane_x, left_w,
-                                            line->old_no, num_width, kind,
-                                            hunk, line, before, plain, bg);
-                }
-            }
-            if (kind != PG_DIFF_LINE_DELETE) {
-                PgLexState before = new_state;
-                lex_advance_discard(app, line->text, &new_state);
-                if (in_view) {
-                    attr_t plain = kind == '+' ? change_attr(&app->theme, 1) : 0;
-                    if (kind == '+') {
-                        fill_span(screen_y, right_x, right_w,
-                                  diff_bg_plain_attr(&app->theme, bg, plain));
-                    }
-                    new_end = draw_sbs_side(app, screen_y, right_x, right_w,
-                                            line->new_no, num_width, kind,
-                                            hunk, line, before, plain, bg);
-                }
-            }
-            if (in_view) {
-                draw_segment(screen_y, pane_x + left_w, 1, "\xE2\x94\x82",
-                             (attr_t)A_DIM);
-            }
-        }
-        display += hunk_rows;
-        y = app->diff_top_offset + (int)(display - app->diff_scroll);
     }
     if (app->diff_patch.binary && app->diff_patch.line_count == 0) {
         if (display >= app->diff_scroll && y < visible) {
@@ -814,8 +912,8 @@ static void draw_diff_file_list(const App *app, int area_w)
     int y = app->diff_top_offset;
     int rows = visible - y - 1;
     int width = area_w;
-    int add_width = app->diff_total_adds ? number_width(app->diff_total_adds) + 2 : 0;
-    int del_width = app->diff_total_dels ? number_width(app->diff_total_dels) + 2 : 0;
+    int add_width = app->diff_total_adds ? pg_diff_number_width(app->diff_total_adds) + 2 : 0;
+    int del_width = app->diff_total_dels ? pg_diff_number_width(app->diff_total_dels) + 2 : 0;
     int counts = add_width + del_width;
     char header[48];
     int end;

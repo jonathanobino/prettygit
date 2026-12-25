@@ -260,6 +260,9 @@ void install_diff_job(App *app, PgDiffJob *job)
             sample = app->diff_patch.lines[0].text;
         }
         app->diff_lang = pg_highlight_detect(app->diff_patch_path, sample);
+        if (!app->diff_patch.layout_ready) {
+            pg_diff_prepare_patch(&app->diff_patch, app->diff_lang);
+        }
         app->diff_max_line_width = 0;
         for (i = 0; i < app->diff_patch.line_count; i++) {
             size_t line_width =
@@ -443,12 +446,18 @@ long long diff_display_total(App *app, int sbs)
     if (app->diff_patch.hunk_count == 0 && app->diff_patch.line_count > 0) {
         total += (long long)app->diff_patch.line_count; /* preview lines */
     }
-    for (i = 0; i < app->diff_patch.hunk_count; i++) {
-        const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
-        if (sbs) {
-            total += 1 + (long long)pg_diff_sbs_rows(&app->diff_patch, hunk);
+    if (app->diff_patch.hunk_count > 0) {
+        if (app->diff_patch.layout_ready) {
+            total += sbs ? app->diff_patch.sbs_rows
+                         : app->diff_patch.unified_rows;
         } else {
-            total += 1 + (long long)hunk->line_count;
+            for (i = 0; i < app->diff_patch.hunk_count; i++) {
+                const PgDiffHunk *hunk = &app->diff_patch.hunks[i];
+
+                total += 1 + (long long)(sbs
+                    ? pg_diff_sbs_rows(&app->diff_patch, hunk)
+                    : hunk->line_count);
+            }
         }
     }
     if (app->diff_patch.binary && app->diff_patch.line_count == 0) {
@@ -1253,15 +1262,29 @@ static long long sbs_row_for_patch_line(App *app, size_t line_index)
     for (h = 0; h < app->diff_patch.hunk_count; h++) {
         const PgDiffHunk *hunk = &app->diff_patch.hunks[h];
         size_t end = hunk->first_line + hunk->line_count;
-        PgDiffLayout layout = {0};
 
         if (line_index >= hunk->first_line && line_index < end) {
+            PgDiffLayout layout = {0};
+
+            if (app->diff_patch.layout_ready) {
+                PgLexState old_state;
+                PgLexState new_state;
+
+                pg_diff_sbs_state_at(&app->diff_patch, hunk,
+                                     line_index + 1, PG_LANG_PLAIN,
+                                     &layout, &old_state, &new_state);
+                return (long long)diff_rendered_header_count(app) +
+                       hunk->sbs_offset + 1 + (long long)layout.last;
+            }
             for (size_t i = hunk->first_line; i <= line_index; i++) {
                 pg_diff_layout_step(&layout, app->diff_patch.lines[i].kind);
             }
             return total + 1 + (long long)layout.last;
         }
-        total += 1 + (long long)pg_diff_sbs_rows(&app->diff_patch, hunk);
+        total += 1 + (long long)(app->diff_patch.layout_ready
+                                     ? hunk->sbs_rows
+                                     : pg_diff_sbs_rows(&app->diff_patch,
+                                                        hunk));
     }
     return total;
 }
@@ -1408,8 +1431,11 @@ void jump_diff_hunk(App *app, int forward)
             }
             found = total;
         }
-        total += 1 + (long long)(sbs ? pg_diff_sbs_rows(&app->diff_patch, hunk)
-                                      : hunk->line_count);
+        total += 1 + (long long)(sbs
+                        ? (app->diff_patch.layout_ready
+                               ? hunk->sbs_rows
+                               : pg_diff_sbs_rows(&app->diff_patch, hunk))
+                        : hunk->line_count);
     }
     if (found >= 0) {
         app->diff_focus_file = 0;

@@ -1473,6 +1473,100 @@ static void test_diff_layout(void)
     CHECK(pg_diff_sbs_rows(&patch, &hunk) == 4);
 }
 
+static void test_diff_layout_cache(void)
+{
+    enum { COUNT = 80 };
+    static PgDiffLine lines[COUNT];
+    static char text[COUNT][32];
+    PgDiffPatch patch;
+    PgDiffHunk hunk;
+    PgLexState state;
+    PgLexState old_state;
+    PgLexState new_state;
+    PgDiffLayout layout;
+    size_t i;
+    size_t line_index = 999;
+
+    memset(&patch, 0, sizeof(patch));
+    memset(&hunk, 0, sizeof(hunk));
+    for (i = 0; i < COUNT; i++) {
+        if (i == 0) {
+            snprintf(text[i], sizeof(text[i]), "int main(void) {");
+        } else if (i == 1) {
+            snprintf(text[i], sizeof(text[i]), "/* block start");
+        } else if (i == 61) {
+            snprintf(text[i], sizeof(text[i]), "end */");
+        } else if (i < 61) {
+            snprintf(text[i], sizeof(text[i]), "inside comment");
+        } else {
+            snprintf(text[i], sizeof(text[i]), "int value = %zu;", i);
+        }
+        lines[i].kind = PG_DIFF_LINE_CONTEXT;
+        lines[i].text = text[i];
+    }
+    hunk.old_start = 1;
+    hunk.old_count = COUNT;
+    hunk.new_start = 1;
+    hunk.new_count = COUNT;
+    hunk.first_line = 0;
+    hunk.line_count = COUNT;
+    patch.lines = lines;
+    patch.line_count = COUNT;
+    patch.hunks = &hunk;
+    patch.hunk_count = 1;
+
+    pg_diff_prepare_patch(&patch, PG_LANG_C);
+    CHECK(patch.layout_ready == 1);
+    CHECK(patch.unified_old_width == 2 && patch.unified_new_width == 2);
+    CHECK(patch.sbs_num_width == 2);
+    CHECK(hunk.unified_offset == 0 && hunk.sbs_offset == 0);
+    CHECK(hunk.sbs_rows == COUNT);
+    CHECK(hunk.sbs_rows == pg_diff_sbs_rows(&patch, &hunk));
+    CHECK(patch.unified_rows == COUNT + 1);
+    CHECK(patch.sbs_rows == COUNT + 1);
+    CHECK(patch.lex_checkpoint_count == 2);
+    CHECK(patch.lex_checkpoint_interval ==
+          PG_DIFF_MIN_LEX_CHECKPOINT_INTERVAL);
+    CHECK(patch.lex_checkpoint_count <= PG_DIFF_MAX_LEX_CHECKPOINTS);
+    if (patch.lex_checkpoint_count == 2) {
+        CHECK(patch.lex_checkpoints[0].line_index == 32);
+        CHECK(patch.lex_checkpoints[1].line_index == 64);
+    }
+
+    /* A comment spanning checkpoint boundaries keeps its lexer state. */
+    pg_diff_unified_state_at(&patch, 0, COUNT, 40, PG_LANG_C, &state);
+    CHECK(state.state == PG_LEX_BLOCK_COMMENT);
+    pg_diff_unified_state_at(&patch, 0, COUNT, 61, PG_LANG_C, &state);
+    CHECK(state.state == PG_LEX_BLOCK_COMMENT);
+    pg_diff_unified_state_at(&patch, 0, COUNT, 62, PG_LANG_C, &state);
+    CHECK(state.state == PG_LEX_NONE);
+    pg_diff_unified_state_at(&patch, 0, COUNT, 70, PG_LANG_C, &state);
+    CHECK(state.state == PG_LEX_NONE);
+
+    pg_diff_sbs_state_at(&patch, &hunk, 40, PG_LANG_C, &layout, &old_state,
+                         &new_state);
+    CHECK(layout.old_next == 40 && layout.new_next == 40);
+    CHECK(old_state.state == PG_LEX_BLOCK_COMMENT);
+    CHECK(new_state.state == PG_LEX_BLOCK_COMMENT);
+    pg_diff_sbs_state_at(&patch, &hunk, 62, PG_LANG_C, &layout, &old_state,
+                         &new_state);
+    CHECK(old_state.state == PG_LEX_NONE && new_state.state == PG_LEX_NONE);
+
+    pg_diff_sbs_state_for_row(&patch, &hunk, 40, &line_index, &layout,
+                              &old_state, &new_state);
+    CHECK(line_index == 32);
+    CHECK(layout.old_next == 32 && layout.new_next == 32);
+    CHECK(old_state.state == PG_LEX_BLOCK_COMMENT);
+    pg_diff_sbs_state_for_row(&patch, &hunk, 0, &line_index, &layout,
+                              &old_state, &new_state);
+    CHECK(line_index == 0 && layout.old_next == 0 && layout.new_next == 0);
+    pg_diff_sbs_state_for_row(&patch, &hunk, 70, &line_index, &layout,
+                              &old_state, &new_state);
+    CHECK(line_index == 64 && layout.old_next == 64);
+
+    free(patch.lex_checkpoints);
+}
+
 static void test_inline_changes(void)
 {
     PgDiffLine lines[129] = {
@@ -1573,6 +1667,23 @@ static void test_diff_patch_parse(void)
               parsed.lines[5].new_no == 11);
         CHECK_STREQ(parsed.lines[7].text, "fresh");
     }
+    pg_diff_prepare_patch(&parsed, PG_LANG_PLAIN);
+    CHECK(parsed.layout_ready == 1);
+    CHECK(parsed.unified_old_width == 2 && parsed.unified_new_width == 2);
+    CHECK(parsed.sbs_num_width == 2);
+    if (parsed.hunk_count == 2) {
+        CHECK(parsed.hunks[0].unified_offset == 0);
+        CHECK(parsed.hunks[0].sbs_rows == 3);
+        CHECK(parsed.hunks[1].unified_offset == 6);
+        CHECK(parsed.hunks[1].sbs_offset == 4);
+        CHECK(parsed.hunks[1].sbs_rows == 2);
+        CHECK(parsed.hunks[0].sbs_rows ==
+              pg_diff_sbs_rows(&parsed, &parsed.hunks[0]));
+        CHECK(parsed.hunks[1].sbs_rows ==
+              pg_diff_sbs_rows(&parsed, &parsed.hunks[1]));
+    }
+    CHECK(parsed.unified_rows == 10 && parsed.sbs_rows == 7);
+    CHECK(parsed.lex_checkpoint_count == 0);
     pg_diff_patch_free(&parsed);
 
     /* Binary patch: headers only. */
@@ -2376,6 +2487,26 @@ static void test_watch_pruning_decisions(void)
     CHECK(pg_watch_path_in_prefixes(prefixes, 2, "/repo/b") == 0);
     CHECK(pg_watch_path_in_prefixes(prefixes, 2, "/repo/z") == 0);
     CHECK(pg_watch_path_in_prefixes(NULL, 0, "/repo/a") == 0);
+
+    /* A sibling ignored prefix sorting between an ignored ancestor and its
+     * descendants ("-" < "/") must not hide the ancestor match. */
+    {
+        const char *neighbors[] = {"/repo/out", "/repo/out-old"};
+
+        CHECK(pg_watch_path_in_prefixes(neighbors, 2, "/repo/out") == 1);
+        CHECK(pg_watch_path_in_prefixes(neighbors, 2, "/repo/out/") == 1);
+        CHECK(pg_watch_path_in_prefixes(neighbors, 2, "/repo/out/x") == 1);
+        CHECK(pg_watch_path_in_prefixes(neighbors, 2, "/repo/out/a/b") == 1);
+        CHECK(pg_watch_path_in_prefixes(neighbors, 2, "/repo/out-old") == 1);
+        CHECK(pg_watch_path_in_prefixes(neighbors, 2,
+                                        "/repo/out-old/y") == 1);
+        CHECK(pg_watch_path_in_prefixes(neighbors, 2, "/repo/out2") == 0);
+        CHECK(pg_watch_path_in_prefixes(neighbors, 2,
+                                        "/repo/out2/file") == 0);
+        CHECK(pg_watch_path_in_prefixes(neighbors, 2, "/repo/out-") == 0);
+        CHECK(pg_watch_path_in_prefixes(neighbors, 2, "/repo/ou") == 0);
+        CHECK(pg_watch_path_in_prefixes(neighbors, 2, "/") == 0);
+    }
 
     CHECK(pg_watch_rebuild_trigger_mask(&main_paths, "/repo/.gitignore") ==
           PG_WATCH_WORKTREE);
@@ -3389,6 +3520,7 @@ int main(void)
     test_diff_name_status();
     test_diff_file_tree();
     test_diff_layout();
+    test_diff_layout_cache();
     test_inline_changes();
     test_diff_patch_parse();
     test_diff_options_and_argv();

@@ -363,6 +363,7 @@ void pg_diff_patch_free(PgDiffPatch *patch)
         free(patch->lines[i].text);
     }
     free(patch->lines);
+    free(patch->lex_checkpoints);
     pg_diff_patch_init(patch);
 }
 

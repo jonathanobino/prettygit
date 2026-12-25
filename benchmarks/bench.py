@@ -15,7 +15,8 @@ release binary in a pty:
 Usage: python3 benchmarks/bench.py [path-to-prettygit] [--keep-fixture]
 Targets (SPEC section 10, treated as hypotheses): binary < 1 MiB,
 log viewer RSS < 10 MiB, first frame < 100 ms, redraw < 16 ms, idle ~0%.
-Misses are reported, not hidden; the script still exits 0.
+Target misses are reported, not hidden; the script still exits 0. Incomplete
+diff measurement series (missing markers/timeouts) print FAIL and exit 1.
 """
 
 import fcntl
@@ -289,6 +290,7 @@ def main():
         print("git: %s" % git_version)
         print("platform: %s" % sys.platform)
 
+        incomplete_diff_measurements = False
         first_frame = []
         key_latency = []
         viewer_rss = []
@@ -370,7 +372,8 @@ def main():
         # single entry under --untracked-files=normal.
         for i in range(5000):
             with open(os.path.join(repo, "file-%05d.txt" % i), "w") as fh:
-                fh.write("x\n")
+                fh.write("default-first-entry-marker\n" if i == 0
+                         else "x\n")
         status_rss = []
         status_first = []
         for _ in range(3):
@@ -416,20 +419,54 @@ def main():
                     fh.write("const changed-%04d = true; // highlight\n" % i)
                 else:
                     fh.write("const v%d = %d;\n" % (i, i))
-        for label, args in (("highlighted", ["diff"]),
-                            ("no-highlight", ["diff", "--no-highlight"])):
+        # Default behaviour is measured separately: with untracked files
+        # enabled, the first sorted entry (file-00000.txt) is selected instead
+        # of src.ts, so its own preview marker is the expected first frame.
+        def measure_diff_series(label, args, marker, runs=3, timeout=10.0):
             times = []
-            for _ in range(3):
+            missing = []
+            for run in range(runs):
                 session = PtyRun(repo, args)
-                started = time.monotonic()
-                found, _ = session.read_until(b"changed-")
-                if found:
-                    times.append((time.monotonic() - started) * 1000.0)
-                session.quit()
-                session.close()
-            if times:
-                print("diff first frame (%s, median of %d): %.1f ms"
-                      % (label, len(times), statistics.median(times)))
+                try:
+                    started = time.monotonic()
+                    found, _ = session.read_until(marker, timeout=timeout)
+                    if found:
+                        times.append((time.monotonic() - started) * 1000.0)
+                    else:
+                        missing.append(
+                            "run %d/%d: marker %r not shown within %.1f s"
+                            % (run + 1, runs, marker.decode("utf-8", "replace"),
+                               timeout))
+                finally:
+                    session.quit()
+                    session.close()
+            if missing:
+                print("diff first frame (%s): FAIL incomplete series %d/%d; %s"
+                      % (label, len(times), runs, "; ".join(missing)))
+                return times, False
+            print("diff first frame (%s, %d/%d samples): median %.1f ms,"
+                  " min %.1f ms, max %.1f ms"
+                  % (label, len(times), runs, statistics.median(times),
+                     min(times), max(times)))
+            return times, True
+
+        default_times, default_ok = measure_diff_series(
+            "default selection with untracked", ["diff"],
+            b"default-first-entry-marker")
+        _ = default_times
+        # Isolated TypeScript case: --no-untracked plus an explicit src.ts
+        # pathspec in both highlighting variants; wait for the patch marker.
+        diff_series_ok = True
+        for label, args in (
+                ("highlighted", ["diff", "--no-untracked", "--", "src.ts"]),
+                ("no-highlight", ["diff", "--no-untracked", "--no-highlight",
+                                  "--", "src.ts"])):
+            times, ok = measure_diff_series(label + ", src.ts", args,
+                                            b"changed-")
+            _ = times
+            diff_series_ok = diff_series_ok and ok
+        if not (default_ok and diff_series_ok):
+            incomplete_diff_measurements = True
 
         # Commit inspector (v0.4): show HEAD on the 620-commit fixture.
         insp_times = []
@@ -458,6 +495,9 @@ def main():
             print("fixture kept at %s" % repo)
         else:
             tmp = tmp  # cleaned in finally
+        if incomplete_diff_measurements:
+            print("FAIL: incomplete diff measurement series (see rows above)")
+            return 1
         return 0
     finally:
         if not KEEP:

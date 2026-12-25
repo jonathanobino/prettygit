@@ -443,6 +443,61 @@ python3 benchmarks/history.py --candidate HEAD --last 3 /tmp/history.json
 For the v1.2.2 baseline, build tag `1410b1f` in a temporary directory
 and run the same `bench.py`/`hunks.py` commands back-to-back.
 
+## Post-v1.3 audit fixes (diff rendering and cancellation)
+
+Measured 2026-12-25 on Apple M1, macOS 14.8.3 (23.6.0), arm64 with
+Apple Clang, `cc -std=c17 -O2 -g -Wall -Wextra` (`make release`,
+stripped), GNU Make 3.81 and Git 2.39.5. The candidate was the
+uncommitted working tree on top of `e5d0e1d` (post-v1.3); before/after
+runs were back-to-back on the same fixtures and terminal sizes, and
+Git subprocess time/RSS were measured separately (`/usr/bin/time -l`;
+scrolling frames run no Git queries). macOS/arm64 only. The v1.3
+section above is unchanged history.
+
+The `bench.py` diff first-frame limitation noted for v1.3 is fixed:
+the TypeScript series now run with `--no-untracked -- src.ts`, require
+3/3 samples and fail loudly (exit 1) when a series is incomplete; the
+default untracked selection is measured separately. Re-run medians
+(3 samples each): default selection 31.9 ms, `src.ts` highlighted
+24.6 ms, `src.ts` no-highlight 24.4 ms.
+
+Long-patch scrolling precomputes gutter widths, per-hunk row counts
+and cumulative offsets per patch, plus bounded lexer checkpoints
+(at most 4,096, ≈224 KiB on 64-bit; allocation failure falls back to
+scanning from the hunk start). Frame times below are 40 alternating
+`j`/`k` frames after patch load on 12,000-line TypeScript fixtures
+(one long hunk: every 6th line changed; many short hunks: every 12th
+line changed), unified 100×30 and side-by-side 160×30, at the end of
+the patch:
+
+| Long hunk, end of patch | Before median (ms) | After median (ms) | Before P95 (ms) | After P95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Unified, highlighting | 6.79 | 1.30 | 9.66 | 1.61 |
+| Side-by-side, highlighting | 10.25 | 1.77 | 12.78 | 2.42 |
+| Unified, no highlighting | 1.44 | 0.99 | 1.50 | 1.41 |
+| Side-by-side, no highlighting | 2.67 | 1.41 | 2.77 | 2.01 |
+
+At the start of the patch and for many short hunks the before/after
+medians are unchanged within run-to-run noise (about 0.6–2.5 ms);
+every configuration stays well under the 16 ms redraw target. Viewer
+RSS stayed in the same ≈3.5–4.2 MiB band in both builds (single `ps`
+samples, within noise). The equivalent `git diff` queries peaked at
+≈8.1 MiB RSS and ≈0.01–0.02 s, measured separately.
+
+Patch cancellation now wakes the worker through the Git poll loop
+(self-pipe, latest request wins, at most one pending). With a silent,
+slowed Git shim, input to the first output byte of the new selection
+(median of 9 runs) fell from 84.84 ms to 0.77 ms.
+
+Reproduce with:
+
+```sh
+make release
+make -s build/test_prettygit && ./build/test_prettygit
+make sanitize
+python3 benchmarks/bench.py ./prettygit
+```
+
 ## Milestone comparison
 
 [Full tables with median, P95 and IQR](benchmarks/history-v0.9.md) ·

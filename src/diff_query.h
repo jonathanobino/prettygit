@@ -91,7 +91,7 @@ int pg_diff_fetch_metadata(const PgDiffOptions *options, PgDiffMeta *meta,
 int pg_diff_fetch_patch(const PgDiffOptions *options, const char *path,
                         const char *orig_path, int is_untracked,
                         PgDiffPatch *patch, char **error_out,
-                        const atomic_bool *cancel);
+                        const atomic_bool *cancel, int cancel_fd);
 
 /* Bounded read-only preview of an untracked file or directory. */
 int pg_diff_load_preview(const char *path, PgDiffPatch *patch,

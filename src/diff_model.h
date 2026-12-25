@@ -64,7 +64,13 @@ typedef struct {
     size_t first_line;
     size_t line_count;
     char *header; /* full @@ line */
+    /* Derived by pg_diff_prepare_patch (diff_layout.c): */
+    long long unified_offset; /* header row offset inside hunk section */
+    long long sbs_offset;     /* header row offset inside hunk section */
+    size_t sbs_rows;          /* side-by-side rows below the hunk header */
 } PgDiffHunk;
+
+struct PgDiffLexCheckpoint;
 
 typedef struct {
     char **header_lines;
@@ -79,6 +85,17 @@ typedef struct {
     int binary;
     int truncated_line;
     int unsupported_combined;
+    /* Derived render state populated once per patch by
+     * pg_diff_prepare_patch (diff_layout.c). */
+    int layout_ready;
+    int unified_old_width;
+    int unified_new_width;
+    int sbs_num_width;
+    long long unified_rows; /* all hunk sections including hunk headers */
+    long long sbs_rows;
+    struct PgDiffLexCheckpoint *lex_checkpoints;
+    size_t lex_checkpoint_count;
+    size_t lex_checkpoint_interval;
 } PgDiffPatch;
 
 /* Stored line text is capped at this many bytes (SPEC section 10 renders

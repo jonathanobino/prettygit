@@ -45,6 +45,14 @@ int pg_git_run_cancelable(char *const argv[], size_t max_output,
                           size_t max_error, PgGitResult *result,
                           const atomic_bool *cancel);
 
+/* As pg_git_run_cancelable, also including a nonblocking wake fd in poll().
+ * Writing a byte to its peer wakes a silent child immediately on cancel
+ * instead of waiting for the periodic timeout; the fd is drained when
+ * readable. Pass -1 for no wake fd. */
+int pg_git_run_cancelable_wake(char *const argv[], size_t max_output,
+                               size_t max_error, PgGitResult *result,
+                               const atomic_bool *cancel, int cancel_fd);
+
 void pg_git_result_init(PgGitResult *result);
 void pg_git_result_free(PgGitResult *result);
 

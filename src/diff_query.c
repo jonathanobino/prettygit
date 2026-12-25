@@ -424,11 +424,12 @@ static int git_failure_message(const PgGitResult *result, const char *action,
  * free. On failure set *error_out and return -1 or 1 (cancelled). */
 static int run_git(char *const argv[], size_t max_output,
                    PgGitResult *result, const char *action,
-                   char **error_out, const atomic_bool *cancel)
+                   char **error_out, const atomic_bool *cancel,
+                   int cancel_fd)
 {
-    int status = pg_git_run_cancelable(argv, max_output,
-                                       PG_DIFF_MAX_ERROR_BYTES, result,
-                                       cancel);
+    int status = pg_git_run_cancelable_wake(argv, max_output,
+                                            PG_DIFF_MAX_ERROR_BYTES, result,
+                                            cancel, cancel_fd);
 
     if (status == PG_GIT_CANCELLED) {
         return 1;
@@ -466,7 +467,7 @@ int pg_diff_resolve_worktree_root(char **root_out, char **error_out)
     if (error_out) {
         *error_out = NULL;
     }
-    rc = run_git(argv, 8192, &result, "git rev-parse", error_out, NULL);
+    rc = run_git(argv, 8192, &result, "git rev-parse", error_out, NULL, -1);
     if (rc != 0) {
         pg_git_result_free(&result);
         return -1;
@@ -516,7 +517,7 @@ int pg_diff_fetch_metadata(const PgDiffOptions *options, PgDiffMeta *meta,
         return -1;
     }
     rc = run_git(argv, PG_DIFF_MAX_METADATA_BYTES, &result, "git diff",
-                 error_out, NULL);
+                 error_out, NULL, -1);
     pg_diff_free_argv(argv, argc);
     if (rc != 0) {
         pg_git_result_free(&result);
@@ -546,7 +547,7 @@ int pg_diff_fetch_metadata(const PgDiffOptions *options, PgDiffMeta *meta,
     if (argv) {
         char *ignored_error = NULL;
         rc = run_git(argv, PG_DIFF_MAX_METADATA_BYTES, &result, "git diff",
-                     &ignored_error, NULL);
+                     &ignored_error, NULL, -1);
         pg_diff_free_argv(argv, argc);
         if (rc == 0) {
             pg_diff_apply_numstat(meta, result.output, result.output_len);
@@ -564,7 +565,7 @@ int pg_diff_fetch_metadata(const PgDiffOptions *options, PgDiffMeta *meta,
             return -1;
         }
         rc = run_git(argv, PG_DIFF_MAX_METADATA_BYTES, &result,
-                     "git ls-files", error_out, NULL);
+                     "git ls-files", error_out, NULL, -1);
         pg_diff_free_argv(argv, argc);
         if (rc != 0) {
             pg_git_result_free(&result);
@@ -1153,7 +1154,7 @@ static char *preview_path_with_root(const PgDiffOptions *options,
 int pg_diff_fetch_patch(const PgDiffOptions *options, const char *path,
                         const char *orig_path, int is_untracked,
                         PgDiffPatch *patch, char **error_out,
-                        const atomic_bool *cancel)
+                        const atomic_bool *cancel, int cancel_fd)
 {
     size_t argc = 0;
     char **argv;
@@ -1199,7 +1200,7 @@ int pg_diff_fetch_patch(const PgDiffOptions *options, const char *path,
         return -1;
     }
     rc = run_git(argv, PG_DIFF_MAX_PATCH_BYTES, &result, "git diff",
-                error_out, cancel);
+                error_out, cancel, cancel_fd);
     pg_diff_free_argv(argv, argc);
     if (rc != 0) {
         pg_git_result_free(&result);

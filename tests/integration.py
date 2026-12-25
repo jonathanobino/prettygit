@@ -1557,6 +1557,110 @@ def test_patch_redraw(root):
             session.close()
 
 
+def test_long_hunk_viewport(root):
+    repo = os.path.join(root, "long-hunk-viewport")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    count = 180
+    lines = []
+    for i in range(count):
+        if i == 0:
+            lines.append("int START_VIEW_MARKER = 1;\n")
+        elif i == 1:
+            lines.append("/* block comment opens\n")
+        elif i == 165:
+            lines.append("COMMENT_SKIP_MARKER still inside comment;\n")
+        elif i == 167:
+            lines.append("comment closes */\n")
+        elif i == 172:
+            lines.append("int END_SEARCH_MARKER = 7;\n")
+        elif 1 < i < 167:
+            lines.append("comment body %03d;\n" % i)
+        else:
+            lines.append("int tail_%03d = %03d;\n" % (i, i))
+    with open(os.path.join(repo, "sample.c"), "w") as handle:
+        handle.write("".join(lines))
+    git(repo, "add", "sample.c")
+    commit(repo, "long hunk base", 1700000000)
+    changed = list(lines)
+    for i in range(0, count, 4):
+        if 1 < i < 167:
+            changed[i] = "comment changed %03d;\n" % i
+        elif i == 0:
+            changed[i] = "int START_VIEW_MARKER = 2;\n"
+        elif i == 172:
+            changed[i] = "int END_SEARCH_MARKER = 8;\n"
+        elif i > 167:
+            changed[i] = "int changed_%03d = %03d;\n" % (i, i)
+    with open(os.path.join(repo, "sample.c"), "w") as handle:
+        handle.write("".join(changed))
+
+    dim_marker = re.compile(
+        rb"\x1b(?:\(B)?\x1b\[(?:0;)?2mCOMMENT_SKIP_MARKER")
+
+    for cols, start_name, toggled_name in (
+            (100, "unified", "Side-by-side diff"),
+            (160, "side-by-side", "Unified diff")):
+        session = PtySession(["diff"], repo, cols=cols, lines=30)
+        try:
+            check(session.read_until("START_VIEW_MARKER"),
+                  "long hunk loads (%s)" % start_name)
+            session.drain(0.3)
+            session.send("\t")  # focus the patch pane
+            session.drain(0.1)
+            session.output = b""
+            session.send("G")
+            check(session.read_until("COMMENT_SKIP_MARKER", timeout=6),
+                  "long hunk end shows the multiline comment marker (%s)"
+                  % start_name)
+            session.drain(0.2)
+            raw = session.output
+            check(dim_marker.search(raw) is not None,
+                  "multiline comment keeps its dim color after checkpoints"
+                  " (%s)" % start_name)
+
+            session.output = b""
+            session.send("/END_SEARCH_MARKER\r")
+            check(session.read_until("2 match(es)", timeout=6),
+                  "long hunk search reports two matches (%s)" % start_name)
+            session.drain(0.2)
+            plain = repaint_screen(session)
+            check(b"END_SEARCH_MARKER" in plain,
+                  "long hunk search jumps to its match (%s)" % start_name)
+
+            session.output = b""
+            session.resize(cols + 8, 32)
+            check(session.read_until("END_SEARCH_MARKER", timeout=6),
+                  "long hunk resize keeps the match visible (%s)"
+                  % start_name)
+            session.drain(0.2)
+
+            session.output = b""
+            session.send("s")
+            session.drain(0.4)
+            plain = repaint_screen(session)
+            check(toggled_name.encode() in plain,
+                  "s toggles layout (%s to %s)"
+                  % (start_name, toggled_name))
+            check(b"START_VIEW_MARKER" in plain,
+                  "toggled layout resumes at the patch start (%s)"
+                  % toggled_name)
+            session.output = b""
+            session.send("G")
+            check(session.read_until("COMMENT_SKIP_MARKER", timeout=6),
+                  "toggled layout shows the comment marker at the end (%s)"
+                  % toggled_name)
+            session.drain(0.2)
+            check(dim_marker.search(session.output) is not None,
+                  "multiline comment keeps its dim color after layout toggle"
+                  " (%s)" % toggled_name)
+            rc = session.quit()
+            check(rc == 0,
+                  "long hunk session exits cleanly (%s)" % start_name)
+        finally:
+            session.close()
+
+
 def test_resize_layout(root):
     repo = make_diff_repo(os.path.join(root, "resize-repo"))
     session = PtySession(["diff", "--", "code.ts"], repo, cols=100, lines=24)
@@ -3478,6 +3582,71 @@ def test_watch_pruning(root):
         session.close()
 
 
+def test_watch_ignored_prefixes(root):
+    repo = os.path.join(root, "watch-ignored-prefixes")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(repo, ".gitignore"), "w") as handle:
+        handle.write("out/\nout-old/\n")
+    with open(os.path.join(repo, "base.txt"), "w") as handle:
+        handle.write("base\n")
+    git(repo, "add", ".gitignore", "base.txt")
+    commit(repo, "ignored prefix base", 1700000000)
+    os.makedirs(os.path.join(repo, "out"))
+    os.makedirs(os.path.join(repo, "out-old"))
+    with open(os.path.join(repo, "out", "seed.txt"), "w") as handle:
+        handle.write("seed\n")
+    with open(os.path.join(repo, "out-old", "seed.txt"), "w") as handle:
+        handle.write("seed-old\n")
+    with open(os.path.join(repo, "base.txt"), "a") as handle:
+        handle.write("unstaged base marker\n")
+    session = PtySession(["status", "--watch"], repo)
+    try:
+        check(session.read_until("base.txt"),
+              "ignored-prefix status loads")
+        session.drain(2.4)  # let the watch toast expire
+        session.output = b""
+        session.send("/zzz")
+        session.drain(0.2)
+        os.makedirs(os.path.join(repo, "out", "nested"), exist_ok=True)
+        for index in range(4):
+            with open(os.path.join(repo, "out", "nested",
+                                   "churn-%d.txt" % index), "w") as handle:
+                handle.write("churn %d\n" % index)
+            with open(os.path.join(repo, "out-old", "churn-%d.txt" % index),
+                      "w") as handle:
+                handle.write("old churn %d\n" % index)
+        session.drain(1.1)
+        session.output = b""
+        session.send("\r")
+        check(session.read_until('No matches for "zzz" in loaded status entries'),
+              "churn under out/ and out-old/ causes no refresh")
+        session.send("\x1b")
+        session.drain(0.2)
+        session.output = b""
+        started = time.monotonic()
+        with open(os.path.join(repo, "trigger.txt"), "w") as handle:
+            handle.write("trigger\n")
+        time.sleep(0.35)
+        with open(os.path.join(repo, "out", "nested", "late.txt"), "w") as handle:
+            handle.write("late\n")
+        with open(os.path.join(repo, "out-old", "late.txt"), "w") as handle:
+            handle.write("late-old\n")
+        found = session.read_until("trigger.txt", timeout=4.0)
+        elapsed = time.monotonic() - started
+        check(found, "real change refreshes after filtered prefix churn")
+        check(elapsed < 0.75,
+              "filtered ignored-prefix events do not shift refresh deadline"
+              " (%.2f s)" % elapsed)
+        before_quit = repo_snapshot(repo)
+        rc = session.quit()
+        check(rc == 0, "ignored-prefix watch session exits cleanly")
+        check(before_quit == repo_snapshot(repo),
+              "ignored-prefix watch session leaves repository unchanged")
+    finally:
+        session.close()
+
+
 def test_watch_extras(root):
     # Dirty inactive view reloads on switch without r.
     repo = os.path.join(root, "watch-dirty-switch")
@@ -3818,6 +3987,42 @@ def wait_for_file(path, timeout=3.0):
     return False
 
 
+def make_slow_git_shim(root, name):
+    """A fast shell git wrapper that silently delays patch requests while
+    state/slow exists and logs each patch request PID and target."""
+    base = os.path.join(root, "slowgit-" + name)
+    bin_dir = os.path.join(base, "bin")
+    state = os.path.join(base, "state")
+    os.makedirs(bin_dir)
+    os.makedirs(state)
+    real_git = shutil.which("git")
+    script = os.path.join(bin_dir, "git")
+    lines = [
+        "#!/bin/sh",
+        "state=" + shlex.quote(state),
+        "patch=0",
+        'for a in "$@"; do',
+        '  [ "$a" = "-U3" ] && patch=1',
+        "done",
+        'if [ "$patch" = 1 ]; then',
+        '  target=""',
+        '  for a in "$@"; do',
+        '    case "$a" in',
+        '      *.txt) name=${a##*)}; target=${name##*/} ;;',
+        "    esac",
+        "  done",
+        "  printf '%s %s\\n' \"$$\" \"$target\" >> \"$state/starts\"",
+        '  if [ -e "$state/slow" ]; then exec sleep 30; fi',
+        "fi",
+        'exec ' + shlex.quote(real_git) + ' "$@"',
+    ]
+    with open(script, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+    os.chmod(script, 0o755)
+    path = bin_dir + os.pathsep + os.environ.get("PATH", "")
+    return {"PATH": path}, state, bin_dir
+
+
 def test_stale_patch_selection(root):
     repo = os.path.join(root, "stale-selection-repo")
     os.makedirs(repo)
@@ -3979,6 +4184,234 @@ def test_stale_patch_selection(root):
               "stale comparison: retry after comparison failure loads unstaged patch")
         check(session.quit() == 0,
               "stale comparison session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_patch_cancellation(root):
+    repo = os.path.join(root, "cancel-repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    for name in ("a.txt", "b.txt", "c.txt"):
+        with open(os.path.join(repo, name), "w") as handle:
+            handle.write(name + " base\n")
+    git(repo, "add", "a.txt", "b.txt", "c.txt")
+    commit(repo, "cancel base", 1700000000)
+    for name, marker in (("a.txt", "A_PATCH_MARKER"),
+                         ("b.txt", "B_PATCH_MARKER"),
+                         ("c.txt", "C_PATCH_MARKER")):
+        with open(os.path.join(repo, name), "a") as handle:
+            handle.write(name + " changed " + marker + "\n")
+
+    env, state, bin_dir = make_slow_git_shim(root, "cancel")
+    slow = os.path.join(state, "slow")
+    starts = os.path.join(state, "starts")
+
+    def read_starts():
+        entries = []
+        try:
+            with open(starts, "r", encoding="utf-8") as handle:
+                for line in handle:
+                    parts = line.split()
+                    if len(parts) == 2 and parts[0].isdigit():
+                        entries.append((int(parts[0]), parts[1]))
+        except FileNotFoundError:
+            pass
+        return entries
+
+    def wait_start_count(target, previous, timeout=4.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            entries = read_starts()
+            if sum(1 for _, name in entries if name == target) > previous:
+                return entries
+            time.sleep(0.01)
+        return read_starts()
+
+    def pid_alive(pid):
+        result = subprocess.run(["ps", "-o", "pid=", "-p", str(pid)],
+                                capture_output=True, text=True, timeout=10)
+        return bool(result.stdout.strip())
+
+    def shim_processes():
+        result = subprocess.run(["ps", "-axo", "pid=,command="],
+                                capture_output=True, text=True, timeout=10)
+        return [line for line in result.stdout.splitlines()
+                if bin_dir in line and "ps -axo" not in line]
+
+    def wait_any(session, timeout=2.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([session.master], [], [], 0.05)
+            if ready:
+                try:
+                    data = os.read(session.master, 65536)
+                except OSError:
+                    return False
+                if data:
+                    session.output += data
+                    return True
+        return False
+
+    def quiet_drain(session, quiet=0.004, cap=0.1):
+        deadline = time.monotonic() + cap
+        last = time.monotonic()
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([session.master], [], [], quiet)
+            if not ready:
+                if time.monotonic() - last >= quiet:
+                    return
+                continue
+            try:
+                data = os.read(session.master, 65536)
+            except OSError:
+                return
+            if not data:
+                return
+            session.output += data
+            last = time.monotonic()
+
+    session = PtySession(["diff"], repo, cols=100, lines=24, env_extra=env)
+    try:
+        check(session.read_until("A_PATCH_MARKER"),
+              "cancel: initial a.txt patch loads")
+        session.drain(0.15)
+        open(slow, "w").close()
+
+        # Start a slow b.txt request, then measure alternating cancellations
+        # while Git stays silent.
+        previous = sum(1 for _, name in read_starts() if name == "b.txt")
+        session.send("j")
+        check(session.read_until("Loading diff for b.txt"),
+              "cancel: slow b.txt request shows loading")
+        entries = wait_start_count("b.txt", previous)
+        check(sum(1 for _, name in entries if name == "b.txt") > previous,
+              "cancel: slow b.txt shim starts")
+        time.sleep(0.01)
+        quiet_drain(session, quiet=0.002, cap=0.03)
+
+        samples = []
+        target = "a.txt"
+        key = "k"
+        for index in range(6):
+            previous = sum(1 for _, name in read_starts() if name == target)
+            started = time.monotonic()
+            session.send(key)
+            got_output = wait_any(session)
+            elapsed = (time.monotonic() - started) * 1000.0
+            entries = wait_start_count(target, previous)
+            advanced = sum(1 for _, name in entries
+                           if name == target) > previous
+            check(got_output and advanced,
+                  "cancel: selection step %d reached %s" % (index, target))
+            samples.append(elapsed)
+            target = "b.txt" if target == "a.txt" else "a.txt"
+            key = "j" if target == "b.txt" else "k"
+            time.sleep(0.01)
+            quiet_drain(session, quiet=0.002, cap=0.03)
+        ordered = sorted(samples)
+        median_ms = ordered[len(ordered) // 2]
+        check(median_ms < 50.0,
+              "cancel: silent-Git selection latency median %.1f ms (< 50 ms)"
+              % median_ms)
+        session.drain(0.1)
+
+        # A -> B -> C -> A: latest selection wins and earlier work is gone.
+        before_a = sum(1 for _, name in read_starts() if name == "a.txt")
+        session.send("\x1b[H")  # b.txt -> a.txt (slow)
+        entries = wait_start_count("a.txt", before_a)
+        check(sum(1 for _, name in entries if name == "a.txt") > before_a,
+              "cancel: sequence returns to a.txt before B")
+        before_b = sum(1 for _, name in entries if name == "b.txt")
+        session.send("j")  # a.txt -> b.txt (slow)
+        entries = wait_start_count("b.txt", before_b)
+        check(sum(1 for _, name in entries if name == "b.txt") > before_b,
+              "cancel: A to B starts b.txt")
+        before_c = sum(1 for _, name in entries if name == "c.txt")
+        session.send("j")  # b.txt -> c.txt (slow, cancels b.txt)
+        entries = wait_start_count("c.txt", before_c)
+        check(sum(1 for _, name in entries if name == "c.txt") > before_c,
+              "cancel: B to C starts c.txt")
+        if os.path.exists(slow):
+            os.unlink(slow)
+        before_a = sum(1 for _, name in entries if name == "a.txt")
+        session.send("\x1b[H")  # c.txt -> a.txt (fast, cancels c.txt)
+        entries = wait_start_count("a.txt", before_a)
+        check(sum(1 for _, name in entries if name == "a.txt") > before_a,
+              "cancel: C to A starts a.txt")
+        session.drain(0.4)
+        plain = repaint_screen(session)
+        check(b"A_PATCH_MARKER" in plain and
+              b"B_PATCH_MARKER" not in plain and
+              b"C_PATCH_MARKER" not in plain,
+              "cancel: only the latest A selection is shown")
+        session.drain(0.2)
+        plain = repaint_screen(session)
+        check(b"A_PATCH_MARKER" in plain and
+              b"B_PATCH_MARKER" not in plain and
+              b"C_PATCH_MARKER" not in plain,
+              "cancel: no late B/C result arrives")
+
+        # Refresh during a slow load cancels it and starts a fresh request.
+        open(slow, "w").close()
+        before_b = sum(1 for _, name in read_starts() if name == "b.txt")
+        session.send("j")  # a.txt -> b.txt slow
+        entries = wait_start_count("b.txt", before_b)
+        check(sum(1 for _, name in entries if name == "b.txt") > before_b,
+              "cancel: pre-refresh b.txt request starts")
+        first_b_pid = [pid for pid, name in entries if name == "b.txt"][-1]
+        session.drain(0.05)
+        before_b = sum(1 for _, name in entries if name == "b.txt")
+        session.send("r")
+        entries = wait_start_count("b.txt", before_b)
+        check(sum(1 for _, name in entries if name == "b.txt") > before_b,
+              "cancel: refresh during load restarts b.txt")
+        if os.path.exists(slow):
+            os.unlink(slow)
+        session.drain(0.2)
+        check(not pid_alive(first_b_pid),
+              "cancel: refresh cancels the previous b.txt child")
+        session.output = b""
+        session.send("r")
+        check(session.read_until("B_PATCH_MARKER", timeout=8),
+              "cancel: retry after refresh loads b.txt")
+        session.drain(0.3)
+        plain = repaint_screen(session)
+        check(b"B_PATCH_MARKER" in plain and b"A_PATCH_MARKER" not in plain,
+              "cancel: refreshed selection shows only b.txt")
+        entries = read_starts()
+        slow_pids = [pid for pid, _ in entries]
+        deadline = time.time() + 1.0
+        while time.time() < deadline and any(pid_alive(pid)
+                                             for pid in slow_pids):
+            time.sleep(0.02)
+        check(not any(pid_alive(pid) for pid in slow_pids),
+              "cancel: canceled patch children are reaped")
+        check(not shim_processes(),
+              "cancel: no lingering shim/git processes after cancellations")
+
+        # Exit during a silent load: clean exit, child reaped.
+        open(slow, "w").close()
+        before_c = sum(1 for _, name in read_starts() if name == "c.txt")
+        session.send("j")  # b.txt -> c.txt slow
+        entries = wait_start_count("c.txt", before_c)
+        check(sum(1 for _, name in entries if name == "c.txt") > before_c,
+              "cancel: slow c.txt starts before quit")
+        exit_started = time.monotonic()
+        rc = session.quit()
+        check(rc == 0, "cancel: quit during load exits cleanly")
+        check(time.monotonic() - exit_started < 2.0,
+              "cancel: quit during load does not wait for Git")
+        session.drain(0.05)
+        entries = read_starts()
+        deadline = time.time() + 1.0
+        while time.time() < deadline and any(pid_alive(pid)
+                                             for pid, _ in entries):
+            time.sleep(0.02)
+        check(not any(pid_alive(pid) for pid, _ in entries),
+              "cancel: quit during load reaps child processes")
+        check(not shim_processes(),
+              "cancel: no lingering git processes after quit")
     finally:
         session.close()
 
@@ -4727,6 +5160,7 @@ def main():
             test_subdir_path_base(root)
             test_untracked_symlinks(root)
             test_patch_redraw(root)
+            test_long_hunk_viewport(root)
             test_resize_layout(root)
             test_status_to_diff(root)
             test_inspector(root)
@@ -4746,6 +5180,7 @@ def main():
             test_diff_tree_orderfile(root)
             test_diff_tree_narrow_labels(root)
             test_stale_patch_selection(root)
+            test_patch_cancellation(root)
             test_search_highlights(root)
             test_search(repo)
             test_refresh_and_readonly(repo)
@@ -4755,6 +5190,7 @@ def main():
             test_go_end(root)
             test_watch_refresh(root)
             test_watch_pruning(root)
+            test_watch_ignored_prefixes(root)
             test_watch_extras(root)
     finally:
         shutil.rmtree(root, ignore_errors=True)
