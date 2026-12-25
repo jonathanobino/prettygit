@@ -317,6 +317,7 @@ void apply_watch_refresh(App *app, unsigned mask);
 int handle_event(App *app, const PgInputEvent *event);
 
 void draw_log(const App *app);
+void draw_view_header(const App *app);
 void draw_status(const App *app);
 void draw_diff(const App *app);
 void draw_inspector_header(App *app);

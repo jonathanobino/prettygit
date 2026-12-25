@@ -789,6 +789,55 @@ def test_footer(repo):
         session.close()
 
 
+def test_help_clicks(repo):
+    # At 60 columns the help modal clips some long lines, but the click
+    # descriptions must fit completely so they stay readable when narrow.
+    cases = {
+        "log": (
+            [
+                "Mouse wheel",
+                "Scroll",
+                "Click a commit",
+                "Select and open the inspector",
+            ],
+            ["click selects a commit"],
+        ),
+        "status": (
+            [
+                "Mouse wheel",
+                "Scroll",
+                "Click a group header",
+                "Collapse / expand the group",
+                "Click a file",
+                "Select the entry",
+            ],
+            ["click selects a row"],
+        ),
+    }
+    for view, (expected, outdated) in cases.items():
+        session = PtySession([view], repo, cols=60, lines=24)
+        try:
+            check(session.read_until("Branch main"),
+                  "%s view loads for help wording" % view)
+            session.drain(0.2)
+            session.send("?")
+            session.drain(0.5)
+            plain = without_styles(repaint_screen(session))
+            for text in expected:
+                # Shortcut and action appear in full (not clipped with an
+                # ellipsis) even at 60 columns; ncurses may move the cursor
+                # between the key column and the description.
+                check(text.encode() in plain,
+                      "%s help shows %r in full at 60 columns" % (view, text))
+            for old in outdated:
+                check(old.encode() not in plain,
+                      "%s help drops outdated wording %r" % (view, old))
+            rc = session.quit()
+            check(rc == 0, "%s help wording session exits cleanly" % view)
+        finally:
+            session.close()
+
+
 def test_day_grouping(repo):
     # Fixture timestamps are author == committer; newest HEAD commit is
     # "add src/code.txt" at 1700000000 + 18900.
@@ -1509,6 +1558,146 @@ def test_diff(root):
         check(b"ENDMARKER" not in session.output,
               "Left arrow scrolls back to the line start")
         session.quit()
+    finally:
+        session.close()
+
+
+def test_log_header_position(repo):
+    # -n 3 loads only 3 commits of the repository's longer history: the
+    # header must show the position among loaded commits, not imply the
+    # total history size.
+    total = int(git(repo, "rev-list", "--all", "--count").stdout.decode().strip())
+    check(total > 3, "log header fixture has history beyond the loaded page")
+    session = PtySession(["log", "-n", "3"], repo, cols=80, lines=24)
+    try:
+        check(session.read_until("Branch main"), "log position header loads")
+        session.drain(0.3)
+        plain = without_styles(repaint_screen(session))
+        check(b"Branch main \xc2\xb7 1/3 loaded" in plain,
+              "log header shows position among loaded commits")
+        check(("1/%d" % total).encode() not in plain,
+              "log header does not present loaded count as total history")
+        session.send("j")
+        session.drain(0.3)
+        plain = without_styles(repaint_screen(session))
+        check(b"Branch main \xc2\xb7 2/3 loaded" in plain,
+              "log header position follows the selection")
+        session.resize(20, 24)
+        session.drain(0.4)
+        plain = without_styles(repaint_screen(session))
+        check(b"Branch main" in plain and b"/3 loaded" not in plain,
+              "narrow log header drops the position before the branch")
+        session.resize(80, 24)
+        session.drain(0.4)
+        plain = without_styles(repaint_screen(session))
+        check(b"Branch main \xc2\xb7 2/3 loaded" in plain,
+              "resize restores the log position header")
+        rc = session.quit()
+        check(rc == 0, "log position session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_diff_header_hidden_sidebar(root):
+    repo = make_diff_repo(os.path.join(root, "diff-header-repo"))
+    session = PtySession(["diff"], repo, cols=100, lines=24)
+    try:
+        check(session.read_until("Files (8)"), "context header diff loads")
+        check(session.read_until("Binary files"), "bin.dat patch loads")
+        session.drain(0.2)
+        session.send("j")  # bin.dat -> code.ts
+        check(session.read_until("changed"), "code.ts selected for header test")
+        session.drain(0.3)
+        session.send("t")
+        session.drain(0.4)
+        full = (b"Branch main \xc2\xb7 code.ts \xc2\xb7 2/8 "
+                b"\xc2\xb7 +2 -2 \xc2\xb7 unified")
+        plain = without_styles(repaint_screen(session))
+        check(full in plain,
+              "hidden sidebar header shows path, position, counts and layout")
+        check(b"Files (" not in plain, "t hides the file-list sidebar")
+
+        session.send("/code")
+        session.drain(0.3)
+        plain = without_styles(repaint_screen(session))
+        check(b"/code (loaded diff)" in plain,
+              "search prompt keeps footer precedence beside the header context")
+        check(b"Branch main \xc2\xb7 code.ts" in plain,
+              "hidden-sidebar path stays visible while editing search")
+        session.send("\x1b")
+        session.drain(0.3)
+
+        session.resize(40, 24)
+        session.drain(0.4)
+        plain = without_styles(repaint_screen(session))
+        check(b"Branch main \xc2\xb7 code.ts \xc2\xb7 2/8 \xc2\xb7 +2 -2" in plain
+              and b"unified" not in plain,
+              "narrow header keeps path/position/counts and drops layout")
+        session.resize(24, 24)
+        session.drain(0.4)
+        plain = without_styles(repaint_screen(session))
+        check(b"Branch main \xc2\xb7 code.ts" in plain
+              and b"2/8" not in plain and b"+2 -2" not in plain
+              and b"unified" not in plain,
+              "very narrow header keeps the path over lower-priority fields")
+        session.resize(20, 24)
+        session.drain(0.4)
+        plain = without_styles(repaint_screen(session))
+        check("Branch main · …de.ts".encode() in plain
+              and b"code.ts" not in plain,
+              "truncated header path keeps its tail visible")
+
+        session.resize(160, 24)
+        session.drain(0.5)
+        plain = without_styles(repaint_screen(session))
+        check(b"Branch main \xc2\xb7 code.ts \xc2\xb7 2/8 \xc2\xb7 +2 -2 "
+              b"\xc2\xb7 side-by-side" in plain,
+              "resize while hidden updates the layout field")
+        session.send("s")
+        session.drain(0.4)
+        plain = without_styles(repaint_screen(session))
+        check(full in plain, "layout toggle while hidden updates the header")
+
+        session.resize(100, 24)
+        session.drain(0.4)
+        session.send("t")
+        session.drain(0.4)
+        plain = without_styles(repaint_screen(session))
+        check(b"Files (8)" in plain and b"2/8" not in plain
+              and b"unified" not in plain,
+              "showing the sidebar returns to the branch-only header")
+        session.send("t")
+        session.drain(0.4)
+        plain = without_styles(repaint_screen(session))
+        check(full in plain, "hiding the sidebar restores the context header")
+        rc = session.quit()
+        check(rc == 0, "hidden-sidebar header session exits cleanly")
+    finally:
+        session.close()
+
+    # Errors keep the full footer row while the header context stays visible.
+    env, state = make_fake_git_shim(root, "header-error")
+    session = PtySession(["diff"], repo, cols=100, lines=24, env_extra=env)
+    try:
+        check(session.read_until("Files (8)"), "header error session loads")
+        session.drain(0.2)
+        session.send("j")
+        check(session.read_until("changed"), "header code.ts error selection")
+        session.drain(0.2)
+        session.send("t")
+        session.drain(0.3)
+        open(os.path.join(state, "fail-name-status"), "w").close()
+        session.send("r")
+        check(session.read_until("fake name-status failure"),
+              "refresh failure surfaces with the sidebar hidden")
+        plain = without_styles(repaint_screen(session))
+        check(b"fake name-status failure" in plain
+              and b"Branch main \xc2\xb7 code.ts \xc2\xb7 2/8" in plain,
+              "error footer keeps precedence without hiding header context")
+        check(b"? help" not in plain and b"j/k move" not in plain,
+              "error footer replaces the normal shortcut hints")
+        rc = session.quit()
+        check(rc == 0, "header error session exits cleanly")
     finally:
         session.close()
 
@@ -5149,6 +5338,7 @@ def main():
             test_log_redraw(root)
             test_graph(repo)
             test_footer(repo)
+            test_help_clicks(repo)
             test_day_grouping(repo)
             test_config(root)
             test_config_explicit(root)
@@ -5157,6 +5347,8 @@ def main():
             test_status(root)
             test_status_upstream_and_states(root)
             test_diff(root)
+            test_log_header_position(repo)
+            test_diff_header_hidden_sidebar(root)
             test_subdir_path_base(root)
             test_untracked_symlinks(root)
             test_patch_redraw(root)

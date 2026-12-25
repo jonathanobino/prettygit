@@ -493,7 +493,7 @@ static void draw_frame(App *app)
     }
     werase(stdscr);
     if (app->view != PG_VIEW_INSPECTOR && branch_rows()) {
-        draw_segment(0, 0, COLS, app->branch_header, A_BOLD);
+        draw_view_header(app);
     }
     if (app->view == PG_VIEW_STATUS) {
         clamp_status_scroll(app);

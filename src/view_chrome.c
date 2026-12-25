@@ -21,7 +21,8 @@ static const char *const help_lines_log[] = {
     "  j / k, Up / Down        Next / previous commit",
     "  PgUp / PgDn, b / Space  Page up / down",
     "  Home / End, G           First / last commit",
-    "  Mouse wheel             Scroll (click selects a commit)",
+    "  Mouse wheel             Scroll",
+    "  Click a commit          Select and open the inspector",
     "  Tab / Shift-Tab         Pane focus (single pane in this view)",
     "",
     "Log",
@@ -74,7 +75,9 @@ static const char *const help_lines_status[] = {
     "  j / k, Up / Down        Next / previous row",
     "  PgUp / PgDn, b / Space  Page up / down",
     "  Home / End, G           First / last row",
-    "  Mouse wheel             Scroll (click selects a row)",
+    "  Mouse wheel             Scroll",
+    "  Click a group header    Collapse / expand the group",
+    "  Click a file            Select the entry",
     "  Tab / Shift-Tab         Pane focus (single pane in this view)",
     "",
     "Groups and files",
@@ -349,6 +352,145 @@ void draw_footer(App *app)
         !(app->view == PG_VIEW_INSPECTOR && app->message_mode)) {
         draw_hints(y, x, (FooterHint[]){{"r", "refresh"}, {NULL, NULL}},
                    key, attr);
+    }
+}
+
+/* Shared single-line header: the branch, plus contextual position for the
+ * log and (only while the diff file-list sidebar is hidden) the active
+ * file path, file position, counts and layout in priority order. Each
+ * extra field appears only when it fits completely after the higher
+ * priority ones; the path is truncated tail-first when it alone is too
+ * long. */
+#define HEADER_SEP " · "
+#define HEADER_SEP_WIDTH 3
+
+static int header_field(int *x, const char *text, attr_t attr)
+{
+    size_t width;
+
+    if (!text || *x >= COLS) {
+        return 0;
+    }
+    width = pg_text_width(text);
+    if (width == 0 ||
+        (size_t)(COLS - *x) < (size_t)HEADER_SEP_WIDTH + width) {
+        return 0;
+    }
+    draw_segment(0, *x, COLS - *x, HEADER_SEP, (attr_t)A_DIM);
+    *x += HEADER_SEP_WIDTH;
+    draw_segment(0, *x, COLS - *x, text, attr);
+    *x += (int)width;
+    return 1;
+}
+
+static void header_path(int x, const char *path)
+{
+    int avail = COLS - x;
+    size_t width;
+
+    if (avail <= 0) {
+        return;
+    }
+    width = pg_text_width(path);
+    if (width <= (size_t)avail) {
+        draw_segment(0, x, avail, path, A_NORMAL);
+        return;
+    }
+    draw_segment(0, x, 1, "\xE2\x80\xA6", A_NORMAL);
+    if (avail > 1) {
+        draw_segment_offset(0, x + 1, avail - 1, path, A_NORMAL,
+                            width - ((size_t)avail - 1));
+    }
+}
+
+static int header_file_counts(const PgDiffFileEntry *entry, char *buf,
+                              size_t size)
+{
+    if (!entry->has_counts) {
+        return 0;
+    }
+    if (entry->binary_counts) {
+        snprintf(buf, size, "binary");
+        return 1;
+    }
+    if (entry->adds <= 0 && entry->dels <= 0) {
+        return 0;
+    }
+    if (entry->adds > 0 && entry->dels > 0) {
+        snprintf(buf, size, "+%lld -%lld", entry->adds, entry->dels);
+    } else if (entry->adds > 0) {
+        snprintf(buf, size, "+%lld", entry->adds);
+    } else {
+        snprintf(buf, size, "-%lld", entry->dels);
+    }
+    return 1;
+}
+
+void draw_view_header(const App *app)
+{
+    int x;
+    char buf[64];
+
+    if (LINES <= 0 || COLS <= 0) {
+        return;
+    }
+    x = draw_segment(0, 0, COLS, app->branch_header, A_BOLD);
+    if (x <= 0 || x >= COLS) {
+        return;
+    }
+    if (app->view == PG_VIEW_LOG) {
+        size_t loaded = window_commit_total(app);
+
+        if (app->has_selection && loaded > 0 &&
+            app->selected >= app->first_offset) {
+            size_t local = app->selected - app->first_offset;
+
+            if (local < loaded) {
+                snprintf(buf, sizeof(buf), "%zu/%zu loaded", local + 1,
+                         loaded);
+                (void)header_field(&x, buf, A_DIM);
+            }
+        }
+    } else if (app->view == PG_VIEW_DIFF) {
+        int sidebar_w;
+        int diff_x;
+        int diff_w;
+        int tree_visible;
+        int sbs;
+
+        diff_geometry(app, &sidebar_w, &diff_x, &diff_w, &tree_visible, &sbs);
+        if (!tree_visible && app->diff_loaded && app->diff_has_selection &&
+            app->diff_selected < app->diff_meta.count) {
+            const PgDiffFileEntry *entry =
+                &app->diff_meta.files[app->diff_selected];
+            const char *path = entry->path ? entry->path : "";
+            size_t path_width = pg_text_width(path);
+            int counts = 0;
+
+            if (path_width > 0) {
+                if ((size_t)(COLS - x) < (size_t)HEADER_SEP_WIDTH + 1) {
+                    return;
+                }
+                draw_segment(0, x, COLS - x, HEADER_SEP, (attr_t)A_DIM);
+                x += HEADER_SEP_WIDTH;
+                header_path(x, path);
+                if (path_width >= (size_t)(COLS - x)) {
+                    return;
+                }
+                x += (int)path_width;
+            }
+            snprintf(buf, sizeof(buf), "%zu/%zu", app->diff_selected + 1,
+                     app->diff_meta.count);
+            if (!header_field(&x, buf, A_DIM)) {
+                return;
+            }
+            counts = header_file_counts(entry, buf, sizeof(buf));
+            if (counts && !header_field(&x, buf, A_DIM)) {
+                return;
+            }
+            (void)header_field(&x, sbs ? "side-by-side" : "unified",
+                               A_DIM);
+        }
     }
 }
 
