@@ -1664,7 +1664,8 @@ static void test_diff_options_and_argv(void)
     {
         const char *args[] = {"diff"};
         const char *expected[] = {"git", "--no-pager", "ls-files", "--others",
-                                  "--exclude-standard", "-z"};
+                                  "--exclude-standard", "--full-name", "-z",
+                                  "--", ":(top)"};
         options = parse_diff_or_fail(args, 1);
         CHECK(options.mode == PG_DIFF_UNSTAGED);
         CHECK(options.revision_count == 0 && options.no_highlight == 0);
@@ -1681,7 +1682,8 @@ static void test_diff_options_and_argv(void)
     {
         const char *args[] = {"diff", "--no-untracked"};
         const char *expected[] = {"git", "--no-pager", "ls-files", "--others",
-                                  "--exclude-standard", "-z"};
+                                  "--exclude-standard", "--full-name", "-z",
+                                  "--", ":(top)"};
         options = parse_diff_or_fail(args, 2);
         CHECK(options.mode == PG_DIFF_UNSTAGED);
         CHECK(options.include_untracked == 0);
@@ -1697,7 +1699,8 @@ static void test_diff_options_and_argv(void)
     {
         const char *args[] = {"diff", "--", "src/"};
         const char *expected[] = {"git", "--no-pager", "ls-files", "--others",
-                                  "--exclude-standard", "-z", "--", "src/"};
+                                  "--exclude-standard", "--full-name", "-z",
+                                  "--", "src/"};
         options = parse_diff_or_fail(args, 3);
         CHECK(options.pathspec_count == 1);
         argv = pg_diff_build_untracked_argv(&options, &argc);
@@ -1724,9 +1727,10 @@ static void test_diff_options_and_argv(void)
         CHECK(argv != NULL);
         if (argv) {
             const char *patch_expected[] = {
-                "git", "--no-pager", "diff", "--no-ext-diff",
-                "--no-textconv", "--color=never", "--find-renames", "-U3",
-                "--cached", "HEAD", "--", ":(literal)src/x.c"};
+                "git", "--no-pager", "-c", "diff.relative=false", "diff",
+                "--no-ext-diff", "--no-textconv", "--color=never",
+                "--find-renames", "-U3", "--cached", "HEAD", "--",
+                ":(top,literal)src/x.c"};
             check_argv(argv, argc, patch_expected,
                        sizeof(patch_expected) / sizeof(patch_expected[0]));
             pg_diff_free_argv(argv, argc);
@@ -1736,9 +1740,10 @@ static void test_diff_options_and_argv(void)
     {
         const char *args[] = {"diff", "main...HEAD", "--", "src/"};
         const char *expected[] = {
-            "git", "--no-pager", "diff", "--no-ext-diff", "--no-textconv",
-            "--color=never", "--find-renames", "--name-status", "-z",
-            "main...HEAD", "--", "src/"};
+            "git", "--no-pager", "-c", "diff.relative=false", "diff",
+            "--no-ext-diff", "--no-textconv", "--color=never",
+            "--find-renames", "--name-status", "-z", "main...HEAD", "--",
+            "src/"};
         options = parse_diff_or_fail(args, 4);
         CHECK(options.mode == PG_DIFF_REVISIONS);
         CHECK(options.pathspec_count == 1);
@@ -1755,9 +1760,10 @@ static void test_diff_options_and_argv(void)
         /* Rename patch: both literal paths so Git detects the rename. */
         const char *args[] = {"diff", "--staged"};
         const char *expected[] = {
-            "git", "--no-pager", "diff", "--no-ext-diff", "--no-textconv",
-            "--color=never", "--find-renames", "-U3", "--cached", "--",
-            ":(literal)old name.txt", ":(literal)new name.txt"};
+            "git", "--no-pager", "-c", "diff.relative=false", "diff",
+            "--no-ext-diff", "--no-textconv", "--color=never",
+            "--find-renames", "-U3", "--cached", "--",
+            ":(top,literal)old name.txt", ":(top,literal)new name.txt"};
         options = parse_diff_or_fail(args, 2);
         argv = pg_diff_build_patch_argv(&options, "new name.txt",
                                         "old name.txt", &argc);

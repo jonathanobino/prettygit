@@ -1018,9 +1018,7 @@ void draw_diff(const App *app)
         eff_diff_w = diff_w - 1;
     }
     if (app->worker.job && app->diff_has_selection &&
-        (!app->diff_patch_loaded || !app->diff_patch_path ||
-         strcmp(app->diff_patch_path,
-                app->diff_meta.files[app->diff_selected].path) != 0)) {
+        (!app->diff_patch_loaded || !diff_patch_matches_selection(app))) {
         char *loading = dup_printf(
             "Loading diff for %s...",
             app->diff_meta.files[app->diff_selected].path);
@@ -1029,17 +1027,19 @@ void draw_diff(const App *app)
         free(loading);
         return;
     }
-    if (!app->diff_patch_loaded && app->diff_patch_error) {
-        draw_segment(app->diff_top_offset, diff_x, eff_diff_w,
-                     "Could not load diff", (attr_t)A_BOLD);
-        if (content_height() > app->diff_top_offset + 1) {
-            draw_segment(app->diff_top_offset + 1, diff_x, eff_diff_w,
-                         app->diff_patch_error,
-                         pair_attr(&app->theme, PG_PAIR_ERROR));
+    if (!app->diff_patch_loaded) {
+        if (app->diff_patch_error && diff_patch_matches_selection(app)) {
+            draw_segment(app->diff_top_offset, diff_x, eff_diff_w,
+                         "Could not load diff", (attr_t)A_BOLD);
+            if (content_height() > app->diff_top_offset + 1) {
+                draw_segment(app->diff_top_offset + 1, diff_x, eff_diff_w,
+                             app->diff_patch_error,
+                             pair_attr(&app->theme, PG_PAIR_ERROR));
+            }
         }
         return;
     }
-    if (!app->diff_patch_loaded) {
+    if (!diff_patch_matches_selection(app)) {
         return;
     }
     if (sbs && app->diff_patch.hunk_count > 0) {

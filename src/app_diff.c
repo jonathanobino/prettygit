@@ -21,6 +21,186 @@
 
 static int recompute_diff_matches(App *app);
 
+static int strings_equal(const char *a, const char *b)
+{
+    if (!a || !b) {
+        return a == b;
+    }
+    return strcmp(a, b) == 0;
+}
+
+void diff_identity_clear(DiffIdentity *identity)
+{
+    size_t i;
+
+    if (!identity) {
+        return;
+    }
+    for (i = 0; i < sizeof(identity->revision) / sizeof(identity->revision[0]);
+         i++) {
+        free(identity->revision[i]);
+    }
+    for (i = 0; i < identity->pathspec_count; i++) {
+        free(identity->pathspecs[i]);
+    }
+    free(identity->pathspecs);
+    free(identity->path);
+    free(identity->orig_path);
+    free(identity->preview_path);
+    memset(identity, 0, sizeof(*identity));
+}
+
+void diff_clear_identities(App *app)
+{
+    diff_identity_clear(&app->diff_meta_identity);
+    diff_identity_clear(&app->diff_patch_identity);
+    diff_identity_clear(&app->diff_pending_identity);
+}
+
+static int identity_set_string(char **dst, const char *src)
+{
+    *dst = NULL;
+    if (!src) {
+        return 0;
+    }
+    *dst = strdup(src);
+    return *dst ? 0 : -1;
+}
+
+static int diff_identity_build(DiffIdentity *identity,
+                               const PgDiffOptions *options,
+                               const PgDiffFileEntry *entry)
+{
+    size_t i;
+
+    diff_identity_clear(identity);
+    if (options->revision_count > 2 ||
+        (options->revision_count > 0 && !options->revisions) ||
+        (options->pathspec_count > 0 && !options->pathspecs)) {
+        return -1;
+    }
+    identity->mode = options->mode;
+    identity->include_untracked = options->include_untracked ? 1 : 0;
+    identity->revision_count = options->revision_count;
+    for (i = 0; i < options->revision_count; i++) {
+        if (identity_set_string(&identity->revision[i],
+                                options->revisions[i]) != 0) {
+            diff_identity_clear(identity);
+            return -1;
+        }
+    }
+    if (options->pathspec_count > 0) {
+        identity->pathspecs =
+            calloc(options->pathspec_count, sizeof(char *));
+        if (!identity->pathspecs) {
+            diff_identity_clear(identity);
+            return -1;
+        }
+        identity->pathspec_count = options->pathspec_count;
+        for (i = 0; i < options->pathspec_count; i++) {
+            if (identity_set_string(&identity->pathspecs[i],
+                                    options->pathspecs[i]) != 0) {
+                diff_identity_clear(identity);
+                return -1;
+            }
+        }
+    }
+    if (identity_set_string(&identity->preview_path,
+                            options->preview_path) != 0 ||
+        (entry &&
+         (identity_set_string(&identity->path,
+                              entry->path ? entry->path : "") != 0 ||
+          identity_set_string(&identity->orig_path,
+                              entry->orig_path) != 0))) {
+        diff_identity_clear(identity);
+        return -1;
+    }
+    if (entry) {
+        identity->code = entry->code;
+    }
+    identity->valid = 1;
+    return 0;
+}
+
+static int diff_identity_matches_options(const DiffIdentity *identity,
+                                         const PgDiffOptions *options)
+{
+    size_t i;
+
+    if (!identity->valid || identity->mode != options->mode ||
+        identity->include_untracked != (options->include_untracked ? 1 : 0) ||
+        identity->revision_count != options->revision_count ||
+        identity->pathspec_count != options->pathspec_count ||
+        !strings_equal(identity->preview_path, options->preview_path)) {
+        return 0;
+    }
+    for (i = 0; i < options->revision_count; i++) {
+        const char *revision =
+            options->revisions ? options->revisions[i] : NULL;
+
+        if (!strings_equal(identity->revision[i], revision)) {
+            return 0;
+        }
+    }
+    for (i = 0; i < options->pathspec_count; i++) {
+        const char *pathspec =
+            options->pathspecs ? options->pathspecs[i] : NULL;
+
+        if (!strings_equal(identity->pathspecs[i], pathspec)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int diff_identity_matches_entry(const DiffIdentity *identity,
+                                       const App *app)
+{
+    const PgDiffFileEntry *entry;
+
+    if (!app->diff_has_selection || app->diff_selected >= app->diff_meta.count) {
+        return 0;
+    }
+    entry = &app->diff_meta.files[app->diff_selected];
+    return identity->code == entry->code &&
+           strings_equal(identity->path, entry->path ? entry->path : "") &&
+           strings_equal(identity->orig_path, entry->orig_path);
+}
+
+int diff_metadata_matches_options(const App *app)
+{
+    return app->diff_loaded && app->diff_meta_identity.valid &&
+           diff_identity_matches_options(&app->diff_meta_identity,
+                                         &app->diff_options);
+}
+
+int diff_metadata_set_identity(App *app)
+{
+    DiffIdentity identity;
+
+    memset(&identity, 0, sizeof(identity));
+    if (diff_identity_build(&identity, &app->diff_options, NULL) != 0) {
+        return -1;
+    }
+    diff_identity_clear(&app->diff_meta_identity);
+    app->diff_meta_identity = identity;
+    return 0;
+}
+
+int diff_patch_matches_selection(const App *app)
+{
+    return app->diff_patch_identity.valid &&
+           diff_identity_matches_options(&app->diff_patch_identity,
+                                         &app->diff_options) &&
+           diff_identity_matches_entry(&app->diff_patch_identity, app);
+}
+
+void diff_cancel_pending(App *app)
+{
+    pg_diff_worker_cancel(&app->worker);
+    diff_identity_clear(&app->diff_pending_identity);
+}
+
 static void reset_diff_patch_state(App *app)
 {
     pg_diff_patch_free(&app->diff_patch);
@@ -28,6 +208,7 @@ static void reset_diff_patch_state(App *app)
     app->diff_patch_path = NULL;
     free(app->diff_patch_error);
     app->diff_patch_error = NULL;
+    diff_identity_clear(&app->diff_patch_identity);
     app->diff_patch_loaded = 0;
     app->diff_cached_total[0] = app->diff_cached_total[1] = -1;
     app->diff_lang = PG_LANG_PLAIN;
@@ -36,20 +217,31 @@ static void reset_diff_patch_state(App *app)
 
 void install_diff_job(App *app, PgDiffJob *job)
 {
-    {
-        /* Compare against the currently selected metadata path: refresh
-         * metadata reloads clear the installed patch before the async job
-         * arrives. */
-        int same_path =
-            app->diff_has_selection &&
-            app->diff_selected < app->diff_meta.count &&
-            app->diff_meta.files[app->diff_selected].path && job->path &&
-            strcmp(app->diff_meta.files[app->diff_selected].path,
-                   job->path) == 0;
+    DiffIdentity accepted;
+    int accept = 0;
 
-        if (!same_path) {
-            app->diff_hscroll = 0;
+    memset(&accepted, 0, sizeof(accepted));
+    if (app->diff_pending_identity.valid &&
+        diff_identity_matches_options(&app->diff_pending_identity,
+                                      &app->diff_options) &&
+        diff_identity_matches_entry(&app->diff_pending_identity, app)) {
+        accepted = app->diff_pending_identity;
+        memset(&app->diff_pending_identity, 0,
+               sizeof(app->diff_pending_identity));
+        if (strings_equal(accepted.path, job->path ? job->path : "") &&
+            strings_equal(accepted.orig_path, job->orig_path)) {
+            accept = 1;
         }
+    }
+    if (!accept) {
+        diff_identity_clear(&accepted);
+        diff_identity_clear(&app->diff_pending_identity);
+        pg_diff_job_free(job);
+        return;
+    }
+    if (app->diff_patch_identity.valid &&
+        !strings_equal(app->diff_patch_identity.path, accepted.path)) {
+        app->diff_hscroll = 0;
     }
     reset_diff_patch_state(app);
     if (job->result == 0) {
@@ -62,6 +254,8 @@ void install_diff_job(App *app, PgDiffJob *job)
         job->path = NULL;
         free(job->error);
         job->error = NULL;
+        app->diff_patch_identity = accepted;
+        memset(&accepted, 0, sizeof(accepted));
         if (app->diff_patch.line_count > 0) {
             sample = app->diff_patch.lines[0].text;
         }
@@ -89,8 +283,11 @@ void install_diff_job(App *app, PgDiffJob *job)
         app->diff_patch_path = job->path ? strdup(job->path) : NULL;
         app->diff_patch_error = job->error;
         job->error = NULL;
+        app->diff_patch_identity = accepted;
+        memset(&accepted, 0, sizeof(accepted));
         clamp_diff_scrolls(app);
     }
+    diff_identity_clear(&accepted);
     pg_diff_job_free(job);
     /* File matches precede patch lines and keep their positions when the
      * selected file finishes loading. */
@@ -105,16 +302,48 @@ void install_diff_job(App *app, PgDiffJob *job)
 
 void start_diff_load_for_selected(App *app)
 {
+    const PgDiffFileEntry *entry;
+    DiffIdentity identity;
+
     if (!app->diff_loaded || !app->diff_has_selection ||
         app->diff_selected >= app->diff_meta.count) {
         return;
     }
+    entry = &app->diff_meta.files[app->diff_selected];
+    memset(&identity, 0, sizeof(identity));
+    if (diff_identity_build(&identity, &app->diff_options, entry) != 0) {
+        diff_cancel_pending(app);
+        reset_diff_patch_state(app);
+        recompute_diff_matches(app);
+        set_status_error_owned(app, strdup("out of memory"));
+        return;
+    }
+    if (app->diff_patch_identity.valid && !diff_patch_matches_selection(app)) {
+        reset_diff_patch_state(app);
+        recompute_diff_matches(app);
+    }
+    if (!app->worktree_root &&
+        (entry->code == '?' ||
+         app->diff_options.mode == PG_DIFF_PREVIEW)) {
+        char *root = NULL;
+        char *root_error = NULL;
+
+        if (pg_diff_resolve_worktree_root(&root, &root_error) == 0) {
+            app->worktree_root = root;
+        }
+        free(root_error);
+    }
+    app->diff_options.worktree_root = app->worktree_root;
+    diff_cancel_pending(app);
     if (!pg_diff_worker_start(&app->worker, &app->diff_options,
-                              &app->diff_meta.files[app->diff_selected])) {
+                              entry)) {
+        diff_identity_clear(&identity);
         reset_diff_patch_state(app);
         recompute_diff_matches(app);
         set_status_error_owned(app, strdup("Cannot start diff worker"));
+        return;
     }
+    app->diff_pending_identity = identity;
 }
 
 int diff_tree_effective(const App *app)
@@ -972,11 +1201,7 @@ static int recompute_diff_matches(App *app)
             }
         }
     }
-    if (app->diff_patch_loaded && app->diff_patch_path &&
-        app->diff_has_selection &&
-        app->diff_selected < app->diff_meta.count &&
-        strcmp(app->diff_patch_path,
-               app->diff_meta.files[app->diff_selected].path) == 0) {
+    if (app->diff_patch_loaded && diff_patch_matches_selection(app)) {
         for (i = 0; i < app->diff_patch.line_count; i++) {
             if (pg_ascii_case_insensitive_contains(
                     app->diff_patch.lines[i].text, app->confirmed_query)) {
@@ -1054,10 +1279,16 @@ void select_diff_entry(App *app, size_t index)
     ensure_diff_file_visible(app);
     app->diff_cursor_row = diff_row_for_entry(app, index);
     if (changed) {
+        /* The old patch belongs to another file; discard it before the
+         * replacement request starts so a refresh failure cannot leave it
+         * visible under the new selection. */
+        diff_cancel_pending(app);
+        reset_diff_patch_state(app);
         app->diff_scroll = 0;
         app->diff_hscroll = 0;
         app->diff_pending_bottom = 0;
         app->diff_scroll_restore_pending = 0;
+        recompute_diff_matches(app);
         start_diff_load_for_selected(app);
     }
 }
@@ -1258,22 +1489,57 @@ int load_diff_metadata_ex(App *app, const char *select_path,
 {
     PgDiffMeta fresh;
     char *error = NULL;
+    DiffIdentity current_identity;
+    int same_comparison;
     size_t i;
     long long selected_row;
 
-    pg_diff_worker_cancel(&app->worker);
+    memset(&current_identity, 0, sizeof(current_identity));
+    if (diff_identity_build(&current_identity, &app->diff_options,
+                            NULL) != 0) {
+        set_status_error_owned(app, strdup("out of memory"));
+        return 0;
+    }
+    same_comparison = diff_metadata_matches_options(app);
+    if (!same_comparison) {
+        /* A different comparison invalidates both metadata and patch:
+         * even if the new metadata query fails, old content must not
+         * masquerade under the new scope. */
+        diff_cancel_pending(app);
+        reset_diff_patch_state(app);
+        diff_identity_clear(&app->diff_meta_identity);
+        pg_diff_meta_free(&app->diff_meta);
+        app->diff_loaded = 0;
+        app->diff_has_selection = 0;
+        app->diff_selected = 0;
+        app->diff_row_count = 0;
+        app->diff_cursor_row = -1;
+        app->diff_file_scroll = 0;
+        app->diff_scroll = 0;
+        app->diff_hscroll = 0;
+        app->diff_pending_bottom = 0;
+        app->diff_scroll_restore_pending = 0;
+        recompute_diff_matches(app);
+    } else {
+        diff_cancel_pending(app);
+    }
     if (pg_diff_fetch_metadata(&app->diff_options, &fresh, &error) != 0) {
+        diff_identity_clear(&current_identity);
         set_status_error_owned(app, error);
         return 0;
     }
     if (!reserve_diff_rows(app, &fresh)) {
         pg_diff_meta_free(&fresh);
+        diff_identity_clear(&current_identity);
         set_status_error_owned(app, strdup("Cannot allocate diff rows"));
         return 0;
     }
     pg_diff_meta_free(&app->diff_meta);
     app->diff_meta = fresh;
     app->diff_loaded = 1;
+    diff_identity_clear(&app->diff_meta_identity);
+    app->diff_meta_identity = current_identity;
+    memset(&current_identity, 0, sizeof(current_identity));
     diff_rebuild_rows(app);
     app->diff_selected = 0;
     app->diff_has_selection = app->diff_meta.count > 0;
@@ -1325,7 +1591,7 @@ int open_diff_for_status_entry(App *app, const PgStatusEntry *entry)
         set_status(app, "Conflicts stay read-only here; resolve with Git");
         return 0;
     }
-    pg_diff_worker_cancel(&app->worker);
+    diff_cancel_pending(app);
     keep_no_highlight = app->diff_options.no_highlight;
     free(app->diff_options.preview_path);
     pg_diff_options_init_with_config(&app->diff_options, app->config);

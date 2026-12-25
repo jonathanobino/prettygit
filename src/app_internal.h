@@ -48,6 +48,22 @@ typedef struct {
     long long group_adds, group_dels;
 } PgDiffListRow;
 
+/* Identity of diff content: the comparison options plus the selected file
+ * entry (entry fields are NULL/0 for a metadata comparison identity). */
+typedef struct {
+    int valid;
+    PgDiffMode mode;
+    int include_untracked;
+    size_t revision_count;
+    char *revision[2];
+    size_t pathspec_count;
+    char **pathspecs;
+    char *path;
+    char *orig_path;
+    char code;
+    char *preview_path;
+} DiffIdentity;
+
 typedef struct {
     const PgConfig *config; /* borrowed from PgAppConfig */
     PgLogOptions options; /* shallow copy; arrays borrowed from caller */
@@ -135,6 +151,11 @@ typedef struct {
     int diff_patch_loaded;
     char *diff_patch_path;
     char *diff_patch_error;
+    DiffIdentity diff_meta_identity;
+    DiffIdentity diff_patch_identity;
+    DiffIdentity diff_pending_identity;
+    /* Absolute worktree root resolved lazily for untracked previews. */
+    char *worktree_root;
     PgLang diff_lang;
     PgDiffWorker worker;
     int diff_pending_bottom;
@@ -245,6 +266,12 @@ void handle_status_mouse(App *app, const PgInputEvent *event);
 /* Diff view (app_diff.c). */
 void install_diff_job(App *app, PgDiffJob *job);
 void start_diff_load_for_selected(App *app);
+void diff_cancel_pending(App *app);
+void diff_identity_clear(DiffIdentity *identity);
+void diff_clear_identities(App *app);
+int diff_patch_matches_selection(const App *app);
+int diff_metadata_matches_options(const App *app);
+int diff_metadata_set_identity(App *app);
 int diff_tree_effective(const App *app);
 int diff_sbs_preference(const App *app);
 long long diff_display_total(App *app, int sbs);

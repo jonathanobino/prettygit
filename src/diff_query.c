@@ -7,11 +7,13 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "git_argv.h"
 #include "git_error.h"
@@ -235,7 +237,7 @@ int pg_diff_parse_options_with_config(int argc, char **argv, int start_index,
 static int builder_push_literal(struct argv_builder *builder,
                                 const char *path)
 {
-    static const char prefix[] = ":(literal)";
+    static const char prefix[] = ":(top,literal)";
     size_t path_len = strlen(path);
     char *string = malloc(sizeof(prefix) - 1 + path_len + 1);
 
@@ -269,6 +271,11 @@ static char **build_diff_argv(const PgDiffOptions *options,
     memset(&builder, 0, sizeof(builder));
     fail |= pg_builder_push(&builder, "git") != 0;
     fail |= pg_builder_push(&builder, "--no-pager") != 0;
+    /* Keep names and patch headers root-relative even from a subdirectory
+     * and regardless of diff.relative configuration. -c works on older Git
+     * versions where --no-relative is unavailable. */
+    fail |= pg_builder_push(&builder, "-c") != 0;
+    fail |= pg_builder_push(&builder, "diff.relative=false") != 0;
     fail |= pg_builder_push(&builder, use_diff_tree ? "diff-tree" : "diff") != 0;
     fail |= pg_builder_push(&builder, "--no-ext-diff") != 0;
     fail |= pg_builder_push(&builder, "--no-textconv") != 0;
@@ -357,7 +364,7 @@ char **pg_diff_build_untracked_argv(const PgDiffOptions *options,
      * touches the index (unlike `git add -N`, which we must not use). */
     static const char *const args[] = {
         "git", "--no-pager", "ls-files", "--others", "--exclude-standard",
-        "-z",
+        "--full-name", "-z",
     };
     struct argv_builder builder;
     size_t i;
@@ -367,10 +374,18 @@ char **pg_diff_build_untracked_argv(const PgDiffOptions *options,
     for (i = 0; i < sizeof(args) / sizeof(args[0]) && !fail; i++) {
         fail |= pg_builder_push(&builder, args[i]) != 0;
     }
-    if (!fail && options->pathspec_count > 0) {
+    if (!fail) {
         fail |= pg_builder_push(&builder, "--") != 0;
-        for (i = 0; i < options->pathspec_count && !fail; i++) {
-            fail |= pg_builder_push(&builder, options->pathspecs[i]) != 0;
+        if (options->pathspec_count > 0) {
+            /* Explicit user pathspecs keep their current-directory
+             * semantics; --full-name still reports root-relative names. */
+            for (i = 0; i < options->pathspec_count && !fail; i++) {
+                fail |= pg_builder_push(&builder, options->pathspecs[i]) != 0;
+            }
+        } else if (!fail) {
+            /* Without a user filter, enumerate the whole worktree relative
+             * to its root instead of only the current subdirectory. */
+            fail |= pg_builder_push(&builder, ":(top)") != 0;
         }
     }
     if (fail) {
@@ -434,6 +449,53 @@ static int run_git(char *const argv[], size_t max_output,
         pg_set_error(error_out, "could not run git (is git installed?)");
     }
     return -1;
+}
+
+int pg_diff_resolve_worktree_root(char **root_out, char **error_out)
+{
+    char *const argv[] = {"git", "--no-pager", "rev-parse",
+                          "--show-toplevel", NULL};
+    PgGitResult result;
+    char *root;
+    size_t length;
+    int rc;
+
+    if (root_out) {
+        *root_out = NULL;
+    }
+    if (error_out) {
+        *error_out = NULL;
+    }
+    rc = run_git(argv, 8192, &result, "git rev-parse", error_out, NULL);
+    if (rc != 0) {
+        pg_git_result_free(&result);
+        return -1;
+    }
+    length = result.output_len;
+    while (length > 0 && (result.output[length - 1] == '\n' ||
+                          result.output[length - 1] == '\r')) {
+        length--;
+    }
+    if (length == 0 || memchr(result.output, '\0', length) != NULL) {
+        pg_git_result_free(&result);
+        pg_set_error(error_out, "could not determine worktree root");
+        return -1;
+    }
+    root = malloc(length + 1);
+    if (!root) {
+        pg_git_result_free(&result);
+        pg_set_error(error_out, "out of memory");
+        return -1;
+    }
+    memcpy(root, result.output, length);
+    root[length] = '\0';
+    pg_git_result_free(&result);
+    if (root_out) {
+        *root_out = root;
+    } else {
+        free(root);
+    }
+    return 0;
 }
 
 int pg_diff_fetch_metadata(const PgDiffOptions *options, PgDiffMeta *meta,
@@ -591,160 +653,310 @@ static int compare_strings(const void *a, const void *b)
     return strcmp(*sa, *sb);
 }
 
+static int preview_not_regular(const char *path, PgDiffPatch *patch,
+                               char **error_out)
+{
+    if (preview_append_header(patch, "Untracked file (preview)") != 0 ||
+        preview_append_header(patch, path) != 0 ||
+        preview_append_header(patch, "Not a regular file") != 0) {
+        pg_diff_patch_free(patch);
+        pg_set_error(error_out, "out of memory");
+        return -1;
+    }
+    patch->binary = 1;
+    return 0;
+}
+
+static int preview_load_symlink(const char *path, PgDiffPatch *patch,
+                                char **error_out)
+{
+    size_t cap = 256;
+    const size_t max_cap = PG_DIFF_MAX_LINE_STORAGE_BYTES;
+    char *raw = NULL;
+    char *clean;
+    ssize_t got;
+    int truncated = 0;
+    int rc;
+
+    for (;;) {
+        char *grown = realloc(raw, cap + 1);
+
+        if (!grown) {
+            free(raw);
+            pg_diff_patch_free(patch);
+            pg_set_error(error_out, "out of memory");
+            return -1;
+        }
+        raw = grown;
+        do {
+            got = readlink(path, raw, cap);
+        } while (got < 0 && errno == EINTR);
+        if (got < 0) {
+            int saved = errno;
+            free(raw);
+            pg_diff_patch_free(patch);
+            pg_set_error(error_out, "could not read '%s': %s", path,
+                         strerror(saved));
+            return -1;
+        }
+        if ((size_t)got < cap) {
+            break;
+        }
+        if (cap >= max_cap) {
+            truncated = 1;
+            break;
+        }
+        cap *= 2;
+        if (cap > max_cap) {
+            cap = max_cap;
+        }
+    }
+    raw[got] = '\0';
+    clean = pg_text_sanitize(raw);
+    free(raw);
+    if (!clean) {
+        pg_diff_patch_free(patch);
+        pg_set_error(error_out, "out of memory");
+        return -1;
+    }
+    if (preview_append_header(patch, "Untracked symbolic link (preview)") != 0 ||
+        preview_append_header(patch, path) != 0) {
+        free(clean);
+        pg_diff_patch_free(patch);
+        pg_set_error(error_out, "out of memory");
+        return -1;
+    }
+    rc = preview_append_line(patch, clean, strlen(clean));
+    free(clean);
+    if (rc < 0) {
+        pg_diff_patch_free(patch);
+        pg_set_error(error_out, "out of memory");
+        return -1;
+    }
+    if (truncated &&
+        preview_append_header(patch, "Preview truncated") != 0) {
+        pg_diff_patch_free(patch);
+        pg_set_error(error_out, "out of memory");
+        return -1;
+    }
+    return 0;
+}
+
+static int preview_load_directory(const char *path, PgDiffPatch *patch,
+                                  char **error_out)
+{
+    int fd;
+    struct stat fst;
+    DIR *dir;
+    char **names = NULL;
+    size_t name_count = 0;
+    size_t name_cap = 0;
+    struct dirent *entry;
+    int truncated = 0;
+    size_t i;
+
+    fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC |
+                       O_NONBLOCK);
+    if (fd < 0) {
+        pg_diff_patch_free(patch);
+        pg_set_error(error_out, "could not read '%s': %s", path,
+                     strerror(errno));
+        return -1;
+    }
+    if (fstat(fd, &fst) != 0) {
+        int saved = errno;
+        close(fd);
+        pg_diff_patch_free(patch);
+        pg_set_error(error_out, "could not read '%s': %s", path,
+                     strerror(saved));
+        return -1;
+    }
+    if (!S_ISDIR(fst.st_mode)) {
+        close(fd);
+        pg_diff_patch_free(patch);
+        pg_set_error(error_out, "could not read '%s': Not a directory", path);
+        return -1;
+    }
+    dir = fdopendir(fd);
+    if (!dir) {
+        int saved = errno;
+        close(fd);
+        pg_diff_patch_free(patch);
+        pg_set_error(error_out, "could not read '%s': %s", path,
+                     strerror(saved));
+        return -1;
+    }
+    if (preview_append_header(patch, "Untracked directory (preview)") != 0 ||
+        preview_append_header(patch, path) != 0) {
+        closedir(dir);
+        pg_diff_patch_free(patch);
+        pg_set_error(error_out, "out of memory");
+        return -1;
+    }
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 ||
+            strcmp(entry->d_name, "..") == 0) {
+            continue;
+        }
+        if (name_count == name_cap) {
+            size_t new_cap = name_cap ? name_cap * 2 : 32;
+            char **new_data = realloc(names, new_cap * sizeof(char *));
+            if (!new_data) {
+                break;
+            }
+            names = new_data;
+            name_cap = new_cap;
+        }
+        names[name_count] = dup_string(entry->d_name);
+        if (!names[name_count]) {
+            break;
+        }
+        name_count++;
+        if (name_count >= PG_DIFF_PREVIEW_MAX_LINES) {
+            truncated = 1;
+            break;
+        }
+    }
+    closedir(dir);
+    if (name_count > 1) {
+        qsort(names, name_count, sizeof(char *), compare_strings);
+    }
+    for (i = 0; i < name_count; i++) {
+        if (preview_append_line(patch, names[i], strlen(names[i])) < 0) {
+            truncated = -1;
+        }
+        free(names[i]);
+    }
+    free(names);
+    if (truncated < 0) {
+        pg_diff_patch_free(patch);
+        pg_set_error(error_out, "out of memory");
+        return -1;
+    }
+    if (truncated > 0) {
+        (void)preview_append_header(patch, "Preview truncated");
+    }
+    return 0;
+}
+
 int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
                          char **error_out)
 {
-    struct stat st;
-    FILE *file;
+    struct stat lst;
+    struct stat fst;
+    int fd;
     char *content = NULL;
     size_t content_len = 0;
     size_t content_cap = 0;
     int truncated = 0;
+    int read_failed = 0;
+    int saved_errno = 0;
     size_t i;
 
     pg_diff_patch_init(patch);
     if (error_out) {
         *error_out = NULL;
     }
-    if (!path || stat(path, &st) != 0) {
-        pg_set_error(error_out, "could not read '%s': %s", path ? path : "?",
-                  strerror(errno));
+    if (!path) {
+        pg_set_error(error_out, "could not read '?'");
         return -1;
     }
-    if (S_ISDIR(st.st_mode)) {
-        DIR *dir = opendir(path);
-        char **names = NULL;
-        size_t name_count = 0;
-        size_t name_cap = 0;
-        struct dirent *entry;
-
-        if (!dir) {
-            pg_set_error(error_out, "could not read '%s': %s", path,
-                      strerror(errno));
-            return -1;
-        }
-        if (preview_append_header(patch, "Untracked directory (preview)") != 0 ||
-            preview_append_header(patch, path) != 0) {
-            closedir(dir);
-            pg_diff_patch_free(patch);
-            pg_set_error(error_out, "out of memory");
-            return -1;
-        }
-        while ((entry = readdir(dir)) != NULL) {
-            if (strcmp(entry->d_name, ".") == 0 ||
-                strcmp(entry->d_name, "..") == 0) {
-                continue;
-            }
-            if (name_count == name_cap) {
-                size_t new_cap = name_cap ? name_cap * 2 : 32;
-                char **new_data = realloc(names, new_cap * sizeof(char *));
-                if (!new_data) {
-                    break;
-                }
-                names = new_data;
-                name_cap = new_cap;
-            }
-            names[name_count] = dup_string(entry->d_name);
-            if (!names[name_count]) {
-                break;
-            }
-            name_count++;
-            if (name_count >= PG_DIFF_PREVIEW_MAX_LINES) {
-                truncated = 1;
-                break;
-            }
-        }
-        closedir(dir);
-        if (name_count > 1) {
-            qsort(names, name_count, sizeof(char *), compare_strings);
-        }
-        for (i = 0; i < name_count; i++) {
-            if (preview_append_line(patch, names[i], strlen(names[i])) < 0) {
-                truncated = -1;
-            }
-            free(names[i]);
-        }
-        free(names);
-        if (truncated < 0) {
-            pg_diff_patch_free(patch);
-            pg_set_error(error_out, "out of memory");
-            return -1;
-        }
-        if (truncated > 0) {
-            (void)preview_append_header(patch, "Preview truncated");
-        }
-        return 0;
-    }
-    if (!S_ISREG(st.st_mode)) {
-        if (preview_append_header(patch, "Untracked file (preview)") != 0 ||
-            preview_append_header(patch, path) != 0 ||
-            preview_append_header(patch, "Not a regular file") != 0) {
-            pg_diff_patch_free(patch);
-            pg_set_error(error_out, "out of memory");
-            return -1;
-        }
-        patch->binary = 1;
-        return 0;
-    }
-
-    file = fopen(path, "rb");
-    if (!file) {
-        pg_set_error(error_out, "could not read '%s': %s", path, strerror(errno));
+    if (lstat(path, &lst) != 0) {
+        pg_set_error(error_out, "could not read '%s': %s", path,
+                     strerror(errno));
         return -1;
+    }
+    if (S_ISLNK(lst.st_mode)) {
+        return preview_load_symlink(path, patch, error_out);
+    }
+    if (S_ISDIR(lst.st_mode)) {
+        return preview_load_directory(path, patch, error_out);
+    }
+    if (!S_ISREG(lst.st_mode)) {
+        return preview_not_regular(path, patch, error_out);
+    }
+
+    /* O_NOFOLLOW + O_NONBLOCK keep a last-moment symlink/FIFO swap from
+     * following or blocking; the opened descriptor is type-checked again. */
+    fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        pg_set_error(error_out, "could not read '%s': %s", path,
+                     strerror(errno));
+        return -1;
+    }
+    if (fstat(fd, &fst) != 0) {
+        saved_errno = errno;
+        close(fd);
+        pg_set_error(error_out, "could not read '%s': %s", path,
+                     strerror(saved_errno));
+        return -1;
+    }
+    if (!S_ISREG(fst.st_mode)) {
+        close(fd);
+        return preview_not_regular(path, patch, error_out);
     }
     for (;;) {
         char chunk[8192];
         size_t want = sizeof(chunk);
-        size_t got;
+        ssize_t got;
+
+        if (content_len >= PG_DIFF_PREVIEW_MAX_BYTES) {
+            char probe;
+            ssize_t extra;
+
+            do {
+                extra = read(fd, &probe, 1);
+            } while (extra < 0 && errno == EINTR);
+            if (extra > 0) {
+                truncated = 1;
+            } else if (extra < 0) {
+                read_failed = 1;
+                saved_errno = errno;
+            }
+            break;
+        }
         if (content_len + want > PG_DIFF_PREVIEW_MAX_BYTES) {
             want = PG_DIFF_PREVIEW_MAX_BYTES - content_len;
-            if (want == 0) {
-                truncated = 1;
-                break;
-            }
         }
-        got = fread(chunk, 1, want, file);
-        if (got > 0) {
-            if (content_len + got + 1 > content_cap) {
-                size_t new_cap = content_cap ? content_cap * 2 : 16384;
-                char *new_data;
-                while (new_cap < content_len + got + 1) {
-                    new_cap *= 2;
-                }
-                new_data = realloc(content, new_cap);
-                if (!new_data) {
-                    fclose(file);
-                    free(content);
-                    pg_diff_patch_free(patch);
-                    pg_set_error(error_out, "out of memory");
-                    return -1;
-                }
-                content = new_data;
-                content_cap = new_cap;
-            }
-            memcpy(content + content_len, chunk, got);
-            content_len += got;
+        do {
+            got = read(fd, chunk, want);
+        } while (got < 0 && errno == EINTR);
+        if (got < 0) {
+            read_failed = 1;
+            saved_errno = errno;
+            break;
         }
-        if (got < want) {
-            if (ferror(file)) {
-                fclose(file);
+        if (got == 0) {
+            break;
+        }
+        if (content_len + (size_t)got + 1 > content_cap) {
+            size_t new_cap = content_cap ? content_cap * 2 : 16384;
+            char *new_data;
+            while (new_cap < content_len + (size_t)got + 1) {
+                new_cap *= 2;
+            }
+            new_data = realloc(content, new_cap);
+            if (!new_data) {
+                close(fd);
                 free(content);
                 pg_diff_patch_free(patch);
-                pg_set_error(error_out, "could not read '%s': %s", path,
-                          strerror(errno));
+                pg_set_error(error_out, "out of memory");
                 return -1;
             }
-            break;
+            content = new_data;
+            content_cap = new_cap;
         }
-        if (content_len >= PG_DIFF_PREVIEW_MAX_BYTES) {
-            /* Probe one more byte to know whether more remains. */
-            if (fgetc(file) != EOF) {
-                truncated = 1;
-            }
-            break;
-        }
+        memcpy(content + content_len, chunk, (size_t)got);
+        content_len += (size_t)got;
     }
-    fclose(file);
+    close(fd);
+    if (read_failed) {
+        free(content);
+        pg_diff_patch_free(patch);
+        pg_set_error(error_out, "could not read '%s': %s", path,
+                     strerror(saved_errno));
+        return -1;
+    }
 
     {
         int is_binary = 0;
@@ -765,7 +977,7 @@ int pg_diff_load_preview(const char *path, PgDiffPatch *patch,
         if (is_binary) {
             char size_text[64];
             snprintf(size_text, sizeof(size_text), "%lld bytes",
-                     (long long)st.st_size);
+                     (long long)fst.st_size);
             patch->binary = 1;
             if (preview_append_header(patch, "Binary file") != 0 ||
                 preview_append_header(patch, size_text) != 0) {
@@ -825,12 +1037,16 @@ static int make_added_patch(const char *path, PgDiffPatch *patch,
                             char **error_out)
 {
     int was_truncated = 0;
+    int was_symlink = 0;
     size_t i;
     char *line;
 
     for (i = 0; i < patch->header_count; i++) {
         if (strcmp(patch->header_lines[i], "Preview truncated") == 0) {
             was_truncated = 1;
+        } else if (strcmp(patch->header_lines[i],
+                          "Untracked symbolic link (preview)") == 0) {
+            was_symlink = 1;
         }
         free(patch->header_lines[i]);
     }
@@ -846,6 +1062,11 @@ static int make_added_patch(const char *path, PgDiffPatch *patch,
         return -1;
     }
     free(line);
+    if (was_symlink &&
+        preview_append_header(patch, "new file mode 120000") != 0) {
+        pg_set_error(error_out, "out of memory");
+        return -1;
+    }
     if (patch->binary) {
         line = format_alloc("Binary files /dev/null and b/%s differ", path);
         if (!line || preview_append_header(patch, line) != 0) {
@@ -898,6 +1119,37 @@ static int make_added_patch(const char *path, PgDiffPatch *patch,
     return 0;
 }
 
+static char *preview_path_with_root(const PgDiffOptions *options,
+                                    const char *path)
+{
+    const char *root;
+    size_t root_len;
+    size_t path_len;
+    int need_slash;
+    char *result;
+
+    if (!path) {
+        return NULL;
+    }
+    root = options ? options->worktree_root : NULL;
+    if (path[0] == '/' || !root || root[0] == '\0') {
+        return dup_string(path);
+    }
+    root_len = strlen(root);
+    path_len = strlen(path);
+    need_slash = root[root_len - 1] != '/';
+    result = malloc(root_len + (size_t)need_slash + path_len + 1);
+    if (!result) {
+        return NULL;
+    }
+    memcpy(result, root, root_len);
+    if (need_slash) {
+        result[root_len] = '/';
+    }
+    memcpy(result + root_len + need_slash, path, path_len + 1);
+    return result;
+}
+
 int pg_diff_fetch_patch(const PgDiffOptions *options, const char *path,
                         const char *orig_path, int is_untracked,
                         PgDiffPatch *patch, char **error_out,
@@ -906,6 +1158,7 @@ int pg_diff_fetch_patch(const PgDiffOptions *options, const char *path,
     size_t argc = 0;
     char **argv;
     PgGitResult result;
+    char *preview_path;
     int rc;
 
     pg_diff_patch_init(patch);
@@ -913,13 +1166,29 @@ int pg_diff_fetch_patch(const PgDiffOptions *options, const char *path,
         *error_out = NULL;
     }
     if (options->mode == PG_DIFF_PREVIEW) {
-        return pg_diff_load_preview(options->preview_path, patch,
-                                    error_out) == 0
-                   ? 0
-                   : -1;
+        preview_path =
+            preview_path_with_root(options, options->preview_path);
+        if (!preview_path) {
+            if (!options->preview_path) {
+                pg_set_error(error_out, "could not read '?'");
+            } else {
+                pg_set_error(error_out, "out of memory");
+            }
+            return -1;
+        }
+        rc = pg_diff_load_preview(preview_path, patch, error_out);
+        free(preview_path);
+        return rc == 0 ? 0 : -1;
     }
     if (is_untracked) {
-        if (pg_diff_load_preview(path, patch, error_out) != 0) {
+        preview_path = preview_path_with_root(options, path);
+        if (!preview_path) {
+            pg_set_error(error_out, "out of memory");
+            return -1;
+        }
+        rc = pg_diff_load_preview(preview_path, patch, error_out);
+        free(preview_path);
+        if (rc != 0) {
             return -1;
         }
         return make_added_patch(path, patch, error_out);

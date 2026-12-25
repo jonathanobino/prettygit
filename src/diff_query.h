@@ -35,6 +35,10 @@ typedef struct {
     const char *const *pathspecs; /* borrowed argv strings */
     size_t pathspec_count;
     char *preview_path; /* owned; PG_DIFF_PREVIEW only */
+    /* Borrowed absolute worktree root used to resolve relative preview
+     * paths (untracked entries are root-relative). NULL keeps the legacy
+     * current-directory base for direct library callers. */
+    const char *worktree_root;
 } PgDiffOptions;
 
 /* Parse argv[start_index..argc). Returns 0, 1 for --help, -1 on error
@@ -56,6 +60,11 @@ void pg_diff_options_free(PgDiffOptions *options);
 
 /* Construct preview-mode options owning a copy of path. */
 void pg_diff_options_for_preview(PgDiffOptions *options, const char *path);
+
+/* Resolve the absolute worktree root (git rev-parse --show-toplevel).
+ * Returns 0 with a newly allocated path in *root_out or -1 with a newly
+ * allocated message in *error_out. */
+int pg_diff_resolve_worktree_root(char **root_out, char **error_out);
 
 char **pg_diff_build_name_status_argv(const PgDiffOptions *options,
                                       size_t *argc_out);

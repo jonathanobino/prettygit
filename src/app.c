@@ -268,7 +268,7 @@ static void build_inspector_diff_options(App *app)
 
 static int install_inspector(App *app, PgCommitInfo *info)
 {
-    pg_diff_worker_cancel(&app->worker);
+    diff_cancel_pending(app);
     if (app->view != PG_VIEW_INSPECTOR) {
         app->prev_view = app->view;
     }
@@ -638,6 +638,7 @@ static void app_free(App *app)
     pg_watch_destroy(app->watch);
     app->watch = NULL;
     pg_diff_worker_destroy(&app->worker);
+    diff_clear_identities(app);
     free_window_pages(app);
     free(app->confirmed_query);
     free(app->matches);
@@ -660,6 +661,7 @@ static void app_free(App *app)
     pg_diff_patch_free(&app->diff_patch);
     free(app->diff_patch_path);
     free(app->diff_patch_error);
+    free(app->worktree_root);
     free(app->diff_matches);
     free(app->diff_options.preview_path);
     free((void *)app->inspector_revisions);
@@ -741,7 +743,8 @@ int pg_app_run(const PgAppConfig *config)
         app.diff_loaded = 1;
         app.diff_has_selection = app.diff_meta.count > 0;
         app.diff_selected = 0;
-        if (!reserve_diff_rows(&app, &app.diff_meta)) {
+        if (!reserve_diff_rows(&app, &app.diff_meta) ||
+            diff_metadata_set_identity(&app) != 0) {
             fprintf(stderr, "Cannot allocate diff rows\n");
             app_free(&app);
             return 1;

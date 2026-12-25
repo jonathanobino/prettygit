@@ -532,6 +532,7 @@ int refresh_diff_ex(App *app, int announce)
     long long saved_scroll = app->diff_scroll;
     long long saved_hscroll = app->diff_hscroll;
     int same_path = 0;
+    int same_comparison = 0;
     int was_visible = 0;
 
     if (app->diff_options.mode == PG_DIFF_PREVIEW) {
@@ -558,12 +559,13 @@ int refresh_diff_ex(App *app, int announce)
     if (saved_has_selection && app->diff_selected < app->diff_meta.count) {
         selected_path = strdup(app->diff_meta.files[app->diff_selected].path);
     }
+    same_comparison = diff_metadata_matches_options(app);
     if (!load_diff_metadata_ex(app, selected_path, 0)) {
         free(selected_path);
         return 0;
     }
     app->diff_focus_file = saved_focus;
-    if (selected_path && app->diff_has_selection &&
+    if (same_comparison && selected_path && app->diff_has_selection &&
         app->diff_selected < app->diff_meta.count &&
         strcmp(app->diff_meta.files[app->diff_selected].path,
                selected_path) == 0) {

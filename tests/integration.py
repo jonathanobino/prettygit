@@ -19,6 +19,7 @@ import os
 import pty
 import re
 import select
+import shlex
 import shutil
 import signal
 import stat
@@ -742,6 +743,14 @@ def local_date(ts):
 
 def without_styles(output):
     return re.sub(rb"\x1b(?:\(B|\[[0-9;]*m)", b"", output)
+
+
+def repaint_screen(session, settle=0.7):
+    """Force a full terminal repaint and return the plain redrawn screen."""
+    session.output = b""
+    session.resize(session.cols, session.lines)
+    session.drain(settle)
+    return without_styles(session.output)
 
 
 def test_footer(repo):
@@ -3519,6 +3528,570 @@ def test_watch_extras(root):
         session.close()
 
 
+def make_subdir_path_repo(path):
+    os.makedirs(os.path.join(path, "sub"))
+    with open(os.path.join(path, "x.c"), "w") as h:
+        h.write("ROOT_BASE_ONLY\n")
+    with open(os.path.join(path, "sub", "x.c"), "w") as h:
+        h.write("SUB_BASE_ONLY\n")
+    git(path, "init", "-q", "-b", "main", ".")
+    git(path, "add", "x.c", "sub/x.c")
+    git(path, "commit", "-q", "-m", "base")
+    with open(os.path.join(path, "x.c"), "w") as h:
+        h.write("ROOT_BASE_ONLY\nROOT_STAGED_ONLY\n")
+    with open(os.path.join(path, "sub", "x.c"), "w") as h:
+        h.write("SUB_BASE_ONLY\nSUB_STAGED_ONLY\n")
+    git(path, "add", "x.c", "sub/x.c")
+    with open(os.path.join(path, "x.c"), "a") as h:
+        h.write("ROOT_UNSTAGED_ONLY\n")
+    with open(os.path.join(path, "sub", "x.c"), "a") as h:
+        h.write("SUB_UNSTAGED_ONLY\n")
+    with open(os.path.join(path, "untracked.c"), "w") as h:
+        h.write("ROOT_UNTRACKED_ONLY\n")
+    with open(os.path.join(path, "sub", "untracked.c"), "w") as h:
+        h.write("SUB_UNTRACKED_ONLY\n")
+    return path
+
+
+def test_subdir_path_base(root):
+    repo = make_subdir_path_repo(os.path.join(root, "subdir-path-repo"))
+    before = repo_snapshot(repo)
+
+    def expect_screen(session, present, absent, label):
+        plain = repaint_screen(session)
+        check(present.encode() in plain and
+              all(name.encode() not in plain for name in absent),
+              label)
+
+    for where, cwd in (("root", repo), ("sub", os.path.join(repo, "sub"))):
+        # Unstaged diff: tracked and untracked names are rooted consistently.
+        session = PtySession(["diff"], cwd, cols=110, lines=24)
+        try:
+            check(session.read_until("Files (4)"),
+                  "diff from %s lists both same-named files and untracked" % where)
+            session.output = b""
+            session.send("/sub/x.c\r")
+            check(session.read_until("SUB_UNSTAGED_ONLY"),
+                  "unstaged sub/x.c patch follows %s cwd" % where)
+            expect_screen(session, "SUB_UNSTAGED_ONLY",
+                          ["ROOT_UNSTAGED_ONLY"],
+                          "unstaged sub/x.c has only its content (%s)" % where)
+            session.output = b""
+            session.send("\x1b")
+            session.drain(0.2)
+            session.output = b""
+            session.send("/sub/untracked.c\r")
+            check(session.read_until("SUB_UNTRACKED_ONLY"),
+                  "untracked sub preview resolves from %s cwd" % where)
+            expect_screen(session, "SUB_UNTRACKED_ONLY",
+                          ["ROOT_UNTRACKED_ONLY"],
+                          "untracked sub preview hides root content (%s)" % where)
+            session.output = b""
+            session.send("\x1b")
+            session.drain(0.2)
+            session.output = b""
+            session.send("G")
+            check(session.read_until("ROOT_UNSTAGED_ONLY"),
+                  "unstaged root x.c opens by selection (%s)" % where)
+            expect_screen(session, "ROOT_UNSTAGED_ONLY",
+                          ["SUB_UNSTAGED_ONLY"],
+                          "unstaged root x.c has only root content (%s)" % where)
+            session.output = b""
+            session.send("/untracked.c\r")
+            check(session.read_until("SUB_UNTRACKED_ONLY"),
+                  "untracked search selects nested preview first (%s)" % where)
+            session.output = b""
+            session.send("n")
+            check(session.read_until("ROOT_UNTRACKED_ONLY"),
+                  "next untracked match selects root preview (%s)" % where)
+            expect_screen(session, "ROOT_UNTRACKED_ONLY",
+                          ["SUB_UNTRACKED_ONLY"],
+                          "untracked root preview hides sub content (%s)" % where)
+            check(session.quit() == 0,
+                  "unstaged subdir diff session exits cleanly (%s)" % where)
+        finally:
+            session.close()
+
+        # Staged diff: initial selection is sub/x.c, G selects root x.c.
+        session = PtySession(["diff", "--staged"], cwd, cols=110, lines=24)
+        try:
+            check(session.read_until("SUB_STAGED_ONLY"),
+                  "staged diff initial sub/x.c patch (%s)" % where)
+            expect_screen(session, "SUB_STAGED_ONLY",
+                          ["ROOT_STAGED_ONLY"],
+                          "staged sub/x.c has only its content (%s)" % where)
+            session.output = b""
+            session.send("G")
+            check(session.read_until("ROOT_STAGED_ONLY"),
+                  "staged root x.c patch (%s)" % where)
+            expect_screen(session, "ROOT_STAGED_ONLY",
+                          ["SUB_STAGED_ONLY"],
+                          "staged root x.c has only root content (%s)" % where)
+            check(session.quit() == 0,
+                  "staged subdir diff session exits cleanly (%s)" % where)
+        finally:
+            session.close()
+
+        # User pathspecs keep their current-directory meaning.
+        expected = (("ROOT_STAGED_ONLY", "SUB_STAGED_ONLY") if where == "root"
+                    else ("SUB_STAGED_ONLY", "ROOT_STAGED_ONLY"))
+        session = PtySession(["diff", "--staged", "--", "x.c"], cwd,
+                             cols=110, lines=24)
+        try:
+            check(session.read_until("Files (1)"),
+                  "--staged -- x.c filters relative to %s" % where)
+            check(session.read_until(expected[0]),
+                  "--staged -- x.c opens the %s x.c (%s)" % (where, where))
+            expect_screen(session, expected[0], [expected[1]],
+                          "--staged -- x.c patch base is %s-dependent" % where)
+            check(session.quit() == 0,
+                  "filtered staged subdir session exits cleanly (%s)" % where)
+        finally:
+            session.close()
+
+        expected = (("ROOT_UNSTAGED_ONLY", "SUB_UNSTAGED_ONLY") if where == "root"
+                    else ("SUB_UNSTAGED_ONLY", "ROOT_UNSTAGED_ONLY"))
+        session = PtySession(["diff", "--", "x.c"], cwd, cols=110, lines=24)
+        try:
+            check(session.read_until("Files (1)"),
+                  "-- x.c filters relative to %s" % where)
+            check(session.read_until(expected[0]),
+                  "-- x.c opens the %s x.c" % where)
+            expect_screen(session, expected[0], [expected[1]],
+                          "-- x.c patch base is %s-dependent" % where)
+            check(session.quit() == 0,
+                  "filtered unstaged subdir session exits cleanly (%s)" % where)
+        finally:
+            session.close()
+
+        # Status selection by exact root-relative path, including untracked.
+        session = PtySession(["status"], cwd, cols=100, lines=24)
+        try:
+            check(session.read_until("Staged changes"),
+                  "status from %s loads" % where)
+            session.send("j")  # staged sub/x.c
+            session.drain(0.2)
+            session.output = b""
+            session.send("\r")
+            check(session.read_until("SUB_STAGED_ONLY"),
+                  "status staged sub/x.c opens from %s" % where)
+            expect_screen(session, "SUB_STAGED_ONLY",
+                          ["ROOT_STAGED_ONLY"],
+                          "status staged sub/x.c patch (%s)" % where)
+            session.output = b""
+            session.send("2")
+            check(session.read_until("Staged changes"),
+                  "back to status from staged sub/x.c (%s)" % where)
+            session.send("j")  # staged root x.c
+            session.drain(0.2)
+            session.output = b""
+            session.send("\r")
+            check(session.read_until("ROOT_STAGED_ONLY"),
+                  "status staged root x.c opens from %s" % where)
+            expect_screen(session, "ROOT_STAGED_ONLY",
+                          ["SUB_STAGED_ONLY"],
+                          "status staged root x.c patch (%s)" % where)
+            session.output = b""
+            session.send("2")
+            check(session.read_until("Staged changes"),
+                  "back to status from staged root x.c (%s)" % where)
+            session.send("G")  # untracked root untracked.c
+            session.drain(0.2)
+            session.output = b""
+            session.send("\r")
+            check(session.read_until("ROOT_UNTRACKED_ONLY"),
+                  "status untracked root.c opens from %s" % where)
+            expect_screen(session, "ROOT_UNTRACKED_ONLY",
+                          ["SUB_UNTRACKED_ONLY"],
+                          "status untracked root preview (%s)" % where)
+            session.output = b""
+            session.send("2")
+            check(session.read_until("Staged changes"),
+                  "back to status from untracked root (%s)" % where)
+            session.send("k")  # untracked sub/untracked.c
+            session.drain(0.2)
+            session.output = b""
+            session.send("\r")
+            check(session.read_until("SUB_UNTRACKED_ONLY"),
+                  "status untracked sub/untracked.c opens from %s" % where)
+            expect_screen(session, "SUB_UNTRACKED_ONLY",
+                          ["ROOT_UNTRACKED_ONLY"],
+                          "status untracked sub preview (%s)" % where)
+            session.output = b""
+            session.send("2")
+            check(session.read_until("Staged changes"),
+                  "back to status from untracked sub (%s)" % where)
+            session.send("\x1b[H")  # Home -> staged header
+            session.send("jjjjj")  # -> unstaged root x.c
+            session.drain(0.2)
+            session.output = b""
+            session.send("\r")
+            check(session.read_until("ROOT_UNSTAGED_ONLY"),
+                  "status unstaged root x.c opens from %s" % where)
+            expect_screen(session, "ROOT_UNSTAGED_ONLY",
+                          ["SUB_UNSTAGED_ONLY"],
+                          "status unstaged root patch (%s)" % where)
+            session.output = b""
+            session.send("2")
+            check(session.read_until("Staged changes"),
+                  "back to status from unstaged root (%s)" % where)
+            session.send("k")  # unstaged sub/x.c
+            session.drain(0.2)
+            session.output = b""
+            session.send("\r")
+            check(session.read_until("SUB_UNSTAGED_ONLY"),
+                  "status unstaged sub/x.c opens from %s" % where)
+            expect_screen(session, "SUB_UNSTAGED_ONLY",
+                          ["ROOT_UNSTAGED_ONLY"],
+                          "status unstaged sub patch (%s)" % where)
+            check(session.quit() == 0,
+                  "status subdir session exits cleanly (%s)" % where)
+        finally:
+            session.close()
+
+        # Inspector root commit lists and patches both files by root path.
+        session = PtySession(["show", "HEAD"], cwd, cols=110, lines=24)
+        try:
+            check(session.read_until("SUB_BASE_ONLY"),
+                  "inspector initial sub/x.c patch from %s" % where)
+            expect_screen(session, "SUB_BASE_ONLY", ["ROOT_BASE_ONLY"],
+                          "inspector sub/x.c patch (%s)" % where)
+            session.output = b""
+            session.send("\t")
+            session.send("G")
+            check(session.read_until("ROOT_BASE_ONLY"),
+                  "inspector root x.c patch from %s" % where)
+            expect_screen(session, "ROOT_BASE_ONLY", ["SUB_BASE_ONLY"],
+                          "inspector root x.c patch (%s)" % where)
+            check(session.quit() == 0,
+                  "inspector subdir session exits cleanly (%s)" % where)
+        finally:
+            session.close()
+
+    check(repo_snapshot(repo) == before,
+          "subdirectory path scenarios are read-only")
+
+
+def make_fake_git_shim(root, name):
+    base = os.path.join(root, "fakegit-" + name)
+    bin_dir = os.path.join(base, "bin")
+    state = os.path.join(base, "state")
+    os.makedirs(bin_dir)
+    os.makedirs(state)
+    real_git = shutil.which("git")
+    script = os.path.join(bin_dir, "git")
+    with open(script, "w", encoding="utf-8") as handle:
+        handle.write(
+            "#!/bin/sh\n"
+            "state=%s\n"
+            "name_status=0\n"
+            "patch=0\n"
+            "for arg in \"$@\"; do\n"
+            "  case \"$arg\" in\n"
+            "    --name-status) name_status=1 ;;\n"
+            "    -U3) patch=1 ;;\n"
+            "  esac\n"
+            "done\n"
+            "if [ \"$name_status\" = 1 ] && "
+            "[ -e \"$state/fail-name-status\" ]; then\n"
+            "  echo 'fake name-status failure' >&2\n"
+            "  exit 42\n"
+            "fi\n"
+            "if [ \"$patch\" = 1 ] && [ -e \"$state/delay-patch\" ]; then\n"
+            "  : > \"$state/patch-started\"\n"
+            "  sleep 3\n"
+            "fi\n"
+            "exec %s \"$@\"\n"
+            % (shlex.quote(state), shlex.quote(real_git))
+        )
+    os.chmod(script, 0o755)
+    path = bin_dir + os.pathsep + os.environ.get("PATH", "")
+    return {"PATH": path}, state
+
+
+def wait_for_file(path, timeout=3.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if os.path.exists(path):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_stale_patch_selection(root):
+    repo = os.path.join(root, "stale-selection-repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(repo, "a.txt"), "w") as h:
+        h.write("a base\n")
+    with open(os.path.join(repo, "b.txt"), "w") as h:
+        h.write("b base\n")
+    git(repo, "add", "a.txt", "b.txt")
+    git(repo, "commit", "-q", "-m", "base")
+    with open(os.path.join(repo, "a.txt"), "a") as h:
+        h.write("ALPHA_ONLY_A\n")
+    with open(os.path.join(repo, "b.txt"), "a") as h:
+        h.write("BETA_ONLY_B\n")
+
+    env, state = make_fake_git_shim(root, "stale-selection")
+    delay = os.path.join(state, "delay-patch")
+    started = os.path.join(state, "patch-started")
+    fail = os.path.join(state, "fail-name-status")
+    session = PtySession(["diff"], repo, cols=100, lines=24, env_extra=env)
+    try:
+        check(session.read_until("ALPHA_ONLY_A"),
+              "stale selection: initial A patch loads")
+        session.output = b""
+        open(delay, "w").close()
+        session.send("j")
+        check(session.read_until("Loading diff for b.txt"),
+              "stale selection: delayed B shows loading")
+        check(wait_for_file(started),
+              "stale selection: delayed B patch request started")
+        open(fail, "w").close()
+        session.send("r")
+        check(session.read_until("fake name-status failure"),
+              "stale selection: refresh failure cause is visible")
+        plain = repaint_screen(session)
+        check(b"ALPHA_ONLY_A" not in plain,
+              "stale selection: A is not shown under B after failed refresh")
+        check(b"fake name-status failure" in plain,
+              "stale selection: metadata failure remains on screen")
+        os.unlink(fail)
+        os.unlink(delay)
+        session.output = b""
+        session.send("r")
+        check(session.read_until("BETA_ONLY_B"),
+              "stale selection: retry refresh loads B")
+        plain = repaint_screen(session)
+        check(b"BETA_ONLY_B" in plain and b"ALPHA_ONLY_A" not in plain,
+              "stale selection: B replaces A after retry")
+        check(session.quit() == 0,
+              "stale selection session exits cleanly")
+    finally:
+        session.close()
+
+    # Changing comparison on the same path (staged -> unstaged) must also
+    # invalidate the old patch, including when metadata reload fails.
+    repo2 = os.path.join(root, "stale-comparison-repo")
+    os.makedirs(repo2)
+    git(repo2, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(repo2, "same.txt"), "w") as h:
+        h.write("BASE1_UNIQUE_OLD\nbase2\n")
+    git(repo2, "add", "same.txt")
+    git(repo2, "commit", "-q", "-m", "base")
+    with open(os.path.join(repo2, "same.txt"), "w") as h:
+        h.write("STAGED1_LINE\nbase2\n")
+    git(repo2, "add", "same.txt")
+    with open(os.path.join(repo2, "same.txt"), "w") as h:
+        h.write("STAGED1_LINE\nUNSTAGED2_UNIQUE_NEW\n")
+
+    env2, state2 = make_fake_git_shim(root, "stale-comparison")
+    delay2 = os.path.join(state2, "delay-patch")
+    started2 = os.path.join(state2, "patch-started")
+    fail2 = os.path.join(state2, "fail-name-status")
+    session = PtySession(["status"], repo2, cols=100, lines=24,
+                         env_extra=env2)
+    try:
+        check(session.read_until("Staged changes"),
+              "stale comparison: status loads")
+        session.send("j")  # staged same.txt
+        session.drain(0.2)
+        session.output = b""
+        session.send("\r")
+        check(session.read_until("BASE1_UNIQUE_OLD"),
+              "stale comparison: staged patch A loads")
+        plain = repaint_screen(session)
+        check(b"BASE1_UNIQUE_OLD" in plain and
+              b"UNSTAGED2_UNIQUE_NEW" not in plain,
+              "stale comparison: staged comparison shows staged content")
+        session.output = b""
+        session.send("2")
+        check(session.read_until("Staged changes"),
+              "stale comparison: back to status")
+        open(delay2, "w").close()
+        session.send("G")  # unstaged entry for the same path
+        session.drain(0.2)
+        session.output = b""
+        session.send("\r")
+        check(session.read_until("Loading diff for same.txt"),
+              "stale comparison: delayed unstaged patch shows loading")
+        check(wait_for_file(started2),
+              "stale comparison: delayed unstaged patch started")
+        open(fail2, "w").close()
+        session.send("r")
+        check(session.read_until("fake name-status failure"),
+              "stale comparison: refresh failure cause is visible")
+        plain = repaint_screen(session)
+        check(b"BASE1_UNIQUE_OLD" not in plain,
+              "stale comparison: old staged patch absent under unstaged")
+        check(b"fake name-status failure" in plain,
+              "stale comparison: failure cause remains visible")
+        os.unlink(fail2)
+        os.unlink(delay2)
+        session.output = b""
+        session.send("r")
+        check(session.read_until("UNSTAGED2_UNIQUE_NEW"),
+              "stale comparison: retry loads unstaged patch")
+        plain = repaint_screen(session)
+        check(b"UNSTAGED2_UNIQUE_NEW" in plain and
+              b"BASE1_UNIQUE_OLD" not in plain,
+              "stale comparison: unstaged patch replaces staged content")
+
+        # Comparison change whose metadata reload fails must not leave the
+        # previous comparison's patch reachable from the diff view.
+        session.output = b""
+        session.send("2")
+        check(session.read_until("Staged changes"),
+              "stale comparison: back to status for retry test")
+        session.send("\x1b[H")  # staged header
+        session.send("j")  # staged same.txt
+        session.drain(0.2)
+        session.output = b""
+        session.send("\r")
+        check(session.read_until("BASE1_UNIQUE_OLD"),
+              "stale comparison: staged patch reloads for metadata failure")
+        session.output = b""
+        session.send("2")
+        check(session.read_until("Staged changes"),
+              "stale comparison: back to status before failing switch")
+        open(fail2, "w").close()
+        session.send("G")  # unstaged same.txt
+        session.drain(0.2)
+        session.output = b""
+        session.send("\r")
+        check(session.read_until("fake name-status failure"),
+              "stale comparison: failed comparison switch reports cause")
+        session.output = b""
+        session.send("3")
+        session.drain(0.4)
+        plain = repaint_screen(session)
+        check(b"fake name-status failure" in plain,
+              "stale comparison: switching to diff retries and fails visibly")
+        check(b"BASE1_UNIQUE_OLD" not in plain,
+              "stale comparison: old comparison patch not shown on failed switch")
+        check(b"Staged changes" in plain,
+              "stale comparison: failed switch stays in status view")
+        os.unlink(fail2)
+        session.output = b""
+        session.send("\r")
+        check(session.read_until("UNSTAGED2_UNIQUE_NEW"),
+              "stale comparison: retry after comparison failure loads unstaged patch")
+        check(session.quit() == 0,
+              "stale comparison session exits cleanly")
+    finally:
+        session.close()
+
+
+def test_untracked_symlinks(root):
+    outside = os.path.join(root, "outside-marker")
+    os.makedirs(os.path.join(outside, "target-dir"))
+    with open(os.path.join(outside, "target-file.txt"), "w") as h:
+        h.write("OUTSIDE_FILE_SECRET_MARKER\n")
+    with open(os.path.join(outside, "target-dir",
+                           "OUTSIDE_DIR_CHILD_SECRET.txt"), "w") as h:
+        h.write("OUTSIDE_DIR_CONTENT_SECRET\n")
+    repo = os.path.join(root, "symlink-repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main", ".")
+    with open(os.path.join(repo, "base.txt"), "w") as h:
+        h.write("base\n")
+    git(repo, "add", "base.txt")
+    git(repo, "commit", "-q", "-m", "base")
+
+    file_target = "../outside-marker/target-file.txt"
+    dir_target = "../outside-marker/target-dir"
+    missing_target = "../outside-marker/MISSING_TARGET_NAME.txt"
+    control_target = "control-\x1b[31m-\n-TAIL"
+    os.symlink(file_target, os.path.join(repo, "link-file"))
+    os.symlink(dir_target, os.path.join(repo, "link-dir"))
+    os.symlink(missing_target, os.path.join(repo, "link-missing"))
+    os.symlink(control_target, os.path.join(repo, "link-control"))
+    with open(os.path.join(repo, "regular.txt"), "w") as h:
+        h.write("REGULAR_UNTRACKED_TEXT\n")
+    with open(os.path.join(repo, "binary.bin"), "wb") as h:
+        h.write(b"\x00\x01BINARY_SECRET")
+    before = repo_snapshot(repo)
+
+    session = PtySession(["diff"], repo, cols=110, lines=24)
+    try:
+        check(session.read_until("Files (6)"),
+              "symlink diff lists untracked links and regular files")
+
+        session.output = b""
+        session.send("/link-file\r")
+        check(session.read_until("new file mode 120000"),
+              "untracked file symlink is shown as a symlink")
+        check(session.read_until(file_target),
+              "untracked file symlink shows its destination path")
+        plain = repaint_screen(session)
+        check(file_target.encode() in plain,
+              "file symlink destination remains visible on screen")
+        check(b"OUTSIDE_FILE_SECRET_MARKER" not in plain,
+              "file symlink never shows target content")
+
+        session.output = b""
+        session.send("\x1b")
+        session.drain(0.2)
+        session.output = b""
+        session.send("/link-dir\r")
+        check(session.read_until(dir_target),
+              "untracked directory symlink shows its destination path")
+        plain = repaint_screen(session)
+        check(dir_target.encode() in plain,
+              "directory symlink destination remains visible")
+        check(b"OUTSIDE_DIR_CHILD_SECRET.txt" not in plain and
+              b"OUTSIDE_DIR_CONTENT_SECRET" not in plain,
+              "directory symlink never shows target directory contents")
+
+        session.output = b""
+        session.send("\x1b")
+        session.drain(0.2)
+        session.output = b""
+        session.send("/link-missing\r")
+        check(session.read_until(missing_target),
+              "dangling symlink shows its destination path")
+        plain = repaint_screen(session)
+        check(missing_target.encode() in plain,
+              "dangling symlink destination remains visible")
+        check(b"could not read" not in plain,
+              "dangling symlink is not an error")
+
+        session.output = b""
+        session.send("\x1b")
+        session.drain(0.2)
+        session.output = b""
+        session.send("/link-control\r")
+        check(session.read_until("control-?[31m-?-TAIL"),
+              "symlink destination text is sanitized")
+        plain = repaint_screen(session)
+        check(b"control-?[31m-?-TAIL" in plain,
+              "control characters in symlink destination are sanitized")
+
+        session.output = b""
+        session.send("\x1b")
+        session.drain(0.2)
+        session.output = b""
+        session.send("/regular.txt\r")
+        check(session.read_until("REGULAR_UNTRACKED_TEXT"),
+              "regular untracked preview still shows bounded text")
+        session.output = b""
+        session.send("\x1b")
+        session.drain(0.2)
+        session.output = b""
+        session.send("/binary.bin\r")
+        check(session.read_until("Binary files /dev/null and b/binary.bin differ"),
+              "regular untracked binary preview keeps binary metadata")
+        plain = repaint_screen(session)
+        check(b"BINARY_SECRET" not in plain,
+              "binary untracked preview never shows raw content")
+        check(session.quit() == 0, "symlink preview session exits cleanly")
+    finally:
+        session.close()
+    check(repo_snapshot(repo) == before,
+          "symlink preview session is read-only")
+
+
 def config_env(root, name):
     base = os.path.join(root, "config-" + name)
     home = os.path.join(base, "home")
@@ -4151,6 +4724,8 @@ def main():
             test_status(root)
             test_status_upstream_and_states(root)
             test_diff(root)
+            test_subdir_path_base(root)
+            test_untracked_symlinks(root)
             test_patch_redraw(root)
             test_resize_layout(root)
             test_status_to_diff(root)
@@ -4170,6 +4745,7 @@ def main():
             test_diff_tree_refresh_viewport(root)
             test_diff_tree_orderfile(root)
             test_diff_tree_narrow_labels(root)
+            test_stale_patch_selection(root)
             test_search_highlights(root)
             test_search(repo)
             test_refresh_and_readonly(repo)

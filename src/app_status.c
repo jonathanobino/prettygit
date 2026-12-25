@@ -423,7 +423,7 @@ void switch_view(App *app, PgView target)
         }
     } else if (target == PG_VIEW_DIFF) {
         if (app->diff_options.mode == PG_DIFF_COMMIT) {
-            pg_diff_worker_cancel(&app->worker);
+            diff_cancel_pending(app);
             /* Leaving the inspector: restore the caller's diff scope. */
             free(app->diff_options.preview_path);
             free((void *)app->inspector_revisions);
