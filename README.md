@@ -6,6 +6,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/jonathanobino/prettygit/ci.yml)](https://github.com/jonathanobino/prettygit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/jonathanobino/prettygit)](LICENSE)
 [![Platforms: macOS | Linux](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-blue)](#prerequisites)
+[![prettygit on The Terminal Index](https://cli.masoko.net/badge/prettygit.svg)](https://cli.masoko.net/tools/prettygit/)
 
 **See Git. Don't change it.**
 
