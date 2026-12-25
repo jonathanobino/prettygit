@@ -21,6 +21,7 @@ import re
 import select
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -229,8 +230,27 @@ def make_repo(path):
     return path
 
 
+def _file_fingerprint(path):
+    """Content hash of a regular file, without following symlinks."""
+    if os.path.islink(path):
+        target = os.readlink(path)
+        return "link:" + hashlib.sha256(os.fsencode(target)).hexdigest()
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def repo_snapshot(repo):
-    """State that a read-only viewer must never change."""
+    """State that a read-only viewer must never change.
+
+    Beyond porcelain status, refs and the index, fingerprint the local
+    Git config and every worktree file: porcelain stays identical when
+    the content of an already-modified file changes, so status alone
+    would miss such a write. Symlinks are hashed by their target text
+    (never followed); other special files are recorded by type only.
+    """
     snapshot = {}
     snapshot["status"] = git(repo, "status", "--porcelain=v1").stdout
     snapshot["refs"] = git(
@@ -242,10 +262,32 @@ def repo_snapshot(repo):
         git_dir = os.path.join(repo, git_dir)
     index = os.path.join(git_dir, "index")
     snapshot["index_hash"] = (
-        hashlib.sha256(open(index, "rb").read()).hexdigest()
-        if os.path.exists(index)
-        else None
+        _file_fingerprint(index) if os.path.exists(index) else None
     )
+    config = os.path.join(git_dir, "config")
+    snapshot["config_hash"] = (
+        _file_fingerprint(config) if os.path.isfile(config) else None
+    )
+    git_dir_abs = os.path.abspath(git_dir)
+    worktree = {}
+    for dirpath, dirnames, filenames in os.walk(repo):
+        dirnames[:] = sorted(
+            name for name in dirnames
+            if os.path.abspath(os.path.join(dirpath, name)) != git_dir_abs
+        )
+        # Symlinks to directories show up here; os.walk does not descend.
+        for name in dirnames:
+            path = os.path.join(dirpath, name)
+            if os.path.islink(path):
+                worktree[os.path.relpath(path, repo)] = _file_fingerprint(path)
+        for name in sorted(filenames):
+            path = os.path.join(dirpath, name)
+            mode = os.lstat(path).st_mode
+            if stat.S_ISREG(mode) or stat.S_ISLNK(mode):
+                worktree[os.path.relpath(path, repo)] = _file_fingerprint(path)
+            else:
+                worktree[os.path.relpath(path, repo)] = "type:%o" % stat.S_IFMT(mode)
+    snapshot["worktree"] = worktree
     return snapshot
 
 
@@ -1057,7 +1099,7 @@ def test_status(root):
     finally:
         session.close()
     check(repo_snapshot(repo) == before,
-          "status view is read-only (index/refs unchanged)")
+          "status view is read-only (index/refs/config/files unchanged)")
 
     # Refresh picks up external changes; 1/2 switch views both ways.
     session = PtySession(["status"], repo)
@@ -1221,6 +1263,7 @@ def make_diff_repo(path):
 
 def test_diff(root):
     repo = make_diff_repo(os.path.join(root, "diff-repo"))
+    before = repo_snapshot(repo)
 
     # Default unstaged diff at 100 cols: sidebar + unified, highlighting on.
     session = PtySession(["diff"], repo, cols=100, lines=24)
@@ -1305,6 +1348,8 @@ def test_diff(root):
         session.drain(0.4)
         rc = session.quit()
         check(rc == 0, "diff session exits cleanly")
+        check(repo_snapshot(repo) == before,
+              "diff view is read-only (index/refs/config/files unchanged)")
     finally:
         session.close()
 
@@ -1607,6 +1652,7 @@ def make_merge_repo(path):
 def test_inspector(root):
     # Root commit via `show HEAD` on the diff fixture (HEAD == base).
     repo = make_diff_repo(os.path.join(root, "inspector-root-repo"))
+    before = repo_snapshot(repo)
     full_hash = git(repo, "rev-parse", "HEAD").stdout.decode().strip()
     clip_env, clip_file = clipboard_shim(root)
     session = PtySession(["show", "HEAD"], repo, cols=100, lines=24,
@@ -1649,6 +1695,8 @@ def test_inspector(root):
               "Esc from inspector returns to the log view")
         rc = session.quit()
         check(rc == 0, "root inspector session exits cleanly")
+        check(repo_snapshot(repo) == before,
+              "inspector is read-only (index/refs/config/files unchanged)")
     finally:
         session.close()
 
@@ -2746,8 +2794,12 @@ def test_refresh_and_readonly(repo):
         session.send("r")
         check(session.read_until("after refresh marker"),
               "refresh picks up new local commits")
+        # Baseline after the intentional external commit made above.
+        before = repo_snapshot(repo)
         rc = session.quit()
         check(rc == 0, "refresh session exits cleanly")
+        check(repo_snapshot(repo) == before,
+              "refresh session is read-only after the external commit")
     finally:
         session.close()
 
@@ -2813,8 +2865,51 @@ def make_large_repo(path, count=620):
     return path
 
 
+_LARGE_REPO_CACHE = {}
+
+
+def _large_repo_intact(path, count):
+    if not os.path.isdir(path):
+        return False
+    try:
+        result = git(path, "rev-list", "--count", "HEAD", check_rc=False)
+    except Exception:
+        return False
+    return (result.returncode == 0
+            and result.stdout.decode().strip() == str(count))
+
+
+def shared_large_repo(root, count, dirname):
+    """Build a linear-history fixture once per run and reuse it read-only.
+
+    Keyed by commit count, so test_paging and test_go_end share the
+    620-commit history (620 commit-tree invocations saved) in either
+    order, while a single test run alone still builds it lazily. A
+    cached path that no longer passes the integrity check (e.g. its
+    temporary root was removed) is rebuilt under the current root.
+    """
+    cached = _LARGE_REPO_CACHE.get(count)
+    if cached and _large_repo_intact(cached, count):
+        return cached
+    path = os.path.join(root, dirname)
+    if _large_repo_intact(path, count):
+        _LARGE_REPO_CACHE[count] = path
+        return path
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        os.unlink(path)
+    make_large_repo(path, count=count)
+    if not _large_repo_intact(path, count):
+        raise RuntimeError(
+            "large repo fixture failed integrity check: %s (%d commits)"
+            % (path, count))
+    _LARGE_REPO_CACHE[count] = path
+    return path
+
+
 def test_paging(root):
-    repo = make_large_repo(os.path.join(root, "large-repo"))
+    repo = shared_large_repo(root, 620, "large-repo")
     session = PtySession(["log", "HEAD"], repo)
     try:
         check(session.read_until("commit-0619"),
@@ -2838,7 +2933,7 @@ def test_go_end(root):
     and a failing count after a successful probe page."""
     # Exactly one full page: the probe page comes back empty and still
     # proves the end of history.
-    repo = make_large_repo(os.path.join(root, "goend-500"), count=500)
+    repo = shared_large_repo(root, 500, "goend-500")
     session = PtySession(["log"], repo)
     try:
         check(session.read_until("commit-0499"),
@@ -2853,7 +2948,7 @@ def test_go_end(root):
         session.close()
 
     # One commit past the first page: the probe fetches a single commit.
-    repo = make_large_repo(os.path.join(root, "goend-501"), count=501)
+    repo = shared_large_repo(root, 501, "goend-501")
     session = PtySession(["log"], repo)
     try:
         check(session.read_until("commit-0500"),
@@ -2875,7 +2970,7 @@ def test_go_end(root):
         session.close()
 
     # -n budgets: the jump target is capped by the explicit limit.
-    repo = make_large_repo(os.path.join(root, "goend-620"), count=620)
+    repo = shared_large_repo(root, 620, "goend-620")
     for limit, marker, label in (
         ("500", "commit-0120", "-n 500 caps the jump at the 500th commit"),
         ("501", "commit-0119", "-n 501 caps the jump at the 501st commit"),
@@ -2906,7 +3001,7 @@ def test_go_end(root):
 
     # A successful probe followed by a failing count must leave the
     # session usable: the probe page stays, navigation still responds.
-    repo = make_large_repo(os.path.join(root, "goend-1700"), count=1700)
+    repo = shared_large_repo(root, 1700, "goend-1700")
     fake_dir = tempfile.mkdtemp(prefix="prettygit-fakegit-count-")
     try:
         fake = os.path.join(fake_dir, "git")
@@ -3123,8 +3218,12 @@ def test_watch_refresh(root):
               "log selection is preserved across watch refresh")
         session.send("\x1b")
         session.drain(0.2)
+        # Baseline after the intentional external edits made above.
+        before = repo_snapshot(repo)
         rc = session.quit()
         check(rc == 0, "watch log session exits cleanly")
+        check(repo_snapshot(repo) == before,
+              "watch log session leaves repository unchanged")
     finally:
         session.close()
 
@@ -3152,8 +3251,12 @@ def test_watch_refresh(root):
         session.send("\r")
         check(session.read_until("a-unstaged-marker", timeout=8),
               "status selection identity is preserved across watch refresh")
+        # Baseline after the intentional burst and git add above.
+        before = repo_snapshot(repo)
         rc = session.quit()
         check(rc == 0, "watch status session exits cleanly")
+        check(repo_snapshot(repo) == before,
+              "watch status session leaves repository unchanged")
     finally:
         session.close()
 
@@ -3168,8 +3271,12 @@ def test_watch_refresh(root):
             handle.write("live-watch-marker\n")
         check(session.read_until("live-watch-marker", timeout=10),
               "diff patch updates without r in watch mode")
+        # Baseline after the intentional edit above.
+        before = repo_snapshot(repo)
         rc = session.quit()
         check(rc == 0, "watch diff session exits cleanly")
+        check(repo_snapshot(repo) == before,
+              "watch diff session leaves repository unchanged")
     finally:
         session.close()
 
