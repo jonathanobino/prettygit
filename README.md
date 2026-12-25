@@ -62,7 +62,6 @@ unsupported platforms build from source. Re-run it to update.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jonathanobino/prettygit/main/install.sh | sh
-prettygit --version
 ```
 
 Custom prefix: replace `| sh` with `| sh -s -- --prefix /absolute/path`.
