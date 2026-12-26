@@ -72,21 +72,23 @@ def tables(data, summary, filename):
 
 
 def chart(summary):
-    parts = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 320">',
-             '<rect width="920" height="320" rx="12" fill="#171926"/>',
+    plot = max(370, (len(summary) - 1) * 38)
+    width = 54 + plot + 36 + 54 + plot + 24
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} 320">',
+             f'<rect width="{width}" height="320" rx="12" fill="#171926"/>',
              '<g font-family="system-ui,sans-serif" fill="#edf1ff" font-size="13">']
     for panel, (title, metrics) in enumerate([
         ("Median navigation latency (ms)", ["move_ms", "unified_page_ms", "split_page_ms"]),
         ("Median viewer RSS (MiB)", ["log_mib", "unified_mib", "split_mib"]),
     ]):
-        left = 54 + panel * 460
+        left = 54 + panel * (plot + 90)
         top = math.ceil(max(s[k][0] for s in summary.values() for k in metrics if k in s))
         parts.append(f'<text x="{left}" y="32" font-size="17">{title}</text>')
         for tick in range(5):
             y = 252 - tick * 42
-            parts.append(f'<path d="M{left} {y}h370" stroke="#424863"/>')
+            parts.append(f'<path d="M{left} {y}h{plot}" stroke="#424863"/>')
             parts.append(f'<text x="{left-9}" y="{y+4}" text-anchor="end">{top*tick/4:g}</text>')
-        xs = [left + 370 * i / max(1, len(summary)-1) for i in range(len(summary))]
+        xs = [left + plot * i / max(1, len(summary)-1) for i in range(len(summary))]
         for x, tag in zip(xs, summary):
             label = "RC" if tag == "candidate" else tag[:-2]
             parts.append(f'<text x="{x}" y="280" text-anchor="middle">{label}</text>')

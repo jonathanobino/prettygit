@@ -142,33 +142,106 @@ def sample(binary, minor, repos):
     return m
 
 
+# Minor series in order, with the scenario level each shipped at: status
+# needs level 2, diff 3 and the inspector 4. Series with no tags yet are
+# skipped by default selection.
+SERIES = ([("v0.%d" % n, min(n, 4)) for n in range(1, 10)] +
+          [("v1.%d" % n, 4) for n in range(0, 4)])
+
+
+def newest_patch(series):
+    tags = [t for t in output("git", "tag", "-l", series + ".*").splitlines() if t]
+    if not tags:
+        return None
+    tags.sort(key=lambda t: tuple(int(p) for p in t[1:].split(".")))
+    return tags[-1]
+
+
+def select_versions(args):
+    if args.since:
+        series = [s for s, _ in SERIES]
+        if args.since not in series:
+            raise parser_error(args, "--since must be one of " + ", ".join(series))
+        versions = {}
+        for name, level in SERIES[series.index(args.since):]:
+            tag = newest_patch(name)
+            if tag is None:
+                raise parser_error(args, "no tags found for " + name)
+            versions[tag] = level
+        last_level = versions and list(versions.values())[-1]
+    elif args.through:
+        series = [s for s, _ in SERIES]
+        if args.through not in series:
+            raise parser_error(args, "--through must be one of " + ", ".join(series))
+        upto = series.index(args.through) + 1
+        chosen = SERIES[:upto]
+        # Each milestone is benchmarked at its newest patch release.
+        versions = {}
+        for name, level in chosen:
+            tag = newest_patch(name)
+            if tag is None:
+                raise parser_error(args, "no tags found for " + name)
+            versions[tag] = level
+        last_level = chosen[-1][1]
+    elif args.last is not None:
+        # Legacy behaviour: v0.1.0..v0.<last>.0, final milestone at its
+        # newest patch release.
+        versions = {"v0.%d.0" % n: n for n in range(1, args.last + 1)}
+        tag = newest_patch("v0.%d" % args.last)
+        if tag and tag != "v0.%d.0" % args.last:
+            del versions["v0.%d.0" % args.last]
+            versions[tag] = args.last
+        last_level = args.last
+    else:
+        versions = {}
+        last_level = 4
+        for name, level in SERIES:
+            tag = newest_patch(name)
+            if tag is not None:
+                versions[tag] = level
+                last_level = level
+    if args.candidate:
+        versions["candidate"] = last_level + 1
+    return versions
+
+
+def parser_error(args, message):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.error(message)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new JSON report")
-    parser.add_argument("--last", type=int, default=9, choices=range(1, 10))
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--through", help="measure milestones up to this series "
+                                         "(e.g. v1.3), each at its newest patch release; "
+                                         "default is every tagged series")
+    group.add_argument("--last", type=int, choices=range(1, 10),
+                       help="legacy: measure v0.1.0 through v0.<n>, final at newest patch")
+    group.add_argument("--since", help="measure only series from this one onward "
+                                       "(e.g. v1.0), each at its newest patch release")
     parser.add_argument("--candidate", help="also measure a trusted commit before tagging it")
+    parser.add_argument("--merge", type=Path, help="prepend builds from an earlier "
+                                                   "history JSON (e.g. the published v0.9 run) "
+                                                   "instead of re-measuring those series")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("output already exists")
     os.environ.update(LC_ALL="en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8",
                       GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", TZ="UTC")
-    versions = {"v0.%d.0" % n: n for n in range(1, args.last + 1)}
-    # The final milestone is benchmarked at its newest patch release (e.g.
-    # v0.9.4 instead of v0.9.0) so the table reflects the current executable.
-    patches = [t for t in output("git", "tag", "-l", "v0.%d.*" % args.last).splitlines()
-               if t != "v0.%d.0" % args.last]
-    if patches:
-        patches.sort(key=lambda t: tuple(int(p) for p in t[1:].split(".")))
-        del versions["v0.%d.0" % args.last]
-        versions[patches[-1]] = args.last
-    if args.candidate:
-        versions["candidate"] = args.last + 1
+    versions = select_versions(args)
     report = dict(platform=[platform.system(), platform.release(), platform.machine()],
                   compiler=output("cc", "--version").splitlines()[0], flags=FLAGS,
                   git=output("git", "--version"), warmups=WARMUPS, runs=RUNS,
                   git_peak_mib=[], builds={})
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
+        # Isolate the v1.3+ config lookup so runs measure the no-config path
+        # regardless of the host's own configuration.
+        xdg = work / "xdg-config"
+        xdg.mkdir()
+        os.environ["XDG_CONFIG_HOME"] = str(xdg)
         binaries = {}
         for tag in versions:
             ref = args.candidate if tag == "candidate" else "refs/tags/" + tag
@@ -191,6 +264,12 @@ def main():
                 if i >= WARMUPS:
                     report["builds"][tag]["samples"].append(
                         {k: round(v, 5) for k, v in values.items()})
+    if args.merge:
+        old = json.loads(args.merge.read_text())
+        overlap = set(old.get("builds", {})) & set(report["builds"])
+        if overlap:
+            parser.error("--merge builds already measured: " + ", ".join(sorted(overlap)))
+        report["builds"] = {**old["builds"], **report["builds"]}
     with args.output.open("x") as f:
         json.dump(report, f, indent=2)
         f.write("\n")
