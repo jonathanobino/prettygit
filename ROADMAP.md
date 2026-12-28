@@ -192,19 +192,7 @@ Acceptance criteria:
 - [x] Never write the config automatically: preferences changed with in-app toggles during a session are not persisted, and `.gitconfig` is never modified. PrettyGit treats the file as read-only input.
 - [x] Document the format, an example config and every key in the README and help. Test `XDG_CONFIG_HOME` set, unset, empty and relative, a missing file, malformed content, command-line-over-config precedence, edits during a session being ignored, and that no config file or `.gitconfig` is created or modified.
 
-## v1.4 — Auto updater
-
-Let PrettyGit tell users when a newer release is available and update itself on request.
-
-Acceptance criteria:
-- [ ] Check asynchronously for a newer GitHub release, reusing the existing native archives and `SHA256SUMS`, without blocking startup or input. Bound the timeout and response size, and fail silently when offline, rate-limited or the endpoint is unreachable. Skip checks for development builds and never offer an older or equal version as an update.
-- [ ] Notify the user in the UI when a newer version is available. Installing always requires explicit confirmation; never replace the executable silently. Allow disabling checks through a documented setting and checking manually on demand.
-- [ ] On confirmation, download the archive for the current platform, verify its SHA-256 checksum against `SHA256SUMS` before installing, and install atomically (temporary file plus rename) preserving executable permissions. On any failure keep the previous binary working and show an actionable error; if the install directory is not writable, explain that and point to the manual install instructions.
-- [ ] Never modify the inspected repository: updating touches only PrettyGit's own executable. Normal use requires no network, so every view keeps working offline or with checks disabled.
-- [ ] Stay within the approved stack with no new runtime dependency without explicit approval; if a system HTTPS helper is used, fall back to notify-only plus manual instructions when it is unavailable. Document the endpoint, check frequency and opt-out in help and the README.
-- [ ] Test against a local fixture server: newer, equal and older versions, checksum mismatch, corrupt or truncated archive, timeout and offline, unwritable prefix, development build and disabled checks. Verify the previous binary still runs after a failed update, on macOS and Linux.
-
-## v1.5 — Themes
+## v1.4 — Themes
 
 Let users pick a built-in color theme instead of only following the terminal palette.
 
@@ -215,7 +203,7 @@ Acceptance criteria:
 - [ ] Degrade gracefully on terminals without truecolor or rewritable palette entries: fall back to the closest ANSI colors or the existing reduced-color behavior, keeping readable contrast in every view.
 - [ ] Test all three themes across log, status, diff in both layouts and the inspector, including resize, search highlighting and reduced-color terminals. Verify terminal restoration is unchanged.
 
-## v1.6 — Continuous diff scrolling
+## v1.5 — Continuous diff scrolling
 
 Let scrolling flow from one file's patch into the next, in both directions, without stopping at file boundaries.
 
@@ -225,6 +213,18 @@ Acceptance criteria:
 - [ ] Stop cleanly at the first and last file, without wraparound. Cross empty, binary and mode-only patches without getting stuck.
 - [ ] Load only the requested file's patch when crossing, within existing memory and cache budgets. Cancel or discard stale loads when crossing continues or reverses quickly, and do not preload every patch or grow the cache without bound on repeated back-and-forth scrolling.
 - [ ] Test keyboard line/page scrolling, wheel/trackpad bursts, direction reversals mid-crossing, several consecutive short, empty and binary files, both layouts, standalone diff and inspector, plus resize and layout toggles. Compare redraw latency for sustained cross-file scrolling against within-file scrolling, and document the behavior in help and the README if keyboard semantics change.
+
+## v1.6 — Auto updater
+
+Let PrettyGit tell users when a newer release is available and update itself on request.
+
+Acceptance criteria:
+- [ ] Check asynchronously for a newer GitHub release, reusing the existing native archives and `SHA256SUMS`, without blocking startup or input. Bound the timeout and response size, and fail silently when offline, rate-limited or the endpoint is unreachable. Skip checks for development builds and never offer an older or equal version as an update.
+- [ ] Notify the user in the UI when a newer version is available. Installing always requires explicit confirmation; never replace the executable silently. Allow disabling checks through a documented setting and checking manually on demand.
+- [ ] On confirmation, download the archive for the current platform, verify its SHA-256 checksum against `SHA256SUMS` before installing, and install atomically (temporary file plus rename) preserving executable permissions. On any failure keep the previous binary working and show an actionable error; if the install directory is not writable, explain that and point to the manual install instructions.
+- [ ] Never modify the inspected repository: updating touches only PrettyGit's own executable. Normal use requires no network, so every view keeps working offline or with checks disabled.
+- [ ] Stay within the approved stack with no new runtime dependency without explicit approval; if a system HTTPS helper is used, fall back to notify-only plus manual instructions when it is unavailable. Document the endpoint, check frequency and opt-out in help and the README.
+- [ ] Test against a local fixture server: newer, equal and older versions, checksum mismatch, corrupt or truncated archive, timeout and offline, unwritable prefix, development build and disabled checks. Verify the previous binary still runs after a failed update, on macOS and Linux.
 
 ## v1.7 — Navigation and diff scrolling
 
