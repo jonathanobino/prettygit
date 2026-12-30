@@ -200,8 +200,8 @@ Acceptance criteria:
 - [ ] Ship System plus three light/dark pairs: Catppuccin Latte and Mocha, Solarized Light and Dark, and Gruvbox Light and Dark. System preserves the current behavior: follow the terminal background detected as light or dark, and react when it changes.
 - [ ] Derive the named themes from their official palettes, each defined in a single palette table, and apply them consistently to selection, hashes and decorations, graph lanes, status letters, diff additions/deletions and inline emphasis, syntax tokens, hunk headers, missing rows, search matches, scrollbar and errors.
 - [ ] Follow the operating system's light/dark appearance by default: select the light or dark variant of the active theme from the detected terminal background (which terminals typically tie to the OS appearance) and switch live when it changes, without polling.
-- [ ] Allow disjoint customization under a `[general]` config section: separate light and dark theme choices that can be pinned independently of OS following, with command-line selection still taking precedence.
-- [ ] Let users choose the active theme, documented in help, without changing repository state. Keep meaning available without color alone, as today.
+- [ ] Allow customization under a `[general]` config section through `theme`, `theme_light` and `theme_dark`: a single `theme` family (`system`, `catppuccin`, `solarized`, `gruvbox`) selects its light/dark variant by the detected appearance, while separate `theme_light`/`theme_dark` variants override their side, take precedence over `theme` for that side, and may mix families. A single specific variant as `theme` pins it regardless of the detected appearance. Command-line selection takes precedence over the config file.
+- [ ] Let users choose the active theme at startup only, through a command-line option or the `[general]` config section, documented in help and without changing repository state. Do not offer in-session theme switching in this milestone. Keep meaning available without color alone, as today.
 - [ ] Degrade gracefully on terminals without truecolor or rewritable palette entries: fall back to the closest ANSI colors or the existing reduced-color behavior, keeping readable contrast in every view.
 - [ ] Test all seven themes across log, status, diff in both layouts and the inspector, including resize, search highlighting and reduced-color terminals. Verify OS/terminal light-dark switching including a live change, `[general]` config overrides, and unchanged terminal restoration.
 
@@ -284,3 +284,13 @@ Acceptance criteria:
 - [ ] Refresh the active view when enabling watch to close any missed-events race.
 - [ ] Test repeated start/stop lifecycle under sanitizers.
 - [ ] Keep manual `r` refresh unaffected.
+
+### Runtime theme switching
+
+Deferred from v1.4; theme selection is startup-only (command line or config) for now.
+
+Acceptance criteria:
+- [ ] Switch or cycle built-in themes at runtime in log, status, diff and the inspector, applying the new palette immediately without losing selection, scroll position or pending searches.
+- [ ] Define and document how a manual in-session choice interacts with OS following and with pinned `[general]` light/dark choices.
+- [ ] Never write the runtime choice back to the config file or `.gitconfig`; in-app toggles remain session-only.
+- [ ] Document the keys in help. Test switching in every view and layout, after a live OS/terminal background change, and unchanged terminal restoration.
