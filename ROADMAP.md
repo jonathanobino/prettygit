@@ -197,11 +197,13 @@ Acceptance criteria:
 Let users pick a built-in color theme instead of only following the terminal palette.
 
 Acceptance criteria:
-- [ ] Ship three built-in themes: System, Catppuccin Latte and Catppuccin Mocha. System preserves the current behavior: follow the terminal background detected as light or dark, and react when it changes.
-- [ ] Derive the Catppuccin themes from the official Latte and Mocha palettes, applied consistently to selection, hashes and decorations, graph lanes, status letters, diff additions/deletions and inline emphasis, syntax tokens, hunk headers, missing rows, search matches, scrollbar and errors.
+- [ ] Ship System plus three light/dark pairs: Catppuccin Latte and Mocha, Solarized Light and Dark, and Gruvbox Light and Dark. System preserves the current behavior: follow the terminal background detected as light or dark, and react when it changes.
+- [ ] Derive the named themes from their official palettes, each defined in a single palette table, and apply them consistently to selection, hashes and decorations, graph lanes, status letters, diff additions/deletions and inline emphasis, syntax tokens, hunk headers, missing rows, search matches, scrollbar and errors.
+- [ ] Follow the operating system's light/dark appearance by default: select the light or dark variant of the active theme from the detected terminal background (which terminals typically tie to the OS appearance) and switch live when it changes, without polling.
+- [ ] Allow disjoint customization under a `[general]` config section: separate light and dark theme choices that can be pinned independently of OS following, with command-line selection still taking precedence.
 - [ ] Let users choose the active theme, documented in help, without changing repository state. Keep meaning available without color alone, as today.
 - [ ] Degrade gracefully on terminals without truecolor or rewritable palette entries: fall back to the closest ANSI colors or the existing reduced-color behavior, keeping readable contrast in every view.
-- [ ] Test all three themes across log, status, diff in both layouts and the inspector, including resize, search highlighting and reduced-color terminals. Verify terminal restoration is unchanged.
+- [ ] Test all seven themes across log, status, diff in both layouts and the inspector, including resize, search highlighting and reduced-color terminals. Verify OS/terminal light-dark switching including a live change, `[general]` config overrides, and unchanged terminal restoration.
 
 ## v1.5 — Continuous diff scrolling
 
