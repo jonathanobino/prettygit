@@ -26,7 +26,10 @@ enum ConfigKey {
     KEY_GRAPH,
     KEY_GROUP_BY_DAY,
     KEY_HIGHLIGHT,
-    KEY_UNTRACKED
+    KEY_UNTRACKED,
+    KEY_THEME,
+    KEY_THEME_LIGHT,
+    KEY_THEME_DARK
 };
 
 void pg_config_init(PgConfig *config)
@@ -250,6 +253,15 @@ static enum ConfigKey key_from_slice(const char *start, size_t length)
     if (slice_eq(start, length, "untracked")) {
         return KEY_UNTRACKED;
     }
+    if (slice_eq(start, length, "theme")) {
+        return KEY_THEME;
+    }
+    if (slice_eq(start, length, "theme_light")) {
+        return KEY_THEME_LIGHT;
+    }
+    if (slice_eq(start, length, "theme_dark")) {
+        return KEY_THEME_DARK;
+    }
     return KEY_NONE;
 }
 
@@ -272,6 +284,9 @@ static int key_belongs_to_section(enum ConfigKey key,
 {
     switch (key) {
     case KEY_WATCH:
+    case KEY_THEME:
+    case KEY_THEME_LIGHT:
+    case KEY_THEME_DARK:
         return section == SEC_GENERAL;
     case KEY_GRAPH:
     case KEY_GROUP_BY_DAY:
@@ -297,6 +312,12 @@ static const char *key_name(enum ConfigKey key)
         return "highlight";
     case KEY_UNTRACKED:
         return "untracked";
+    case KEY_THEME:
+        return "theme";
+    case KEY_THEME_LIGHT:
+        return "theme_light";
+    case KEY_THEME_DARK:
+        return "theme_dark";
     default:
         return "?";
     }
@@ -338,6 +359,33 @@ static void apply_bool(PgConfig *config, enum ConfigKey key, int value)
     case KEY_UNTRACKED:
         config->untracked = value;
         config->untracked_set = 1;
+        break;
+    default:
+        break;
+    }
+}
+
+static int key_is_theme(enum ConfigKey key)
+{
+    return key == KEY_THEME || key == KEY_THEME_LIGHT ||
+           key == KEY_THEME_DARK;
+}
+
+static void apply_theme(PgConfig *config, enum ConfigKey key,
+                        const PgThemeName *name)
+{
+    switch (key) {
+    case KEY_THEME:
+        config->theme = *name;
+        config->theme_set = 1;
+        break;
+    case KEY_THEME_LIGHT:
+        config->theme_light = *name;
+        config->theme_light_set = 1;
+        break;
+    case KEY_THEME_DARK:
+        config->theme_dark = *name;
+        config->theme_dark_set = 1;
         break;
     default:
         break;
@@ -434,6 +482,44 @@ static void process_line(PgConfig *config, const char *raw, size_t length,
     if (value_len == 0) {
         warn_line(config, line_no, "empty value for [%s] %s",
                   section_name(*section), key_name(key));
+        return;
+    }
+    if (key_is_theme(key)) {
+        PgThemeName name;
+        char value_text[64];
+
+        sanitize_copy(value_start, value_len, value_display,
+                      sizeof(value_display));
+        if (value_len >= sizeof(value_text) ||
+            !pg_theme_parse_name(
+                (memcpy(value_text, value_start, value_len),
+                 value_text[value_len] = '\0', value_text),
+                &name)) {
+            warn_line(config, line_no,
+                      "invalid value for [%s] %s: '%s'",
+                      section_name(*section), key_name(key),
+                      value_display);
+            return;
+        }
+        if (key == KEY_THEME_LIGHT &&
+            !pg_theme_name_valid_for_side(&name, 1)) {
+            warn_line(config, line_no,
+                      "invalid value for [%s] %s (expected a light "
+                      "variant or family): '%s'",
+                      section_name(*section), key_name(key),
+                      value_display);
+            return;
+        }
+        if (key == KEY_THEME_DARK &&
+            !pg_theme_name_valid_for_side(&name, 0)) {
+            warn_line(config, line_no,
+                      "invalid value for [%s] %s (expected a dark "
+                      "variant or family): '%s'",
+                      section_name(*section), key_name(key),
+                      value_display);
+            return;
+        }
+        apply_theme(config, key, &name);
         return;
     }
     if (!parse_bool_slice(value_start, value_len, &value)) {

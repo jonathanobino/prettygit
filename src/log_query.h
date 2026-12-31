@@ -24,6 +24,9 @@ typedef struct {
     int watch;        /* opt-in filesystem live refresh */
     /* Last --config path, borrowed from argv (never freed; main-only). */
     const char *config_path;
+    /* Last valid --theme selector from argv, applied over config. */
+    PgThemeName theme;
+    int theme_set;
     long long max_count; /* -1 when unset, otherwise >= 0 */
     const char *const *revisions;
     size_t revision_count;

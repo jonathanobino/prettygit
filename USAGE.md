@@ -55,8 +55,10 @@ also accepts `--max-count <count>`, `-n<count>`, `--no-graph` and
 `--highlight`/`--no-highlight`, `--untracked`/`--no-untracked` and
 `--no-watch`, and `show` takes at most one revision (default `HEAD`)
 and rejects `--watch` (a config-file `watch` is ignored for `show`).
-All commands accept `--config FILE` and `--config=FILE` to replace the
-default config path. `--staged`/`--cached` accepts at most one revision,
+All commands accept `--config FILE`/`--config=FILE` to replace the
+default config path and `--theme NAME`/`--theme=NAME` (log, status, diff
+and show) to select the startup theme. `--staged`/`--cached` accepts at
+most one revision,
 and `--untracked`/`--no-untracked` are valid only for the unstaged diff.
 Revisions, ranges and pathspecs (after `--`) keep native Git
 semantics. Exit status is 0 for `--help`/`--version` and clean quits,
@@ -98,7 +100,11 @@ Startup defaults can come from a small INI file, read once at startup
   lines with spaces/tabs around names and values trimmed; full-line
   comments start with `#` or `;`; blank lines are ignored; a UTF-8 BOM
   and CRLF line endings are accepted.
-- Values are strictly lowercase `true` or `false`.
+- Boolean values are strictly lowercase `true` or `false`. Theme values
+  are strict lowercase names: families `system`, `catppuccin`, `solarized`,
+  `gruvbox` or variants `catppuccin-latte`, `catppuccin-mocha`,
+  `solarized-light`, `solarized-dark`, `gruvbox-light`, `gruvbox-dark`
+  (`system-light`/`system-dark` are rejected).
 - Unknown sections or keys and malformed lines/values produce a
   warning (shown in the footer at startup) and are ignored; malformed
   values never override an earlier valid value, and fall back to
@@ -114,6 +120,9 @@ Example `~/.config/prettygit/config`:
 ```ini
 [general]
 watch = false
+theme = system
+theme_light = catppuccin-latte
+theme_dark = catppuccin-mocha
 
 [log]
 graph = false
@@ -127,6 +136,9 @@ untracked = true
 | Section | Key | Default | Command-line override | Effect |
 | --- | --- | --- | --- | --- |
 | `general` | `watch` | `false` | `--watch` / `--no-watch` | Live refresh for log, status and diff (`show` ignores it) |
+| `general` | `theme` | `system` | `--theme NAME` | Theme family (follows light/dark) or variant (pins it) |
+| `general` | `theme_light` | unset | `--theme NAME` | Light-side variant/family; overrides `theme` for that side |
+| `general` | `theme_dark` | unset | `--theme NAME` | Dark-side variant/family; overrides `theme` for that side |
 | `log` | `graph` | `false` | `--graph` / `--no-graph` | Show commit topology |
 | `log` | `group_by_day` | `true` | `--group-by-day` / `--no-group-by-day` | Local-date headers |
 | `diff` | `highlight` | `true` | `--highlight` / `--no-highlight` | Syntax highlighting in diffs and the inspector |
@@ -272,14 +284,31 @@ fits, no scrollbar column is reserved.
 
 ## Themes and highlighting
 
+Built-in themes are `system` plus the light/dark pairs `catppuccin`
+(Latte/Mocha), `solarized` (Light/Dark) and `gruvbox` (Light/Dark,
+medium). Select one with `--theme NAME` or `[general] theme`/`theme_light`/
+`theme_dark`; see [README.md](README.md#themes) for the exact names and
+precedence. A family follows the terminal background; a specific variant
+pins it. `theme_light`/`theme_dark` override their side and may mix
+families. CLI `--theme` replaces all theme config keys.
+
 PrettyGit queries the terminal background with OSC 11 at startup and
-when you press `r` to refresh. After switching themes, press `r` to
-update the palette. If the terminal does not reply, PrettyGit uses
-`COLORFGBG` at startup. For a light background, try
-`COLORFGBG="0;15" prettygit log`. On terminals with customizable
-colors, additions and deletions use soft green and red backgrounds.
-Hunk headers distinguish the old and new ranges. The `+` and `-`
-markers remain visible in monochrome.
+when you press `r` to refresh. If the terminal does not reply, PrettyGit
+uses `COLORFGBG` at startup. For a light background, try
+`COLORFGBG="0;15" prettygit log`. Following families switch live when the
+background reply changes; pinned variants ignore background changes.
+`system` preserves the previous behavior and ANSI fallback. Named themes
+apply their palette consistently to selection, hashes/decorations,
+graph lanes, status letters, diff additions/deletions, inline emphasis,
+syntax tokens, hunk headers, missing rows, scrollbar and errors.
+On terminals that cannot rewrite palette entries, named themes quantize
+to xterm-256 indices when available, then to the closest standard 8/16
+colors for semantic foregrounds (diff tints and selection fall back to
+the existing reduced-color behavior). Search matches remain underline
+(bold for the current match) rather than recolor. On terminals with
+customizable colors, additions and deletions use soft green and red
+backgrounds. Hunk headers distinguish the old and new ranges. The `+`
+and `-` markers remain visible in monochrome.
 
 Syntax highlighting is lexical (not a full parse) and covers
 TypeScript, TSX, JavaScript, JSX, JSON, HTML, CSS/SCSS, C/C++, Python,

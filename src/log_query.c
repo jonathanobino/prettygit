@@ -158,6 +158,35 @@ int pg_log_parse_options_with_config(int argc, char **argv, int start_index,
                 return -1;
             }
             options->config_path = arg + 9;
+        } else if (strcmp(arg, "--theme") == 0) {
+            const char *value;
+            if (i + 1 >= argc || !argv[i + 1] ||
+                argv[i + 1][0] == '\0') {
+                pg_set_error(error_out,
+                             "option --theme needs a theme name");
+                pg_log_options_free(options);
+                return -1;
+            }
+            value = argv[++i];
+            if (!pg_theme_parse_name(value, &options->theme)) {
+                pg_set_error(error_out, "option --theme: invalid theme: %s", value);
+                pg_log_options_free(options);
+                return -1;
+            }
+            options->theme_set = 1;
+        } else if (strncmp(arg, "--theme=", 8) == 0) {
+            if (arg[8] == '\0') {
+                pg_set_error(error_out,
+                             "option --theme needs a theme name");
+                pg_log_options_free(options);
+                return -1;
+            }
+            if (!pg_theme_parse_name(arg + 8, &options->theme)) {
+                pg_set_error(error_out, "option --theme: invalid theme: %s", arg + 8);
+                pg_log_options_free(options);
+                return -1;
+            }
+            options->theme_set = 1;
         } else if (strcmp(arg, "--max-count") == 0 ||
                    strcmp(arg, "-n") == 0) {
             if (i + 1 >= argc ||

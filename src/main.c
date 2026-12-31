@@ -21,9 +21,10 @@ static void print_usage(FILE *stream)
             "\n"
             "Usage:\n"
             "  prettygit [log] [options] [revision...] [-- pathspec...]\n"
-            "  prettygit status [--config FILE] [--watch|--no-watch]\n"
+            "  prettygit status [--config FILE] [--theme NAME]\n"
+            "                     [--watch|--no-watch]\n"
             "  prettygit diff [options] [revision...] [-- pathspec...]\n"
-            "  prettygit show [--config FILE] [revision]\n"
+            "  prettygit show [--config FILE] [--theme NAME] [revision]\n"
             "\n"
             "With no revision, history across all refs is shown newest-first\n"
             "(graph off, at most 500 commits initially; more load on demand).\n"
@@ -55,6 +56,16 @@ static void print_usage(FILE *stream)
             "                     unavailable.\n"
             "  --no-watch         Disable watch mode (overrides config)\n"
             "\n"
+            "Theme options (accepted by log, status, diff and show):\n"
+            "  --theme NAME       Startup theme. Families: system, catppuccin,\n"
+            "                     solarized, gruvbox (light/dark variant follows\n"
+            "                     the detected terminal background). Specific\n"
+            "                     variants pin the palette regardless of the\n"
+            "                     background: catppuccin-latte, catppuccin-mocha,\n"
+            "                     solarized-light, solarized-dark, gruvbox-light,\n"
+            "                     gruvbox-dark. CLI --theme overrides all theme\n"
+            "                     config keys; default is system.\n"
+            "\n"
             "  -h, --help         Show this help\n"
             "\n"
             "Revisions and ranges keep native Git semantics, for example:\n"
@@ -75,23 +86,32 @@ static void print_usage(FILE *stream)
             "  config. --config FILE and --config=FILE are accepted by all\n"
             "  commands and replace the default path entirely. An unreadable\n"
             "  explicit FILE is a fatal startup error. INI format with sections\n"
-            "  [general], [log] and [diff]; keys watch, graph, group_by_day,\n"
-            "  highlight, untracked; values are lowercase true or false.\n"
-            "  Command-line options override the config file, which overrides\n"
-            "  built-in defaults. Unknown keys/sections and bad values warn and\n"
-            "  are ignored; the file is never written and in-app toggles are\n"
-            "  session-only. --help/--version are unaffected.\n"
+            "  [general], [log] and [diff]; keys watch, theme, theme_light,\n"
+            "  theme_dark, graph, group_by_day, highlight, untracked. Booleans\n"
+            "  are lowercase true or false; theme names are lowercase families\n"
+            "  (system, catppuccin, solarized, gruvbox) or variants\n"
+            "  (catppuccin-latte, catppuccin-mocha, solarized-light,\n"
+            "  solarized-dark, gruvbox-light, gruvbox-dark). A family follows\n"
+            "  the detected terminal background; a variant as theme pins it.\n"
+            "  theme_light/theme_dark override their side and may mix families\n"
+            "  (variants must match their side). Command-line options override\n"
+            "  the config file, which overrides built-in defaults; --theme\n"
+            "  replaces all theme config keys. Unknown keys/sections and bad\n"
+            "  values warn and are ignored per key; the file is never written\n"
+            "  and in-app toggles are session-only. --help/--version are\n"
+            "  unaffected.\n"
             "  Example:\n"
             "    [general]\n"
             "    watch = false\n"
+            "    theme = system\n"
             "    [log]\n"
             "    graph = false\n"
             "    group_by_day = true\n"
             "    [diff]\n"
             "    highlight = true\n"
             "    untracked = true\n"
-            "  Defaults: watch=false, graph=false, group_by_day=true,\n"
-            "  highlight=true, untracked=true.\n"
+            "  Defaults: watch=false, theme=system, graph=false,\n"
+            "  group_by_day=true, highlight=true, untracked=true.\n"
             "\n"
             "Interactively: 1/2/3 switch log/status/diff, j/k or arrows\n"
             "navigate or scroll, / searches the current view, g/d toggle log\n"
@@ -135,6 +155,42 @@ static int read_config_option(int argc, char **argv, int *index,
         return 1;
     }
     return 0;
+}
+
+/* Extract --theme NAME / --theme=NAME for the manual status/show loops.
+ * Advances *index past a separate value. Returns 1 when matched, -2 when
+ * missing/empty (*bad_out NULL), -3 when invalid (*bad_out borrows value),
+ * 0 otherwise. */
+static int read_theme_option(int argc, char **argv, int *index,
+                             PgThemeName *out, const char **bad_out)
+{
+    const char *arg = argv[*index];
+    const char *value;
+
+    if (bad_out) {
+        *bad_out = NULL;
+    }
+    if (strcmp(arg, "--theme") == 0) {
+        if (*index + 1 >= argc || !argv[*index + 1] ||
+            argv[*index + 1][0] == '\0') {
+            return -2;
+        }
+        value = argv[++(*index)];
+    } else if (strncmp(arg, "--theme=", 8) == 0) {
+        if (arg[8] == '\0') {
+            return -2;
+        }
+        value = arg + 8;
+    } else {
+        return 0;
+    }
+    if (!pg_theme_parse_name(value, out)) {
+        if (bad_out) {
+            *bad_out = value;
+        }
+        return -3;
+    }
+    return 1;
 }
 
 /* Load the persistent config once, after parsing/help validation. An
@@ -192,6 +248,8 @@ int main(int argc, char **argv)
     int want_status = 0;
     int status_watch_flag = -1;
     const char *status_config_path = NULL;
+    PgThemeName status_theme = {0};
+    int status_theme_set = 0;
     int want_diff = 0;
     int want_show = 0;
     int app_result;
@@ -254,9 +312,37 @@ int main(int argc, char **argv)
                     continue;
                 }
             }
+            {
+                const char *bad_theme = NULL;
+                int theme_result = read_theme_option(
+                    argc, argv, &i, &status_theme, &bad_theme);
+                if (theme_result == -2) {
+                    fprintf(stderr,
+                            "prettygit status: option --theme needs a "
+                            "theme name\n");
+                    fprintf(stderr,
+                            "Try 'prettygit --help' for the supported "
+                            "commands.\n");
+                    return 2;
+                }
+                if (theme_result == -3) {
+                    fprintf(stderr,
+                            "prettygit status: option --theme: invalid "
+                            "theme: %s\n",
+                            bad_theme ? bad_theme : "?");
+                    fprintf(stderr,
+                            "Try 'prettygit --help' for the supported "
+                            "commands.\n");
+                    return 2;
+                }
+                if (theme_result > 0) {
+                    status_theme_set = 1;
+                    continue;
+                }
+            }
             fprintf(stderr,
                     "prettygit status: takes no arguments other than "
-                    "--watch/--no-watch/--config FILE\n");
+                    "--watch/--no-watch/--config FILE/--theme NAME\n");
             fprintf(stderr,
                     "Try 'prettygit --help' for the supported commands.\n");
             return 2;
@@ -303,6 +389,8 @@ int main(int argc, char **argv)
         }
         memset(&config, 0, sizeof(config));
         config.config = &persisted;
+        config.theme_cli = status_theme;
+        config.theme_cli_set = status_theme_set;
         config.log_options = &options;
         config.initial_view = PG_VIEW_STATUS;
         config.initial_status = &initial_status;
@@ -384,6 +472,8 @@ int main(int argc, char **argv)
         }
         memset(&config, 0, sizeof(config));
         config.config = &persisted;
+        config.theme_cli = diff_options.theme;
+        config.theme_cli_set = diff_options.theme_set;
         config.log_options = &log_options;
         config.diff_options = &diff_options;
         config.initial_view = PG_VIEW_DIFF;
@@ -408,6 +498,8 @@ int main(int argc, char **argv)
         PgAppConfig config;
         const char *revision = "HEAD";
         const char *config_path = NULL;
+        PgThemeName show_theme = {0};
+        int show_theme_set = 0;
         int have_revision = 0;
         int i;
 
@@ -429,6 +521,30 @@ int main(int argc, char **argv)
             }
             if (config_result > 0) {
                 continue;
+            }
+            {
+                const char *bad_theme = NULL;
+                int theme_result = read_theme_option(
+                    argc, argv, &i, &show_theme, &bad_theme);
+                if (theme_result == -2) {
+                    fprintf(stderr,
+                            "prettygit show: option --theme needs a "
+                            "theme name\n");
+                    fprintf(stderr, "Try 'prettygit --help' for usage.\n");
+                    return 2;
+                }
+                if (theme_result == -3) {
+                    fprintf(stderr,
+                            "prettygit show: option --theme: invalid "
+                            "theme: %s\n",
+                            bad_theme ? bad_theme : "?");
+                    fprintf(stderr, "Try 'prettygit --help' for usage.\n");
+                    return 2;
+                }
+                if (theme_result > 0) {
+                    show_theme_set = 1;
+                    continue;
+                }
             }
             if (strcmp(argv[i], "--watch") == 0) {
                 fprintf(stderr,
@@ -472,6 +588,8 @@ int main(int argc, char **argv)
         }
         memset(&config, 0, sizeof(config));
         config.config = &persisted;
+        config.theme_cli = show_theme;
+        config.theme_cli_set = show_theme_set;
         config.log_options = &log_options;
         config.diff_options = &diff_options;
         config.initial_view = PG_VIEW_INSPECTOR;
@@ -554,6 +672,8 @@ int main(int argc, char **argv)
                 }
                 memset(&config, 0, sizeof(config));
                 config.config = &persisted;
+                config.theme_cli = options.theme;
+                config.theme_cli_set = options.theme_set;
                 config.log_options = &options;
                 config.initial_view = PG_VIEW_LOG;
                 config.empty_repository = 1;
@@ -588,6 +708,8 @@ int main(int argc, char **argv)
             PgAppConfig config;
             memset(&config, 0, sizeof(config));
             config.config = &persisted;
+            config.theme_cli = options.theme;
+            config.theme_cli_set = options.theme_set;
             config.log_options = &options;
             config.initial_view = PG_VIEW_LOG;
             config.initial_log_page = &initial_page;

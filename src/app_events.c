@@ -1147,9 +1147,15 @@ void apply_watch_refresh(App *app, unsigned mask)
 int handle_event(App *app, const PgInputEvent *event)
 {
     if (event->type == PG_INPUT_BACKGROUND) {
-        if (event->light_background != app->theme.diff_light_theme) {
-            app->theme = (PgTheme){.diff_light_theme = event->light_background};
-            pg_theme_init(&app->theme);
+        PgThemeId target;
+
+        if (app->theme.pinned) {
+            return 0;
+        }
+        target = event->light_background ? app->theme.light_id
+                                         : app->theme.dark_id;
+        if (target != app->theme.active_id) {
+            pg_theme_apply(&app->theme, target);
             clearok(stdscr, TRUE);
         }
         return 0;

@@ -21,6 +21,9 @@ typedef enum {
  * the other view loads lazily on first switch. */
 typedef struct {
     const PgConfig *config; /* borrowed startup config, may be NULL */
+    /* CLI theme selector from the active command; overrides config keys. */
+    PgThemeName theme_cli;
+    int theme_cli_set;
     const PgLogOptions *log_options;
     const PgDiffOptions *diff_options;
     PgView initial_view;

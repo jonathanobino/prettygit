@@ -3499,6 +3499,464 @@ static void test_config_option_parsing(void)
     free(error);
 }
 
+static int theme_luminance(const short rgb[3])
+{
+    return 2126 * rgb[0] + 7152 * rgb[1] + 722 * rgb[2];
+}
+
+static void test_theme_names(void)
+{
+    PgThemeName name;
+    PgThemeId id;
+    static const PgThemeName latte = {0, PG_THEME_CATPPUCCIN_LATTE};
+    static const PgThemeName mocha = {0, PG_THEME_CATPPUCCIN_MOCHA};
+    static const PgThemeName sol_fam = {1, PG_THEME_FAMILY_SOLARIZED};
+    static const PgThemeName gruv_fam = {1, PG_THEME_FAMILY_GRUVBOX};
+
+    CHECK(pg_theme_parse_name("system", &name) == 1);
+    CHECK(name.is_family && name.value == PG_THEME_FAMILY_SYSTEM);
+    CHECK(pg_theme_parse_name("catppuccin", &name) == 1);
+    CHECK(name.is_family && name.value == PG_THEME_FAMILY_CATPPUCCIN);
+    CHECK(pg_theme_parse_name("solarized", &name) == 1);
+    CHECK(name.is_family && name.value == PG_THEME_FAMILY_SOLARIZED);
+    CHECK(pg_theme_parse_name("gruvbox", &name) == 1);
+    CHECK(name.is_family && name.value == PG_THEME_FAMILY_GRUVBOX);
+
+    CHECK(pg_theme_parse_name("catppuccin-latte", &name) == 1);
+    CHECK(!name.is_family && name.value == PG_THEME_CATPPUCCIN_LATTE);
+    CHECK(pg_theme_parse_name("catppuccin-mocha", &name) == 1);
+    CHECK(!name.is_family && name.value == PG_THEME_CATPPUCCIN_MOCHA);
+    CHECK(pg_theme_parse_name("solarized-light", &name) == 1);
+    CHECK(!name.is_family && name.value == PG_THEME_SOLARIZED_LIGHT);
+    CHECK(pg_theme_parse_name("solarized-dark", &name) == 1);
+    CHECK(!name.is_family && name.value == PG_THEME_SOLARIZED_DARK);
+    CHECK(pg_theme_parse_name("gruvbox-light", &name) == 1);
+    CHECK(!name.is_family && name.value == PG_THEME_GRUVBOX_LIGHT);
+    CHECK(pg_theme_parse_name("gruvbox-dark", &name) == 1);
+    CHECK(!name.is_family && name.value == PG_THEME_GRUVBOX_DARK);
+
+    CHECK(pg_theme_parse_name("", &name) == 0);
+    CHECK(pg_theme_parse_name(NULL, &name) == 0);
+    CHECK(pg_theme_parse_name("system-light", &name) == 0);
+    CHECK(pg_theme_parse_name("system-dark", &name) == 0);
+    CHECK(pg_theme_parse_name("Catppuccin", &name) == 0);
+    CHECK(pg_theme_parse_name("catppuccin_latte", &name) == 0);
+    CHECK(pg_theme_parse_name("solarized-light ", &name) == 0);
+    CHECK(pg_theme_parse_name("night", &name) == 0);
+
+    CHECK(pg_theme_name_for_side(&latte, 1, &id) && id == PG_THEME_CATPPUCCIN_LATTE);
+    CHECK(pg_theme_name_valid_for_side(&latte, 1) == 1);
+    CHECK(pg_theme_name_valid_for_side(&latte, 0) == 0);
+    CHECK(pg_theme_name_valid_for_side(&mocha, 0) == 1);
+    CHECK(pg_theme_name_valid_for_side(&mocha, 1) == 0);
+    CHECK(pg_theme_name_for_side(&sol_fam, 1, &id) &&
+          id == PG_THEME_SOLARIZED_LIGHT);
+    CHECK(pg_theme_name_for_side(&sol_fam, 0, &id) &&
+          id == PG_THEME_SOLARIZED_DARK);
+    CHECK(pg_theme_name_valid_for_side(&gruv_fam, 0) == 1);
+    CHECK(pg_theme_is_light(PG_THEME_SYSTEM_LIGHT) == 1);
+    CHECK(pg_theme_is_light(PG_THEME_SYSTEM_DARK) == 0);
+    CHECK(pg_theme_is_light(PG_THEME_CATPPUCCIN_LATTE) == 1);
+    CHECK(pg_theme_is_light(PG_THEME_CATPPUCCIN_MOCHA) == 0);
+    CHECK(pg_theme_is_light(PG_THEME_SOLARIZED_LIGHT) == 1);
+    CHECK(pg_theme_is_light(PG_THEME_SOLARIZED_DARK) == 0);
+    CHECK(pg_theme_is_light(PG_THEME_GRUVBOX_LIGHT) == 1);
+    CHECK(pg_theme_is_light(PG_THEME_GRUVBOX_DARK) == 0);
+}
+
+static void test_theme_resolve(void)
+{
+    PgThemePlan plan;
+    PgThemeName system = {1, PG_THEME_FAMILY_SYSTEM};
+    PgThemeName ctp = {1, PG_THEME_FAMILY_CATPPUCCIN};
+    PgThemeName sol = {1, PG_THEME_FAMILY_SOLARIZED};
+    PgThemeName gruv = {1, PG_THEME_FAMILY_GRUVBOX};
+    PgThemeName latte = {0, PG_THEME_CATPPUCCIN_LATTE};
+    PgThemeName mocha = {0, PG_THEME_CATPPUCCIN_MOCHA};
+    PgThemeName sol_light = {0, PG_THEME_SOLARIZED_LIGHT};
+    PgThemeName sol_dark = {0, PG_THEME_SOLARIZED_DARK};
+    PgThemeName gruv_light = {0, PG_THEME_GRUVBOX_LIGHT};
+    PgThemeName gruv_dark = {0, PG_THEME_GRUVBOX_DARK};
+
+    /* Defaults: System follows both sides. */
+    pg_theme_resolve(NULL, 0, NULL, 0, NULL, 0, NULL, 0, &plan);
+    CHECK(plan.light_id == PG_THEME_SYSTEM_LIGHT);
+    CHECK(plan.dark_id == PG_THEME_SYSTEM_DARK);
+    CHECK(plan.pinned == 0);
+
+    /* CLI family replaces config entirely; config overrides ignored. */
+    pg_theme_resolve(&ctp, 1, &sol, 1, &gruv_light, 1, &sol_dark, 1, &plan);
+    CHECK(plan.light_id == PG_THEME_CATPPUCCIN_LATTE);
+    CHECK(plan.dark_id == PG_THEME_CATPPUCCIN_MOCHA);
+    CHECK(plan.pinned == 0);
+
+    /* CLI variant pins both sides and ignores config. */
+    pg_theme_resolve(&gruv_dark, 1, &ctp, 1, &latte, 1, &sol_dark, 1, &plan);
+    CHECK(plan.light_id == PG_THEME_GRUVBOX_DARK);
+    CHECK(plan.dark_id == PG_THEME_GRUVBOX_DARK);
+    CHECK(plan.pinned == 1);
+
+    /* Config family follows both sides. */
+    pg_theme_resolve(NULL, 0, &ctp, 1, NULL, 0, NULL, 0, &plan);
+    CHECK(plan.light_id == PG_THEME_CATPPUCCIN_LATTE);
+    CHECK(plan.dark_id == PG_THEME_CATPPUCCIN_MOCHA);
+    CHECK(plan.pinned == 0);
+
+    /* Config variant alone pins both sides. */
+    pg_theme_resolve(NULL, 0, &mocha, 1, NULL, 0, NULL, 0, &plan);
+    CHECK(plan.light_id == PG_THEME_CATPPUCCIN_MOCHA);
+    CHECK(plan.dark_id == PG_THEME_CATPPUCCIN_MOCHA);
+    CHECK(plan.pinned == 1);
+
+    /* Side overrides win over theme and disable global pinning. */
+    pg_theme_resolve(NULL, 0, &mocha, 1, &sol_light, 1, NULL, 0, &plan);
+    CHECK(plan.light_id == PG_THEME_SOLARIZED_LIGHT);
+    CHECK(plan.dark_id == PG_THEME_CATPPUCCIN_MOCHA);
+    CHECK(plan.pinned == 0);
+    pg_theme_resolve(NULL, 0, &mocha, 1, NULL, 0, &gruv_dark, 1, &plan);
+    CHECK(plan.light_id == PG_THEME_CATPPUCCIN_MOCHA);
+    CHECK(plan.dark_id == PG_THEME_GRUVBOX_DARK);
+    CHECK(plan.pinned == 0);
+
+    /* Mixed families on both sides, theme ignored. */
+    pg_theme_resolve(NULL, 0, &ctp, 1, &gruv_light, 1, &sol_dark, 1, &plan);
+    CHECK(plan.light_id == PG_THEME_GRUVBOX_LIGHT);
+    CHECK(plan.dark_id == PG_THEME_SOLARIZED_DARK);
+    CHECK(plan.pinned == 0);
+
+    /* Families on sides resolve per side; System side applies. */
+    pg_theme_resolve(NULL, 0, NULL, 0, &sol, 1, &system, 1, &plan);
+    CHECK(plan.light_id == PG_THEME_SOLARIZED_LIGHT);
+    CHECK(plan.dark_id == PG_THEME_SYSTEM_DARK);
+    CHECK(plan.pinned == 0);
+    pg_theme_resolve(NULL, 0, &gruv, 1, &system, 1, NULL, 0, &plan);
+    CHECK(plan.light_id == PG_THEME_SYSTEM_LIGHT);
+    CHECK(plan.dark_id == PG_THEME_GRUVBOX_DARK);
+    CHECK(plan.pinned == 0);
+
+    /* Only one side set: the other falls back to System or theme. */
+    pg_theme_resolve(NULL, 0, NULL, 0, &gruv_light, 1, NULL, 0, &plan);
+    CHECK(plan.light_id == PG_THEME_GRUVBOX_LIGHT);
+    CHECK(plan.dark_id == PG_THEME_SYSTEM_DARK);
+    CHECK(plan.pinned == 0);
+    pg_theme_resolve(NULL, 0, NULL, 0, NULL, 0, &gruv_dark, 1, &plan);
+    CHECK(plan.light_id == PG_THEME_SYSTEM_LIGHT);
+    CHECK(plan.dark_id == PG_THEME_GRUVBOX_DARK);
+    CHECK(plan.pinned == 0);
+    pg_theme_resolve(NULL, 0, &sol, 1, NULL, 0, &gruv_dark, 1, &plan);
+    CHECK(plan.light_id == PG_THEME_SOLARIZED_LIGHT);
+    CHECK(plan.dark_id == PG_THEME_GRUVBOX_DARK);
+    CHECK(plan.pinned == 0);
+    pg_theme_resolve(NULL, 0, &latte, 1, &mocha, 1, NULL, 0, &plan);
+    CHECK(plan.light_id == PG_THEME_CATPPUCCIN_MOCHA);
+    CHECK(plan.dark_id == PG_THEME_CATPPUCCIN_LATTE);
+    CHECK(plan.pinned == 0);
+}
+
+static void test_theme_config_parser(void)
+{
+    PgConfig config;
+    const char *valid =
+        "[general]\n"
+        "theme = catppuccin\n"
+        "theme_light = gruvbox-light\n"
+        "theme_dark = solarized-dark\n";
+
+    pg_config_init(&config);
+    CHECK(config.theme_set == 0 && config.theme_light_set == 0 &&
+          config.theme_dark_set == 0);
+    pg_config_parse_text(&config, valid, strlen(valid));
+    CHECK(config.warning == NULL);
+    CHECK(config.theme_set == 1 && config.theme.is_family &&
+          config.theme.value == PG_THEME_FAMILY_CATPPUCCIN);
+    CHECK(config.theme_light_set == 1 && !config.theme_light.is_family &&
+          config.theme_light.value == PG_THEME_GRUVBOX_LIGHT);
+    CHECK(config.theme_dark_set == 1 && !config.theme_dark.is_family &&
+          config.theme_dark.value == PG_THEME_SOLARIZED_DARK);
+    pg_config_free(&config);
+
+    /* Families accepted per side; repeated keys use the last value. */
+    {
+        const char *text =
+            "[general]\n"
+            "theme = solarized\n"
+            "theme = gruvbox\n"
+            "theme_light = system\n"
+            "theme_dark = catppuccin\n";
+        PgThemePlan plan;
+
+        pg_config_init(&config);
+        pg_config_parse_text(&config, text, strlen(text));
+        CHECK(config.warning == NULL);
+        CHECK(config.theme_set && config.theme.is_family &&
+              config.theme.value == PG_THEME_FAMILY_GRUVBOX);
+        CHECK(config.theme_light_set && config.theme_light.is_family &&
+              config.theme_light.value == PG_THEME_FAMILY_SYSTEM);
+        CHECK(config.theme_dark_set && config.theme_dark.is_family &&
+              config.theme_dark.value == PG_THEME_FAMILY_CATPPUCCIN);
+        pg_theme_resolve(NULL, 0, &config.theme, config.theme_set,
+                         &config.theme_light, config.theme_light_set,
+                         &config.theme_dark, config.theme_dark_set, &plan);
+        CHECK(plan.light_id == PG_THEME_SYSTEM_LIGHT);
+        CHECK(plan.dark_id == PG_THEME_CATPPUCCIN_MOCHA);
+        CHECK(plan.pinned == 0);
+        pg_config_free(&config);
+    }
+
+    /* Invalid values warn per key, are ignored, and valid keys still apply. */
+    {
+        const char *ascii =
+            "[general]\n"
+            "theme = system-light\n"
+            "theme_light = catppuccin-mocha\n"
+            "theme_dark = gruvbox-light\n"
+            "theme_dark = SOLARIZED_DARK\n";
+
+        pg_config_init(&config);
+        pg_config_parse_text(&config, ascii, strlen(ascii));
+        CHECK(config.theme_set == 0 && config.theme_light_set == 0 &&
+              config.theme_dark_set == 0);
+        CHECK(config.warning != NULL &&
+              strstr(config.warning, "line 2") != NULL &&
+              strstr(config.warning, "invalid value for [general] theme") !=
+                  NULL &&
+              strstr(config.warning, "theme_light") != NULL &&
+              strstr(config.warning, "theme_dark") != NULL);
+        pg_config_free(&config);
+    }
+
+    /* Wrong section, empty value and non-general section are rejected. */
+    {
+        const char *text =
+            "[log]\n"
+            "theme = catppuccin\n"
+            "[general]\n"
+            "theme =\n";
+        pg_config_init(&config);
+        pg_config_parse_text(&config, text, strlen(text));
+        CHECK(config.theme_set == 0);
+        CHECK(config.warning != NULL &&
+              strstr(config.warning, "unknown key 'theme'") != NULL &&
+              strstr(config.warning, "empty value") != NULL);
+        pg_config_free(&config);
+    }
+
+    /* Invalid later value leaves an earlier valid value intact. */
+    {
+        const char *text =
+            "[general]\n"
+            "theme_light = gruvbox-light\n"
+            "theme_light = catppuccin-mocha\n";
+        pg_config_init(&config);
+        pg_config_parse_text(&config, text, strlen(text));
+        CHECK(config.theme_light_set == 1 &&
+              config.theme_light.value == PG_THEME_GRUVBOX_LIGHT);
+        CHECK(config.warning != NULL &&
+              strstr(config.warning, "line 3") != NULL);
+        pg_config_free(&config);
+    }
+}
+
+static void test_theme_cli_options(void)
+{
+    PgLogOptions log;
+    PgDiffOptions diff;
+    char *error = NULL;
+    static char *argv[8];
+    int i;
+
+    for (i = 0; i < 8; i++) {
+        argv[i] = NULL;
+    }
+
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--theme";
+    argv[2] = (char *)"catppuccin-latte";
+    CHECK(pg_log_parse_options(3, argv, 1, &log, &error) == 0);
+    CHECK(log.theme_set == 1 && !log.theme.is_family &&
+          log.theme.value == PG_THEME_CATPPUCCIN_LATTE);
+    pg_log_options_free(&log);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--theme=gruvbox";
+    CHECK(pg_log_parse_options(2, argv, 1, &log, &error) == 0);
+    CHECK(log.theme_set == 1 && log.theme.is_family &&
+          log.theme.value == PG_THEME_FAMILY_GRUVBOX);
+    pg_log_options_free(&log);
+    free(error);
+    error = NULL;
+
+    /* Repeated options: last valid wins. */
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--theme";
+    argv[2] = (char *)"solarized";
+    argv[3] = (char *)"--theme=gruvbox-dark";
+    CHECK(pg_log_parse_options(4, argv, 1, &log, &error) == 0);
+    CHECK(log.theme_set == 1 && !log.theme.is_family &&
+          log.theme.value == PG_THEME_GRUVBOX_DARK);
+    pg_log_options_free(&log);
+    free(error);
+    error = NULL;
+
+    /* After -- it is a pathspec, not an option. */
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--";
+    argv[2] = (char *)"--theme";
+    argv[3] = (char *)"catppuccin";
+    CHECK(pg_log_parse_options(4, argv, 1, &log, &error) == 0);
+    CHECK(log.theme_set == 0 && log.pathspec_count == 2);
+    pg_log_options_free(&log);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--theme";
+    CHECK(pg_log_parse_options(2, argv, 1, &log, &error) == -1);
+    CHECK(error != NULL && strstr(error, "--theme") != NULL);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--theme=";
+    CHECK(pg_log_parse_options(2, argv, 1, &log, &error) == -1);
+    CHECK(error != NULL && strstr(error, "--theme") != NULL);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--theme";
+    argv[2] = (char *)"";
+    CHECK(pg_log_parse_options(3, argv, 1, &log, &error) == -1);
+    CHECK(error != NULL && strstr(error, "--theme") != NULL);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"log";
+    argv[1] = (char *)"--theme=system-light";
+    CHECK(pg_log_parse_options(2, argv, 1, &log, &error) == -1);
+    CHECK(error != NULL && strstr(error, "invalid theme") != NULL);
+    free(error);
+    error = NULL;
+
+    /* Diff parser: same forms and errors. */
+    argv[0] = (char *)"diff";
+    argv[1] = (char *)"--theme=catppuccin-mocha";
+    CHECK(pg_diff_parse_options(2, argv, 1, &diff, &error) == 0);
+    CHECK(diff.theme_set == 1 && !diff.theme.is_family &&
+          diff.theme.value == PG_THEME_CATPPUCCIN_MOCHA);
+    pg_diff_options_free(&diff);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"diff";
+    argv[1] = (char *)"HEAD";
+    argv[2] = (char *)"--theme";
+    argv[3] = (char *)"solarized";
+    CHECK(pg_diff_parse_options(4, argv, 1, &diff, &error) == 0);
+    CHECK(diff.revision_count == 1 && diff.theme_set == 1 &&
+          diff.theme.is_family &&
+          diff.theme.value == PG_THEME_FAMILY_SOLARIZED);
+    pg_diff_options_free(&diff);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"diff";
+    argv[1] = (char *)"--";
+    argv[2] = (char *)"--theme";
+    argv[3] = (char *)"catppuccin";
+    CHECK(pg_diff_parse_options(4, argv, 1, &diff, &error) == 0);
+    CHECK(diff.theme_set == 0 && diff.pathspec_count == 2);
+    pg_diff_options_free(&diff);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"diff";
+    argv[1] = (char *)"--theme";
+    CHECK(pg_diff_parse_options(2, argv, 1, &diff, &error) == -1);
+    CHECK(error != NULL && strstr(error, "--theme") != NULL);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"diff";
+    argv[1] = (char *)"--theme=";
+    CHECK(pg_diff_parse_options(2, argv, 1, &diff, &error) == -1);
+    CHECK(error != NULL && strstr(error, "--theme") != NULL);
+    free(error);
+    error = NULL;
+
+    argv[0] = (char *)"diff";
+    argv[1] = (char *)"--theme";
+    argv[2] = (char *)"Catppuccin";
+    CHECK(pg_diff_parse_options(3, argv, 1, &diff, &error) == -1);
+    CHECK(error != NULL && strstr(error, "invalid theme") != NULL);
+    free(error);
+    error = NULL;
+}
+
+static void test_theme_palettes(void)
+{
+    short rgb[3];
+    int id;
+    int role;
+    int a;
+    int b;
+
+    pg_theme_palette_entry(PG_THEME_SYSTEM_LIGHT, PG_ROLE_ADD_BG, rgb);
+    CHECK(rgb[0] == 865 && rgb[1] == 945 && rgb[2] == 885);
+    pg_theme_palette_entry(PG_THEME_SYSTEM_DARK, PG_ROLE_ADD_BG, rgb);
+    CHECK(rgb[0] == 126 && rgb[1] == 220 && rgb[2] == 177);
+    pg_theme_palette_entry(PG_THEME_SYSTEM_LIGHT, PG_ROLE_SELECT_BG, rgb);
+    CHECK(rgb[0] == 840 && rgb[1] == 867 && rgb[2] == 961);
+
+    for (id = 0; id < PG_THEME_COUNT; id++) {
+        short add[3];
+        short del[3];
+        short sel_bg[3];
+        short sel_fg[3];
+        short lanes[PG_GRAPH_HUES][3];
+
+        pg_theme_palette_entry(id, PG_ROLE_ADD_BG, add);
+        pg_theme_palette_entry(id, PG_ROLE_DEL_BG, del);
+        CHECK(memcmp(add, del, sizeof(add)) != 0);
+
+        for (role = 0; role < PG_ROLE_COUNT; role++) {
+            pg_theme_palette_entry(id, (PgRole)role, rgb);
+            CHECK(rgb[0] != 0 || rgb[1] != 0 || rgb[2] != 0);
+        }
+        for (a = 0; a < PG_GRAPH_HUES; a++) {
+            pg_theme_palette_entry(id,
+                                   (PgRole)(PG_ROLE_LANE_0 + a), lanes[a]);
+            for (b = 0; b < a; b++) {
+                CHECK(memcmp(lanes[a], lanes[b], sizeof(lanes[a])) != 0);
+            }
+        }
+        pg_theme_palette_entry(id, PG_ROLE_SELECT_BG, sel_bg);
+        pg_theme_palette_entry(id, PG_ROLE_SELECT_FG, sel_fg);
+        if (pg_theme_is_light((PgThemeId)id)) {
+            CHECK(theme_luminance(sel_fg) < theme_luminance(sel_bg));
+        } else {
+            CHECK(theme_luminance(sel_fg) > theme_luminance(sel_bg));
+        }
+    }
+}
+
+static void test_theme_quantize(void)
+{
+    CHECK(pg_theme_quantize_256(1000, 0, 0) == 196);
+    CHECK(pg_theme_quantize_256(0, 0, 0) == 16);
+    CHECK(pg_theme_quantize_256(0, 1000, 0) == 46);
+    CHECK(pg_theme_quantize_256(0, 0, 1000) == 21);
+    CHECK(pg_theme_quantize_256(1000, 1000, 1000) == 231);
+
+    CHECK(pg_theme_quantize_16(1000, 0, 0) == 9);
+    CHECK(pg_theme_quantize_16(0, 0, 0) == 0);
+    CHECK(pg_theme_quantize_16(0, 1000, 0) == 10);
+    CHECK(pg_theme_quantize_16(0, 0, 1000) == 12);
+    CHECK(pg_theme_quantize_16(1000, 1000, 1000) == 15);
+}
+
 int main(void)
 {
     setlocale(LC_ALL, "");
@@ -3541,6 +3999,12 @@ int main(void)
     test_config_explicit_loader();
     test_config_precedence();
     test_config_option_parsing();
+    test_theme_names();
+    test_theme_resolve();
+    test_theme_config_parser();
+    test_theme_cli_options();
+    test_theme_palettes();
+    test_theme_quantize();
 
     if (failures != 0) {
         fprintf(stderr, "%d of %d checks FAILED\n", failures, checks);

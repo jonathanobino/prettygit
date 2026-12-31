@@ -695,7 +695,30 @@ int pg_app_run(const PgAppConfig *config)
     }
     app.base_diff_options = app.diff_options;
     app.diff_highlight = !app.diff_options.no_highlight;
-    app.theme.diff_light_theme = terminal_is_light();
+    {
+        PgThemePlan plan;
+        PgThemeName cli;
+        int cli_set = config ? config->theme_cli_set : 0;
+        const PgConfig *cfg = app.config;
+
+        if (cli_set && config) {
+            cli = config->theme_cli;
+        } else {
+            memset(&cli, 0, sizeof(cli));
+        }
+        pg_theme_resolve(
+            cli_set ? &cli : NULL, cli_set,
+            cfg ? &cfg->theme : NULL, cfg ? cfg->theme_set : 0,
+            cfg ? &cfg->theme_light : NULL, cfg ? cfg->theme_light_set : 0,
+            cfg ? &cfg->theme_dark : NULL, cfg ? cfg->theme_dark_set : 0,
+            &plan);
+        app.theme.light_id = plan.light_id;
+        app.theme.dark_id = plan.dark_id;
+        app.theme.pinned = plan.pinned;
+        app.theme.active_id = terminal_is_light() ? plan.light_id
+                                                  : plan.dark_id;
+        app.theme.diff_light_theme = pg_theme_is_light(app.theme.active_id);
+    }
     app.view = config ? config->initial_view : PG_VIEW_LOG;
     app.empty_repository = config ? config->empty_repository : 0;
 
@@ -786,7 +809,7 @@ int pg_app_run(const PgAppConfig *config)
     keypad(stdscr, FALSE);
     curs_set(0);
     request_terminal_background();
-    pg_theme_init(&app.theme);
+    pg_theme_apply(&app.theme, app.theme.active_id);
     terminal_mouse(1);
     if (app.watch) {
         if (pg_watch_fd(app.watch) >= 0) {

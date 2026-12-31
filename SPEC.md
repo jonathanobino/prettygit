@@ -1,6 +1,6 @@
 # PrettyGit — Specification
 
-Status: implementation contract, implemented through v1.3 (current release v1.3.0). See ROADMAP.md for delivery order.
+Status: implementation contract, implemented through v1.4 (current release v1.3.0). See ROADMAP.md for delivery order.
 
 ## 1. Product and scope
 
@@ -45,6 +45,7 @@ Non-goals: staging, commits, checkout, fetch/pull/push, merge/rebase, conflict r
 | `prettygit diff A B` / `A..B` | Native Git two-endpoint diff semantics |
 | `prettygit show HEAD` | Inspect the given commit; rejects `--watch` |
 | `prettygit [command] --config FILE` / `--config=FILE` | Read exactly FILE instead of the default XDG/HOME config path |
+| `prettygit [command] --theme NAME` / `--theme=NAME` | Startup theme for log, status, diff and show: family or pinned variant |
 | `prettygit --help` / `--version` | Plain output; no TUI |
 
 `--watch` is CLI-only (no interactive toggle key), off by default, and
@@ -59,25 +60,92 @@ Startup defaults may also come from a persistent configuration file:
 `$XDG_CONFIG_HOME/prettygit/config` when `XDG_CONFIG_HOME` is non-empty
 and absolute (following the XDG rules; empty or relative values are
 ignored), otherwise `~/.config/prettygit/config`. The format is a
-small bounded INI file with sections `[general]` (`watch`), `[log]`
-(`graph`, `group_by_day`) and `[diff]` (`highlight`, `untracked`), strict
-lowercase `true`/`false` values, and full-line `#`/`;` comments. A
-missing file means built-in defaults. Precedence for every key is
-command-line options over the config file over built-in defaults. The
-file is read exactly once at startup with no polling or file watching
-during the session, and is treated as read-only input: PrettyGit never
-creates or modifies it, never writes a config file or `.gitconfig`, and
-in-app toggles are session-only. Unknown sections/keys and malformed
-lines or values produce a warning and are ignored, falling back to
-defaults only for affected keys without crashing; `--help`, `--version`
-and subcommand help neither show config warnings nor depend on the
-file. `--config FILE` (or `--config=FILE`) is accepted by every command
-including the shorthand log invocation and `show`; it must be non-empty
-and is opened as an exact path, replacing the XDG/HOME default entirely
-(no merge). An unreadable explicit file fails immediately with a stderr
-error and nonzero exit before the UI, while malformed or oversize
-content still warns in-app and falls back per key; help and
+small bounded INI file with sections `[general]` (`watch`, `theme`,
+`theme_light`, `theme_dark`), `[log]` (`graph`, `group_by_day`) and
+`[diff]` (`highlight`, `untracked`), strict lowercase `true`/`false`
+for boolean values, and full-line `#`/`;` comments. Theme values are
+strict lowercase names with no aliases: families `system`, `catppuccin`,
+`solarized`, `gruvbox`; specific variants `catppuccin-latte`,
+`catppuccin-mocha`, `solarized-light`, `solarized-dark`,
+`gruvbox-light`, `gruvbox-dark`. (`system-light` and `system-dark` are
+not accepted.) A missing file means built-in defaults. Precedence for
+every key is command-line options over the config file over built-in
+defaults. CLI `--theme` (accepted by log, status, diff and show) replaces
+all three theme config keys entirely: a family follows both sides, a
+variant pins both sides. Without CLI `--theme`, `theme_light` and
+`theme_dark` select their side, accepting a family mapped to that side or
+a variant valid for that side (a variant of the wrong side is invalid),
+and override `theme` for that side; an unset side falls back to `theme`
+(family to that side's variant, variant to itself) and finally to System.
+A single variant as `theme` with no side override, or a variant on the
+CLI, pins the palette regardless of the detected terminal background;
+otherwise the active palette follows the detected light/dark appearance
+and switches live on a background change without polling. `system`
+preserves the previous behavior. Named themes derive from their official
+palettes (Catppuccin Latte/Mocha, Solarized Light/Dark, Gruvbox
+Light/Dark medium) plus derived diff tints; the exact palette table is
+below. On terminals that cannot rewrite palette entries, named themes
+use quantized xterm-256 indices when available, then the closest standard
+8/16 colors for the semantic foregrounds (diff tints and selection fall
+back to the existing reduced-color behavior); `system` keeps its existing
+ANSI/reduced behavior. The file is read exactly once at startup with no
+polling or file watching during the session, and is treated as read-only
+input: PrettyGit never creates or modifies it, never writes a config file
+or `.gitconfig`, and in-app toggles are session-only. Unknown
+sections/keys and malformed lines or values produce a warning and are
+ignored per key, falling back only for affected keys without crashing;
+`--help`, `--version` and subcommand help neither show config warnings
+nor depend on the file. `--config FILE` (or `--config=FILE`) is accepted
+by every command including the shorthand log invocation and `show`; it
+must be non-empty and is opened as an exact path, replacing the XDG/HOME
+default entirely (no merge). An unreadable explicit file fails immediately
+with a stderr error and nonzero exit before the UI, while malformed or
+oversize content still warns in-app and falls back per key; help and
 command-line parsing errors take precedence over reading the file.
+
+### 3.1 Theme palettes
+
+Role colors are defined once in a single palette table (`theme.c`) in
+RGB 0-1000 units, the ncurses `init_color` scale. `system` keeps the
+existing light/dark values unchanged. Named theme foreground/background
+roles use official tokens (Catppuccin text/mauve/green/peach/blue/sky/
+red/yellow/pink/surface0/overlay1; Solarized base tones and violet/
+green/orange/cyan/blue/red/magenta; Gruvbox light/dark medium neutrals
+and faded/bright red, green, yellow, blue, purple, aqua, orange). The
+six tinted roles (`ADD_BG`, `DEL_BG`, `HUNK_BG`, `MISSING_BG` at 12% and
+`INLINE_ADD_BG`/`INLINE_DEL_BG` at 25%) are derived once by mixing the
+theme background with its green/red/type/neutral accent and stored as
+final values in the same table; no palette mixing runs at render time.
+Graph lanes 0..4 use red, green, yellow, blue and the theme's fifth accent
+(Catppuccin pink, Solarized magenta, Gruvbox purple). All named roles are
+distinct where required and selection foregrounds contrast with their
+selection background on the matching side.
+
+| Role | Catppuccin Latte | Catppuccin Mocha | Solarized Light | Solarized Dark | Gruvbox Light | Gruvbox Dark |
+| --- | --- | --- | --- | --- | --- | --- |
+| `FG_PLAIN` | 298,310,412 | 804,839,957 | 396,482,514 | 514,580,588 | 235,220,212 | 922,859,698 |
+| `FG_KEYWORD` | 533,224,937 | 796,651,969 | 424,443,769 | 424,443,769 | 27,400,471 | 514,647,596 |
+| `FG_STRING` | 251,627,169 | 651,890,631 | 522,600,0 | 522,600,0 | 475,455,55 | 722,733,149 |
+| `FG_NUMBER` | 996,392,43 | 980,702,529 | 796,294,86 | 796,294,86 | 686,227,12 | 996,502,98 |
+| `FG_TYPE` | 118,400,961 | 537,706,980 | 165,631,596 | 165,631,596 | 259,482,345 | 557,753,486 |
+| `ADD_BG` | 855,907,866 | 182,211,234 | 936,921,783 | 63,221,187 | 923,886,693 | 225,226,156 |
+| `DEL_BG` | 923,839,873 | 218,169,237 | 977,873,805 | 104,172,209 | 940,832,689 | 256,172,163 |
+| `INLINE_ADD_BG` | 766,866,763 | 251,311,293 | 874,874,668 | 130,277,159 | 857,822,599 | 298,301,155 |
+| `INLINE_DEL_BG` | 909,724,777 | 327,225,300 | 960,773,714 | 216,176,205 | 892,709,591 | 364,189,169 |
+| `HASH_FG` | 16,647,898 | 537,863,922 | 149,545,824 | 149,545,824 | 27,400,471 | 514,647,596 |
+| `SELECT_BG` | 800,816,855 | 192,196,267 | 933,910,835 | 27,212,259 | 835,769,631 | 314,286,271 |
+| `SELECT_FG` | 298,310,412 | 804,839,957 | 396,482,514 | 576,631,631 | 235,220,212 | 922,859,698 |
+| `SELECT_META` | 549,561,631 | 498,518,612 | 345,431,459 | 345,431,459 | 573,514,455 | 573,514,455 |
+| `GRAPH_LOG` | 549,561,631 | 498,518,612 | 345,431,459 | 345,431,459 | 573,514,455 | 573,514,455 |
+| `HUNK_BG` | 839,880,961 | 168,189,276 | 893,925,855 | 20,224,258 | 897,889,728 | 205,229,196 |
+| `MISSING_BG` | 890,899,921 | 164,166,232 | 914,901,838 | 41,200,242 | 935,893,741 | 207,200,193 |
+| `INSERT_FG` | 251,627,169 | 651,890,631 | 522,600,0 | 522,600,0 | 475,455,55 | 722,733,149 |
+| `REMOVE_FG` | 824,59,224 | 953,545,659 | 863,196,184 | 863,196,184 | 616,0,24 | 984,286,204 |
+| `LANE_0` | 824,59,224 | 953,545,659 | 863,196,184 | 863,196,184 | 616,0,24 | 984,286,204 |
+| `LANE_1` | 251,627,169 | 651,890,631 | 522,600,0 | 522,600,0 | 475,455,55 | 722,733,149 |
+| `LANE_2` | 875,557,114 | 976,886,686 | 710,537,0 | 710,537,0 | 710,463,78 | 980,741,184 |
+| `LANE_3` | 118,400,961 | 537,706,980 | 149,545,824 | 149,545,824 | 27,400,471 | 514,647,596 |
+| `LANE_4` | 918,463,796 | 961,761,906 | 827,212,510 | 827,212,510 | 561,247,443 | 827,525,608 |
 
 Support `--` pathspec separation for log and diff. Initially accept only explicitly implemented options and reject unsupported ones with a useful error rather than silently ignoring them. Document supported flags. Never pass arbitrary flags through to Git: options such as output-file, external diff or configuration overrides could defeat read-only behavior or parser assumptions.
 
@@ -112,7 +180,7 @@ Keep the visible selection and scroll position stable across resize and refresh 
 
 After search confirmation, underline visible matches in log, status and diff. Also use bold for matches in the current result (commit, status entry, diff path or patch line). Preserve syntax colors, line backgrounds and inline tints in both diff layouts. On reduced palettes, use bold for inline changes on lines with visible matches so underline remains available for search.
 
-Use terminal-default background, limited semantic colors (add/delete/selection/metadata), and readable monochrome fallbacks. No mandatory borders or decorative panels. Do not emit untrusted terminal control sequences from repository content. Sanitize control characters before rendering, without altering paths passed to Git.
+Use terminal-default background, limited semantic colors (add/delete/selection/metadata), and readable monochrome fallbacks. Themes change semantic foreground/background pairs only: search matches stay underline (plus bold for the current match) without recoloring the matched text, and selected status rows keep the existing chip treatment. No mandatory borders or decorative panels. Do not emit untrusted terminal control sequences from repository content. Sanitize control characters before rendering, without altering paths passed to Git.
 
 Responsive defaults (columns): below 80, one pane with a toggleable tree; 80–139, sidebar plus unified diff; 140 or more, sidebar plus side-by-side diff. Respect manual layout overrides when viable; fall back gracefully when space is insufficient. Support very small terminals without crashes or negative dimensions.
 
@@ -225,7 +293,7 @@ Memory usage must be bounded by explicit limits for retained commit pages, file 
 
 Initial proposed defaults: 500 commits per initial log page, 16 MiB total patch cache, 64 KiB maximum rendered input line (clip/report larger lines), and a bounded file metadata model. Document actual limits and eviction behavior. Very large single-file patches may use bounded windows with re-read or controlled temporary backing storage outside the repository; do not imply all patches are fully resident.
 
-Use a blocking event loop while idle; no recurring polling or background fetch. Render only on state changes. Slow Git queries must not freeze input once asynchronous loading is introduced. Refresh and navigation cancel superseded work. Do not cache working-tree results across refresh without invalidation.
+Use a blocking event loop while idle; no recurring polling or background fetch. Render only on state changes. Slow Git queries must not freeze input once asynchronous loading is introduced. Refresh and navigation cancel superseded work. Do not cache working-tree results across refresh without invalidation. Theme palette resolution, color quantization and pair initialization run only at startup or on a live background side change (never per frame or per poll); rendering uses O(1) cached attribute helpers and fixed pair ids, including for named themes.
 
 Opt-in `--watch` keeps the blocking loop: it adds a pollable notification descriptor plus a debounce deadline, with no recurring polling, timers or fetches when idle or unavailable. Relevant (classified, unfiltered) events coalesce into one refresh about 500 ms after the last event; ignored/filtered events must not reset the timer, and events arriving during a synchronous refresh form a new batch. Only the affected active view reloads (log on HEAD/refs; status on all; diff by comparison mode; commit inspection never auto-reloads); other primary views are marked dirty and reload when entered. Unconfirmed search editing is cancelled before an automatic reload, and selection/scroll state is preserved where the item still exists.
 

@@ -5328,6 +5328,344 @@ def test_config_explicit(root):
         session.close()
 
 
+THEME_ANCHORS = {
+    "system": (b"]4;16;rgb:dc/f0/e1", b"]4;24;rgb:d6/dd/f5"),
+    "catppuccin-latte": (b"]4;16;rgb:da/e7/dc", b"]4;24;rgb:cc/d0/da"),
+    "catppuccin-mocha": (b"]4;16;rgb:2e/35/3b", b"]4;24;rgb:30/31/44"),
+    "solarized-light": (b"]4;16;rgb:ee/ea/c7", b"]4;24;rgb:ed/e8/d4"),
+    "solarized-dark": (b"]4;16;rgb:10/38/2f", b"]4;24;rgb:06/36/42"),
+    "gruvbox-light": (b"]4;16;rgb:eb/e1/b0", b"]4;24;rgb:d4/c4/a0"),
+    "gruvbox-dark": (b"]4;16;rgb:39/39/27", b"]4;24;rgb:50/48/45"),
+}
+
+THEME_NAMES = [
+    "system",
+    "catppuccin-latte",
+    "catppuccin-mocha",
+    "solarized-light",
+    "solarized-dark",
+    "gruvbox-light",
+    "gruvbox-dark",
+]
+
+
+def wait_theme_anchor(session, anchor, timeout=6.0):
+    """Wait until a lowercase OSC 4 anchor appears in session output."""
+    needle = anchor.lower()
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if needle in session.output.lower():
+            return True
+        session.drain(0.1)
+    return needle in session.output.lower()
+
+
+def theme_search_marked(output, word, current):
+    attrs = rb"(?:0;)?(?:1;4|4;1)" if current else rb"(?:0;)?4"
+    return re.search(rb"\x1b\[" + attrs + rb"m(?:\x1b\[[0-9;]*m)*" +
+                     re.escape(word), output) is not None
+
+
+def theme_smoke(root, repo):
+    for theme in THEME_NAMES:
+        env = {"COLORFGBG": "0;15"} if theme == "system" else {}
+        session = PtySession(["log", "--theme", theme], repo, cols=110,
+                             lines=24, env_extra=env)
+        try:
+            check(session.read_until("feature change"),
+                  "theme smoke log loads: %s" % theme)
+            session.output = b""
+            session.send("3")
+            check(session.read_until("Files ("),
+                  "theme smoke diff loads: %s" % theme)
+            check(session.quit() == 0,
+                  "theme smoke exits cleanly: %s" % theme)
+        finally:
+            session.close()
+
+
+def test_themes_smoke(root):
+    repo = make_diff_repo(os.path.join(root, "themes-smoke-repo"))
+    theme_smoke(root, repo)
+
+
+def test_themes(root):
+    repo = make_diff_repo(os.path.join(root, "themes-repo"))
+    before = repo_snapshot(repo)
+
+    # Each theme renders log, status, diff (unified + side-by-side) and the
+    # inspector, survives a resize, and underlines search matches.
+    for theme in THEME_NAMES:
+        env = {"COLORFGBG": "0;15"} if theme == "system" else {}
+        add_anchor, sel_anchor = THEME_ANCHORS[theme]
+        session = PtySession(["log", "--theme", theme], repo,
+                             cols=120, lines=30, env_extra=env)
+        try:
+            check(session.read_until("feature change"),
+                  "theme log loads: %s" % theme)
+            check(wait_theme_anchor(session, add_anchor) and
+                  wait_theme_anchor(session, sel_anchor),
+                  "theme emits ADD_BG/SELECT_BG anchors: %s" % theme)
+
+            session.output = b""
+            session.send("/feature\r")
+            check(session.read_until("match(es)") and
+                  theme_search_marked(session.output, b"feature", True),
+                  "theme log search underlines match: %s" % theme)
+            session.send("\x1b")
+            session.drain(0.2)
+
+            session.output = b""
+            session.send("\r")
+            check(session.read_until("Files ("),
+                  "theme inspector opens: %s" % theme)
+            session.send("\x1b")
+            check(session.read_until("feature change"),
+                  "theme inspector closes back to log: %s" % theme)
+
+            session.output = b""
+            session.send("2")
+            check(session.read_until("Branch main"),
+                  "theme status loads: %s" % theme)
+
+            session.output = b""
+            session.send("3")
+            check(session.read_until("Files ("),
+                  "theme diff loads: %s" % theme)
+            session.output = b""
+            session.send("/code.ts\r")
+            check(session.read_until("changed", timeout=10),
+                  "theme diff patch loads: %s" % theme)
+            session.send("\x1b")
+            session.drain(0.2)
+            session.output = b""
+            session.send("s")
+            check(session.read_until("changed", timeout=10),
+                  "theme side-by-side repaints: %s" % theme)
+            session.output = b""
+            session.resize(150, 32)
+            check(session.read_until("changed", timeout=10),
+                  "theme survives mid-session resize: %s" % theme)
+            check(session.quit() == 0,
+                  "theme session exits cleanly: %s" % theme)
+        finally:
+            session.close()
+
+    # --theme is accepted by status, diff and show as well.
+    for args, ready, theme in [
+            (["status", "--theme", "gruvbox-dark"], "Branch main",
+             "gruvbox-dark"),
+            (["diff", "--theme=catppuccin-latte"], "Files (",
+             "catppuccin-latte"),
+            (["show", "HEAD", "--theme", "solarized-light"], "Files (",
+             "solarized-light")]:
+        session = PtySession(args, repo, cols=120, lines=24)
+        try:
+            check(session.read_until(ready),
+                  "--theme accepted by %s" % args[0])
+            check(wait_theme_anchor(session, THEME_ANCHORS[theme][0]),
+                  "--theme palette applied by %s" % args[0])
+            check(session.quit() == 0,
+                  "%s --theme exits cleanly" % args[0])
+        finally:
+            session.close()
+
+    # Invalid/missing CLI values fail before the TUI with exit 2.
+    for args in (
+            ["log", "--theme"],
+            ["log", "--theme="],
+            ["log", "--theme", "Catppuccin"],
+            ["status", "--theme", "system-light"],
+            ["diff", "--theme"],
+            ["diff", "--theme="],
+            ["diff", "--theme", "nope"],
+            ["show", "--theme="],
+            ["show", "HEAD", "--theme", "bogus"]):
+        result = plain_run(args, repo)
+        check(result.returncode == 2 and b"--theme" in result.stderr and
+              result.stdout == b"",
+              "bad --theme fails before TUI: %s" % " ".join(args))
+
+    # Family follows a live OSC 11 background change to the other side.
+    session = PtySession(["log", "--theme", "catppuccin"], repo,
+                         cols=120, lines=30, env_extra={"COLORFGBG": "0;15"})
+    try:
+        check(session.read_until("feature change"),
+              "family theme log loads")
+        check(wait_theme_anchor(session, THEME_ANCHORS["catppuccin-latte"][0]),
+              "family starts on the light side")
+        session.output = b""
+        session.send(b"\x1b]11;rgb:12/14/20\x07")
+        check(wait_theme_anchor(session,
+                                THEME_ANCHORS["catppuccin-mocha"][0]) and
+              wait_theme_anchor(session,
+                                THEME_ANCHORS["catppuccin-mocha"][1]),
+              "family switches live to the dark side")
+        check(session.quit() == 0, "family live switch exits cleanly")
+    finally:
+        session.close()
+
+    # Pinned variant ignores OSC 11 background replies (no palette emit).
+    session = PtySession(["log", "--theme", "catppuccin-mocha"], repo,
+                         cols=120, lines=30, env_extra={"COLORFGBG": "0;15"})
+    try:
+        check(session.read_until("feature change"),
+              "pinned theme log loads")
+        check(wait_theme_anchor(session, THEME_ANCHORS["catppuccin-mocha"][0]),
+              "pinned starts with its palette")
+        session.output = b""
+        session.send(b"\x1b]11;rgb:ffff/fafa/f0f0\x07")
+        session.drain(0.5)
+        check(b"]4;" not in session.output,
+              "pinned ignores a live light reply")
+        session.output = b""
+        session.send("r")
+        check(session.read_until(b"\x1b]11;?", timeout=4),
+              "pinned refresh still rechecks background")
+        session.output = b""
+        session.send(b"\x1b]11;rgb:ffff/fafa/f0f0\x07")
+        session.drain(0.5)
+        check(b"]4;" not in session.output,
+              "pinned ignores the refreshed light reply")
+        check(session.quit() == 0, "pinned session exits cleanly")
+    finally:
+        session.close()
+
+    # Mixed [general] theme_light/theme_dark families, with CLI override.
+    home, xdg = config_env(root, "themes-mixed")
+    write_config(xdg, "[general]\n"
+                      "theme_light = gruvbox-light\n"
+                      "theme_dark = solarized-dark\n")
+    env = {"HOME": home, "XDG_CONFIG_HOME": xdg, "COLORFGBG": "0;15"}
+    session = PtySession(["log"], repo, cols=120, lines=30, env_extra=env)
+    try:
+        check(session.read_until("feature change"),
+              "mixed theme_light/theme_dark config log loads")
+        check(wait_theme_anchor(session, THEME_ANCHORS["gruvbox-light"][0]),
+              "config light side uses gruvbox-light")
+        check(b"]4;16;rgb:10/38/2f" not in session.output.lower(),
+              "config light side does not apply dark variant")
+        session.output = b""
+        session.send(b"\x1b]11;rgb:12/14/20\x07")
+        check(wait_theme_anchor(session, THEME_ANCHORS["solarized-dark"][0]),
+              "config dark side follows background to solarized-dark")
+        check(session.quit() == 0, "mixed config session exits cleanly")
+    finally:
+        session.close()
+
+    session = PtySession(["log", "--theme", "catppuccin-mocha"], repo,
+                         cols=120, lines=24, env_extra=env)
+    try:
+        check(session.read_until("feature change"),
+              "CLI theme override log loads")
+        check(wait_theme_anchor(session, THEME_ANCHORS["catppuccin-mocha"][0]),
+              "CLI variant overrides config theme keys")
+        session.drain(0.4)
+        lowered = session.output.lower()
+        check(THEME_ANCHORS["gruvbox-light"][0] not in lowered and
+              THEME_ANCHORS["solarized-dark"][0] not in lowered,
+              "CLI override replaces all config theme sides")
+        check(session.quit() == 0, "CLI override session exits cleanly")
+    finally:
+        session.close()
+
+    # Invalid config value warns per key and only that key falls back.
+    home, xdg = config_env(root, "themes-invalid")
+    write_config(xdg, "[general]\n"
+                      "theme_light = gruvbox-dark\n"
+                      "theme_dark = solarized-dark\n")
+    env = {"HOME": home, "XDG_CONFIG_HOME": xdg, "COLORFGBG": "0;15"}
+    session = PtySession(["log"], repo, cols=200, lines=24, env_extra=env)
+    try:
+        check(session.read_until("config: line 2", plain=True),
+              "invalid theme config is reported in-app")
+        check(session.read_until("invalid value for [general] theme_light",
+                                 plain=True),
+              "invalid theme warning names the key")
+        check(wait_theme_anchor(session, THEME_ANCHORS["system"][0]),
+              "invalid theme_light falls back to system light")
+        session.output = b""
+        session.send(b"\x1b]11;rgb:12/14/20\x07")
+        check(wait_theme_anchor(session, THEME_ANCHORS["solarized-dark"][0]),
+              "valid theme_dark still applies after peer key warning")
+        check(session.quit() == 0, "invalid theme config exits cleanly")
+    finally:
+        session.close()
+
+    # Config is read once: edits during the session are ignored after 'r'.
+    home, xdg = config_env(root, "themes-edit")
+    write_config(xdg, "[general]\ntheme = catppuccin\n")
+    env = {"HOME": home, "XDG_CONFIG_HOME": xdg, "COLORFGBG": "0;15"}
+    session = PtySession(["log"], repo, cols=120, lines=24, env_extra=env)
+    try:
+        check(session.read_until("feature change"),
+              "config edit session loads")
+        check(wait_theme_anchor(session, THEME_ANCHORS["catppuccin-latte"][0]),
+              "initial config family selects catppuccin-latte")
+        write_config(xdg, "[general]\ntheme = gruvbox\n")
+        session.output = b""
+        session.send("r")
+        check(session.read_until(b"\x1b]11;?", timeout=4),
+              "refresh rechecks background without rereading config")
+        session.output = b""
+        session.send(b"\x1b]11;rgb:12/14/20\x07")
+        check(wait_theme_anchor(session,
+                                THEME_ANCHORS["catppuccin-mocha"][0]),
+              "mid-session config edit is ignored after refresh")
+        session.drain(0.3)
+        check(THEME_ANCHORS["gruvbox-dark"][0] not in session.output.lower(),
+              "edited theme is not applied mid-session")
+        check(session.quit() == 0, "config edit session exits cleanly")
+    finally:
+        session.close()
+
+    # Reduced-color TERM=xterm: log and diff stay usable for every theme.
+    for theme in THEME_NAMES:
+        env = {"TERM": "xterm"}
+        if theme == "system":
+            env["COLORFGBG"] = "0;15"
+        session = PtySession(["log", "--theme", theme], repo, cols=100,
+                             lines=24, env_extra=env)
+        try:
+            check(session.read_until("feature change"),
+                  "reduced-color log loads: %s" % theme)
+            session.output = b""
+            session.send("3")
+            check(session.read_until("Files ("),
+                  "reduced-color diff loads: %s" % theme)
+            check(session.quit() == 0,
+                  "reduced-color session exits cleanly: %s" % theme)
+        finally:
+            session.close()
+
+    # A 256-color terminfo without palette rewriting forces quantized
+    # indices instead of init_color (screen-256color has no ccc).
+    have_tier_b = False
+    if shutil.which("infocmp"):
+        probe = subprocess.run(["infocmp", "screen-256color"],
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+        have_tier_b = probe.returncode == 0
+    if have_tier_b:
+        session = PtySession(["diff", "--theme", "catppuccin-mocha",
+                              "--", "code.ts"], repo, cols=120, lines=30,
+                             env_extra={"TERM": "screen-256color"})
+        try:
+            check(session.read_until("changed", timeout=10),
+                  "256-color quantized theme diff loads")
+            session.drain(0.3)
+            check(b"]4;" not in session.output and
+                  re.search(rb"48;5;\d+", session.output) is not None,
+                  "256-color tier avoids palette rewrite and uses indices")
+            check(session.quit() == 0,
+                  "256-color quantized theme exits cleanly")
+        finally:
+            session.close()
+
+    check(repo_snapshot(repo) == before,
+          "themes are read-only (repository state unchanged)")
+
+
 def main():
     if not os.path.exists(BIN):
         print("binary not found: %s" % BIN)
@@ -5340,6 +5678,7 @@ def main():
         test_basic_session(repo)
         test_watch_smoke(root)
         test_config_smoke(root)
+        test_themes_smoke(root)
         test_empty_repo()
         test_fake_git_failure(repo)
         if not QUICK:
@@ -5367,6 +5706,7 @@ def main():
             test_inspector(root)
             test_continuous_nav(root)
             test_log_theme(repo)
+            test_themes(root)
             test_responsive_matrix(root)
             test_terminal_restoration(root)
             test_scrollbars(root)

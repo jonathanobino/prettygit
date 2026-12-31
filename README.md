@@ -31,6 +31,7 @@ Benchmarked on macOS arm64, v1.3.0. [Full comparison](#performance)
 - **Code review** — Unified and side-by-side diffs with syntax highlighting on by default and a collapsible file tree.
 - **Commit inspector** — Explore individual commits, full messages and changes; copy the full hash in one click.
 - **Live refresh** — Follow local repository changes automatically with `--watch`.
+- **Themes** — System plus Catppuccin, Solarized and Gruvbox light/dark pairs, following the terminal background or pinned from `--theme` and the config file.
 - **Lightweight by design** — Single native binary, bounded memory, no background daemon and no repository writes.
 
 ## Performance
@@ -108,12 +109,15 @@ prettygit log --group-by-day     # Date headers are on by default (toggle with '
 prettygit log --no-group-by-day  # Start without date headers (toggle with 'd')
 prettygit log --no-graph         # Hide the commit graph
 prettygit log --config ./prettygit.ini # Explicit config file (replaces default)
+prettygit log --theme catppuccin # Startup theme (families follow light/dark)
+prettygit log --theme gruvbox-light # Pin a specific variant
 prettygit log --watch            # Opt-in live refresh from local changes
 prettygit --watch                # Same for the default log view
 prettygit log --no-watch         # Disable watch mode (overrides config)
 prettygit status                 # Branch/upstream + grouped working tree
 prettygit status --watch         # Live-refreshing status view
 prettygit status --no-watch      # Disable watch mode (overrides config)
+prettygit status --theme solarized-dark
 prettygit diff                   # Unstaged changes + untracked files
 prettygit diff --watch           # Live-refreshing diff view
 prettygit diff --staged          # Staged changes (--cached is an alias)
@@ -125,6 +129,7 @@ prettygit diff --no-highlight    # Diff without syntax highlighting
 prettygit diff --untracked       # Unstaged diff with untracked files (default)
 prettygit diff --no-untracked    # Unstaged tracked changes only
 prettygit show HEAD              # Inspect a commit (default revision: HEAD)
+prettygit show --theme gruvbox-dark HEAD
 prettygit log main..HEAD -- src/
 prettygit --help                 # Plain help, no TUI
 prettygit --version
@@ -207,7 +212,10 @@ Startup defaults can come from a small INI file, read once at startup
   lines with spaces/tabs around names and values trimmed; full-line
   comments start with `#` or `;`; blank lines are ignored; a UTF-8 BOM
   and CRLF line endings are accepted.
-- Values are strictly lowercase `true` or `false`.
+- Boolean values are strictly lowercase `true` or `false`. Theme values
+  are strict lowercase names: families `system`, `catppuccin`, `solarized`,
+  `gruvbox` or variants `catppuccin-latte`, `catppuccin-mocha`,
+  `solarized-light`, `solarized-dark`, `gruvbox-light`, `gruvbox-dark`.
 - Unknown sections or keys and malformed lines/values produce a
   warning (shown in the footer at startup) and are ignored; malformed
   values never override an earlier valid value, and fall back to
@@ -223,6 +231,9 @@ Example `~/.config/prettygit/config`:
 ```ini
 [general]
 watch = false
+theme = system
+theme_light = catppuccin-latte
+theme_dark = catppuccin-mocha
 
 [log]
 graph = false
@@ -236,10 +247,41 @@ untracked = true
 | Section | Key | Default | Command-line override | Effect |
 | --- | --- | --- | --- | --- |
 | `general` | `watch` | `false` | `--watch` / `--no-watch` | Live refresh for log, status and diff (`show` ignores it) |
+| `general` | `theme` | `system` | `--theme NAME` | Theme family (follows light/dark) or specific variant (pins it) |
+| `general` | `theme_light` | unset | `--theme NAME` | Light-side variant or family; overrides `theme` for the light side |
+| `general` | `theme_dark` | unset | `--theme NAME` | Dark-side variant or family; overrides `theme` for the dark side |
 | `log` | `graph` | `false` | `--graph` / `--no-graph` | Show commit topology |
 | `log` | `group_by_day` | `true` | `--group-by-day` / `--no-group-by-day` | Local-date headers |
 | `diff` | `highlight` | `true` | `--highlight` / `--no-highlight` | Syntax highlighting in diffs and the inspector |
 | `diff` | `untracked` | `true` | `--untracked` / `--no-untracked` | Include untracked files in the unstaged diff |
+
+### Themes
+
+The built-in themes are `system`, the three light/dark pairs
+`catppuccin` (Latte/Mocha), `solarized` (Light/Dark) and `gruvbox`
+(Light/Dark, medium contrast). Use `--theme NAME` on log, status, diff or
+show, or set keys under `[general]`:
+
+- A family (`system`, `catppuccin`, `solarized`, `gruvbox`) follows the
+  detected terminal background: the OSC 11 reply when available,
+  falling back to `COLORFGBG` at startup. A live light/dark change
+  switches to the other side without polling; press `r` to re-query the
+  background.
+- A specific variant (`catppuccin-latte`, `catppuccin-mocha`,
+  `solarized-light`, `solarized-dark`, `gruvbox-light`, `gruvbox-dark`)
+  pins the palette regardless of the terminal background.
+- `theme_light`/`theme_dark` override their side and may mix families;
+  a side variant must match its side. CLI `--theme` replaces all theme
+  config keys. Invalid config values warn per key and fall back only for
+  that key; config is read once at startup.
+- `system` preserves the previous colors exactly. Named themes come from
+  the official palettes plus derived diff/inline tints. On terminals
+  that cannot rewrite palette entries, named themes quantize to the
+  closest xterm-256 colors, and on 8/16-color terminals to the closest
+  standard ANSI colors for the semantic foregrounds, while diff tints
+  and selection fall back to the existing reduced-color behavior.
+  Search matches remain underline (bold for the current match), not a
+  separate theme color.
 
 ## Development
 

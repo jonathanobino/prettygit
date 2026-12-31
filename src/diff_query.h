@@ -30,6 +30,9 @@ typedef struct {
     int watch;             /* opt-in filesystem live refresh */
     /* Last --config path, borrowed from argv (never freed; main-only). */
     const char *config_path;
+    /* Last valid --theme selector from argv, applied over config. */
+    PgThemeName theme;
+    int theme_set;
     const char *const *revisions; /* borrowed argv strings */
     size_t revision_count;
     const char *const *pathspecs; /* borrowed argv strings */

@@ -3,6 +3,8 @@
 
 #include <stddef.h>
 
+#include "theme.h"
+
 /* Bounded persistent configuration read once at startup. */
 #define PG_CONFIG_MAX_BYTES (64u * 1024u)
 #define PG_CONFIG_WARNING_MAX 1024u
@@ -18,6 +20,12 @@ typedef struct {
     int highlight_set;
     int untracked;
     int untracked_set;
+    PgThemeName theme;
+    int theme_set;
+    PgThemeName theme_light;
+    int theme_light_set;
+    PgThemeName theme_dark;
+    int theme_dark_set;
     char *warning; /* owned; accumulated warnings or NULL */
 } PgConfig;
 
