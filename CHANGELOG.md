@@ -4,6 +4,25 @@ These annotated tags identify development milestones. Tags v0.1.0 through
 v0.8.0 were assigned retrospectively. Historical binaries may report an
 older version, so use the tag and commit to identify a build.
 
+## v1.4.0 — Themes
+
+- Add built-in color themes: System plus Catppuccin Latte/Mocha,
+  Solarized Light/Dark and Gruvbox Light/Dark, each defined by a single
+  palette table derived from the official palette and applied to
+  selection, hashes and decorations, graph lanes, status letters, diff
+  additions/deletions and inline emphasis, syntax tokens, hunk headers,
+  missing rows, scrollbar and errors.
+- Select the theme at startup with `--theme NAME` or the `[general]`
+  config keys `theme`, `theme_light` and `theme_dark`; command-line
+  selection takes precedence over the config file. A family follows the
+  detected light/dark appearance (including live changes, without
+  polling), the light/dark keys override their own side and may mix
+  families, and a single specific variant pins the theme.
+- Degrade gracefully without rewritable palette entries by quantizing
+  the palette once at startup to the closest 256-color or 16-color
+  ANSI colors, preserving the existing reduced-color fallbacks. System
+  keeps its previous behavior and palette output.
+
 ## v1.3.0 — Persistent configuration
 
 - Add persistent configuration read once at startup from an INI file at

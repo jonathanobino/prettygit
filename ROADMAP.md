@@ -142,7 +142,7 @@ Acceptance criteria:
 
 ## v1.0 — First stable release
 
-Released in v1.0.0; latest release is v1.3.0.
+Released in v1.0.0; latest release is v1.4.0.
 
 Acceptance criteria:
 - [x] Build and run unit and terminal integration tests on macOS and Linux with GitHub Actions for pushes and pull requests.
@@ -195,6 +195,8 @@ Acceptance criteria:
 ## v1.4 — Themes
 
 Let users pick a built-in color theme instead of only following the terminal palette.
+
+Released in v1.4.0.
 
 Acceptance criteria:
 - [x] Ship System plus three light/dark pairs: Catppuccin Latte and Mocha, Solarized Light and Dark, and Gruvbox Light and Dark. System preserves the current behavior: follow the terminal background detected as light or dark, and react when it changes.
